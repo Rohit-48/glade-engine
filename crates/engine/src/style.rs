@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     color::Color,
     game::missing,
+    menu::MenuStyle,
     ron_fields::{Fields, parse},
 };
 
@@ -17,7 +18,7 @@ pub use crate::render::Panel;
 
 /// Written at the top of the file when saving, because saving drops other comments.
 const HEADER: &str = "\
-// Every value that shapes the look and the sound. Colours are sRGB hex, as in any colour picker.
+// Every value that shapes the look. Colours are sRGB hex, as in any colour picker.
 // Values that are left out keep their default.
 // \"Save style\" in the F1 panel rewrites this file, so comments added here will be lost.
 ";
@@ -103,6 +104,7 @@ impl Default for Style {
         style.add::<Wind>();
         style.add::<Grade>();
         style.add::<Vignette>();
+        style.add::<MenuStyle>();
         style
     }
 }

@@ -1,31 +1,35 @@
 //! What a game and a plugin look like to the engine.
 
 use std::{
+    any::TypeId,
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use glam::Vec3;
 use hecs::{EntityBuilder, World};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     app::App,
     camera::Camera,
     input::Input,
-    plugins::{self, Solids},
+    menu::{Menu, MenuEvent, MenuStyle, Page},
+    plugins::{self, Solids, Sounds},
     render::{MakeFeature, PostOptions},
     ron_fields::parse,
+    save::{SaveFiles, SavedGame, SavedKind, SavedKinds},
+    settings::Settings,
     style::{Section, Style},
     time::STEP,
-    transform::{Blend, remember},
+    transform::{Blend, Transform, remember},
 };
 
 /// A game. The engine calls these in a fixed order, always from one thread.
 #[expect(unused_variables, reason = "most games don't need every method")]
 pub trait Game: 'static {
-    /// Once, when the program starts. It has to choose the first scene with `Context::load_scene`.
+    /// Once, when the program starts. It has to choose the first scene with `Context::load_scene`
+    /// or `Context::load`.
     fn start(&mut self, world: &mut World, ctx: &mut Context);
 
     /// Each time the objects of a scene have appeared, also after its file was edited. If this
@@ -98,9 +102,13 @@ type Attach = fn(&str, &mut EntityBuilder) -> Result<()>;
 pub struct Setup {
     pub(crate) style: Style,
     components: BTreeMap<&'static str, Attach>,
+    names: BTreeMap<TypeId, &'static str>,
+    pub(crate) saved: SavedKinds,
     pub(crate) remember: Vec<fn(&mut World)>,
     pub(crate) features: Vec<MakeFeature>,
     pub(crate) physics: bool,
+    /// The audio channels. None without the plugin `Audio`.
+    pub(crate) channels: Option<Vec<String>>,
     pub(crate) post: PostOptions,
     /// Names of the plugins.
     pub(crate) plugins: Vec<&'static str>,
@@ -115,6 +123,17 @@ impl Setup {
         };
         let old = self.components.insert(name, attach);
         assert!(old.is_none(), "there are two components called {name}");
+        self.names.insert(TypeId::of::<T>(), name);
+    }
+
+    /// Marks a component as part of a saved game.
+    pub fn saves<T: Component + Serialize>(&mut self) {
+        let name = match self.names.get(&TypeId::of::<T>()) {
+            Some(name) => name,
+            None if TypeId::of::<T>() == TypeId::of::<Transform>() => "transform",
+            None => panic!("{} has to be a component first", std::any::type_name::<T>()),
+        };
+        self.saved.0.insert(name, SavedKind::of::<T>(name));
     }
 
     /// Adds a section to `style.ron` and to the F1 panel.
@@ -160,27 +179,78 @@ pub struct Context {
     /// The point that depth of field keeps sharp.
     pub focus: Vec3,
     pub input: Input,
-    /// While true, keys and mouse only reach the user interface.
-    pub ui_takes_input: bool,
     pub style: Style,
+    /// What the player has chosen. Kept between runs.
+    pub settings: Settings,
     pub(crate) physics: Option<Solids>,
+    pub(crate) sounds: Option<Sounds>,
+    /// While it is open, keys and mouse don't reach the game.
+    pub(crate) menu: Page,
     /// The camera that is really used: the game's, or the one flown with F2.
     pub(crate) shown: Camera,
     pub(crate) focus_distance: f32,
     pub(crate) flying: bool,
-    pub(crate) next_scene: Option<String>,
+    /// The scene to go to, as a saved game that may contain no changes.
+    pub(crate) next_scene: Option<SavedGame>,
+    pub(crate) save_files: SaveFiles,
+    /// Where to save the game.
+    pub(crate) save_as: Option<String>,
     pub(crate) scene_edited: bool,
     pub(crate) changed: BTreeSet<String>,
     pub(crate) quit: bool,
     pub(crate) headless: bool,
     pub(crate) flags: BTreeSet<&'static str>,
-    pub(crate) folder: PathBuf,
 }
 
 impl Context {
     /// Replaces all entities by those of `assets/scenes/<name>.ron`, at the end of this step.
     pub fn load_scene(&mut self, name: &str) {
-        self.next_scene = Some(name.to_owned());
+        self.next_scene = Some(SavedGame::new(name));
+    }
+
+    /// Goes on with a saved game, at the end of this step. Returns false if there is none. One that
+    /// can't be used is renamed and counts as none.
+    pub fn load(&mut self, slot: &str) -> bool {
+        let game = self.save_files.read(slot, &mut self.settings);
+        let found = game.is_some();
+        self.next_scene = game.or(self.next_scene.take());
+        found
+    }
+
+    /// Saves what has changed in the scene, at the end of this step. That is every component that
+    /// was marked with `App::saves`. Tests and screenshots write nothing.
+    pub fn save(&mut self, slot: &str) {
+        self.save_as = Some(slot.to_owned());
+    }
+
+    /// Plays a sound from `assets/audio.ron`: at a place in the world, or `None` for music and the
+    /// like. Starting a loop that is already playing changes nothing. Needs the plugin `Audio`.
+    pub fn play(&mut self, name: &str, place: impl Into<Option<Vec3>>) {
+        let sounds = self.sounds.as_mut();
+        let sounds = sounds.expect("the game plays sounds, but the plugin Audio is off");
+        sounds.asked.push((name.to_owned(), place.into()));
+    }
+
+    /// What was played in the last step. For tests.
+    pub fn played(&self) -> &[(String, Option<Vec3>)] {
+        self.sounds.as_ref().map_or(&[], |sounds| &sounds.played)
+    }
+
+    /// Call this in every `Game::ui`. It opens the menu when someone presses Escape, and draws it.
+    pub fn menu<'a>(&mut self, ui: &egui::Ui, menu: &Menu<'a>) -> Option<MenuEvent<'a>> {
+        let style = self.style.get::<MenuStyle>();
+        let shown = self.menu.show(ui.ctx(), menu, &mut self.settings, style);
+        self.quit |= shown.quit;
+        shown.event
+    }
+
+    /// Shows the menu, for example when the game starts.
+    pub fn open_menu(&mut self) {
+        self.menu = Page::Main;
+    }
+
+    pub fn is_menu_open(&self) -> bool {
+        self.menu.is_open()
     }
 
     /// In `Game::loaded`: true if the scene that was already running has been edited.
@@ -209,32 +279,9 @@ impl Context {
         self.flying
     }
 
-    /// True for screenshots and tests, which should not depend on settings or saved games.
-    pub fn is_headless(&self) -> bool {
-        self.headless
-    }
-
     /// Whether an option registered with `App::flag` was given on the command line.
     pub fn flag(&self, name: &str) -> bool {
         self.flags.contains(name)
-    }
-
-    /// True for one step after something in this folder of `assets/` has changed. Scenes, models,
-    /// textures and the style reload by themselves.
-    pub fn folder_changed(&self, folder: &str) -> bool {
-        self.changed.contains(folder)
-    }
-
-    /// Where the game may write files. The folder it is installed in can be read-only.
-    pub fn folder(&self) -> &Path {
-        &self.folder
-    }
-}
-
-pub(crate) fn folder(app_name: &str) -> PathBuf {
-    match std::env::var_os("APPDATA") {
-        Some(data) => PathBuf::from(data).join(app_name),
-        None => PathBuf::from("."),
     }
 }
 
@@ -242,7 +289,7 @@ impl App {
     /// Collects what the game and its plugins register.
     pub(crate) fn set_up(&mut self) -> Result<Setup> {
         let mut setup = std::mem::take(&mut self.setup);
-        setup.blend::<crate::Transform>();
+        setup.blend::<Transform>();
         setup.blend::<crate::animation::Pose>();
         setup.plugins = self.plugins.iter().map(|plugin| plugin.name()).collect();
         for plugin in &mut self.plugins {

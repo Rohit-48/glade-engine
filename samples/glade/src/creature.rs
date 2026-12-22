@@ -3,14 +3,12 @@
 use std::sync::Arc;
 
 use engine::{
-    Blend,
+    Blend, Start,
     animation::{Pose, Skeleton},
     prelude::*,
     scene::Area,
     time::approach,
 };
-
-use crate::{audio::Cue, save::Progress};
 
 /// Units per second.
 const WALK_SPEED: f32 = 2.8;
@@ -103,17 +101,26 @@ impl Animator {
     }
 }
 
-/// Puts it on the ground and returns where it stands. None if the scene has no creature.
-pub fn prepare(world: &mut World, ctx: &Context) -> Result<Option<Vec3>> {
+/// Puts it on the ground. Returns where a new game starts and where it stands now, which is
+/// somewhere else in a saved game. None if the scene has no creature.
+pub fn prepare(world: &mut World, ctx: &Context) -> Result<Option<(Vec3, Vec3)>> {
     let mut found = None;
-    for (entity, place, pose, skeleton, _) in world.query_mut::<(
+    for (entity, start, place, pose, skeleton, creature) in world.query_mut::<(
         Entity,
+        &Start,
         &mut Transform,
         Option<&mut Pose>,
         Option<&Arc<Skeleton>>,
         &Creature,
     )>() {
-        place.position = ctx.physics().drop_to_ground(&BODY, place.position);
+        let to_ground = |place| ctx.physics().drop_to_ground(&BODY, place);
+        let home = to_ground(start.0.position);
+        place.position = if place.position == start.0.position {
+            home
+        } else {
+            // The scene may have changed since then. Lifted a little, in case the ground rose.
+            to_ground(keep_inside(place.position, &creature.walk_area) + Vec3::Y * 0.1)
+        };
         let motion = Motion {
             yaw: place.rotation.to_euler(engine::glam::EulerRot::YXZ).0,
             ..Default::default()
@@ -129,27 +136,16 @@ pub fn prepare(world: &mut World, ctx: &Context) -> Result<Option<Vec3>> {
             }
             _ => None,
         };
-        found = Some((entity, place.position, motion, animator));
+        found = Some((entity, (home, place.position), motion, animator));
     }
-    let Some((entity, feet, motion, animator)) = found else {
+    let Some((entity, places, motion, animator)) = found else {
         return Ok(None);
     };
     world.insert_one(entity, motion)?;
     if let Some(animator) = animator {
         world.insert_one(entity, animator)?;
     }
-    Ok(Some(feet))
-}
-
-/// Puts it where a save file had it.
-pub fn restore(world: &mut World, ctx: &Context, saved: &Progress) {
-    for (place, motion, creature) in world.query_mut::<(&mut Transform, &mut Motion, &Creature)>() {
-        // The scene may have changed since then. Lifted a little, in case the ground rose.
-        let feet = keep_inside(saved.feet, &creature.walk_area) + Vec3::Y * 0.1;
-        place.position = ctx.physics().drop_to_ground(&BODY, feet);
-        place.rotation = Quat::from_rotation_y(saved.yaw);
-        motion.yaw = saved.yaw;
-    }
+    Ok(Some(places))
 }
 
 /// Where it stands, and its turn around the up axis.
@@ -189,10 +185,9 @@ pub fn is_interacting(world: &World) -> bool {
 /// pushes against the lantern.
 pub fn walk(
     world: &mut World,
-    ctx: &Context,
+    ctx: &mut Context,
     wish: Vec2,
     lantern: Option<(Entity, Vec3)>,
-    cues: &mut Vec<Cue>,
 ) -> Option<Vec3> {
     let mut pushing = None;
     // It stands still and looks at the lantern while touching it.
@@ -244,7 +239,7 @@ pub fn walk(
             animator.walking += (walking - animator.walking) * approach(AGILITY);
             // One foot lands at the start of the walk clip and the other in the middle.
             if (animator.walk * 2.0).floor() > landed && animator.walking > AUDIBLE_WALK {
-                cues.push(Cue::Step(place.position));
+                ctx.play("step", place.position);
             }
             *pose = animator.pose(skeleton);
         }
@@ -275,10 +270,14 @@ mod tests {
         app().headless(Glade::default(), &[]).unwrap()
     }
 
-    fn run(game: &mut Runner<Glade>, steps: u32) {
+    /// Returns the names and places of all sounds on the way.
+    fn run(game: &mut Runner<Glade>, steps: u32) -> Vec<(String, Option<Vec3>)> {
+        let mut heard = Vec::new();
         for _ in 0..steps {
             game.step().unwrap();
+            heard.extend_from_slice(game.ctx.played());
         }
+        heard
     }
 
     fn feet(game: &Runner<Glade>) -> Vec3 {
@@ -336,7 +335,7 @@ mod tests {
         let top = feet(&game);
         put(&mut game, Vec3::new(-2.0, 3.0, 3.6));
         for _ in 0..180 {
-            walk(&mut game.world, &game.ctx, Vec2::Y, None, &mut Vec::new());
+            walk(&mut game.world, &mut game.ctx, Vec2::Y, None);
             if feet(&game).y > top.y - 0.3 {
                 return;
             }
@@ -353,7 +352,7 @@ mod tests {
         let found = lantern::find(&game.world);
         let mut pushed = false;
         for _ in 0..120 {
-            pushed |= walk(&mut game.world, &game.ctx, Vec2::Y, found, &mut Vec::new()).is_some();
+            pushed |= walk(&mut game.world, &mut game.ctx, Vec2::Y, found).is_some();
         }
         assert!(pushed);
         assert!(feet(&game).z > lantern.z + 0.6, "inside: {}", feet(&game));
@@ -406,9 +405,8 @@ mod tests {
         game.ctx.input.press(KeyCode::KeyE);
         run(&mut game, 5);
         assert_eq!((game.game.hint, level(&game)), (None, asleep));
-        game.game.cues.clear();
-        run(&mut game, 240);
-        assert_eq!(game.game.cues, [Cue::Wake(bottom)]);
+        let heard = run(&mut game, 240);
+        assert_eq!(heard, [("wake".to_owned(), Some(bottom))]);
         assert!(level(&game) > asleep + 0.4);
     }
 
@@ -420,12 +418,13 @@ mod tests {
 
         let start = feet(&game);
         game.ctx.input.press(KeyCode::KeyS);
-        run(&mut game, 40);
+        let heard = run(&mut game, 40);
         let (walk, walking) = moves(&game);
         assert!(walking > 0.6, "{walking}");
         let cycles = feet(&game).distance(start) / 0.8;
         assert!((cycles * 0.7..cycles * 1.1).contains(&walk), "{walk}");
-        let heard = game.game.cues.len() as f32;
+        assert!(heard.iter().all(|(name, _)| name == "step"));
+        let heard = heard.len() as f32;
         assert!((heard - 2.0 * walk).abs() <= 1.0, "{heard} steps");
 
         game.ctx.input.clear();
@@ -482,17 +481,13 @@ mod tests {
 
     #[test]
     fn a_saved_game_continues_in_the_same_place() {
-        let mut game = demo();
+        let mut game = app().headless(Glade::default(), &["awake"]).unwrap();
         game.ctx.input.press(KeyCode::KeyS);
         run(&mut game, 90);
         game.ctx.input.clear();
         run(&mut game, 300);
-        let saved = Progress {
-            lantern_awake: true,
-            ..game.game.progress().unwrap()
-        };
-
-        let mut new = app().headless(Glade::continuing(saved), &[]).unwrap();
+        let mut new = demo();
+        new.load_game(game.saved_game().unwrap()).unwrap();
         run(&mut new, 1);
         let start = feet(&new);
         assert!(feet(&game).distance(start) < 0.05);
@@ -505,12 +500,14 @@ mod tests {
 
     #[test]
     fn a_save_from_far_away_ends_up_inside_the_glade() {
-        let saved = Progress {
-            feet: Vec3::new(900.0, 1.0, 0.0),
-            yaw: 0.0,
-            lantern_awake: false,
+        let mut saved = engine::SavedGame::new("demo");
+        let place = Transform {
+            position: Vec3::new(900.0, 1.0, 0.0),
+            ..Default::default()
         };
-        let mut game = app().headless(Glade::continuing(saved), &[]).unwrap();
+        saved.set("creature", "transform", &place).unwrap();
+        let mut game = demo();
+        game.load_game(saved).unwrap();
         run(&mut game, 60);
         assert!((-1.0..4.0).contains(&feet(&game).y), "{}", feet(&game));
     }

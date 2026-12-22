@@ -1,4 +1,4 @@
-// Every value that shapes the look and the sound. Colours are sRGB hex, as in any colour picker.
+// Every value that shapes the look. Colours are sRGB hex, as in any colour picker.
 // Values that are left out keep their default.
 // "Save style" in the F1 panel rewrites this file, so comments added here will be lost.
 (
@@ -46,5 +46,12 @@
         shoulder: 0.2,
     ),
     vignette: (strength: 0.75, size: 0.35),
-    sound: (music: -20.0, ambience: -8.0, steps: -14.0, lantern: -6.0, distance: 11.0),
+    menu: (
+        title: "#e2f0a0",
+        text: "#d6e4ce",
+        button: "#1c3a2c",
+        selected: "#42703e",
+        board: "#061814",
+        board_opacity: 0.843,
+    ),
 )

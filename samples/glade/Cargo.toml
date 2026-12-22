@@ -8,8 +8,6 @@ publish = false
 [dependencies]
 anyhow = "1"
 engine = { path = "../../crates/engine" }
-# Sound moves into the engine in milestone 10b.
-kira = { version = "=0.12.5", default-features = false, features = ["cpal-realtime", "wav", "pcm"] }
 log = "0.4"
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }

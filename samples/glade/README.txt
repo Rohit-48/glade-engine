@@ -9,4 +9,4 @@ Mouse wheel   zoom
 Esc           menu
 F1            values you can change, and GPU times
 
-Your game and a log file are in %APPDATA%\Glade.
+Your game, your settings and a log file are in %APPDATA%\Glade.

@@ -143,6 +143,7 @@ mod tests {
     /// A flat square in the plane that `transform` turns away from the ground.
     fn square(transform: Mat4, moves: bool) -> Object {
         Object {
+            name: "square".into(),
             model: 0,
             transform,
             moves,

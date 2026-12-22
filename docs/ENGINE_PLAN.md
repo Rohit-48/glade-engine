@@ -6,8 +6,7 @@ The glade stays as the first sample game and as a visual regression test.
 
 This file replaces the "what comes next" part of `PLAN.md` after milestone 10.
 
-**Status: design approved on 22 Dec 2026. Milestones 0 to 9 and 11 are finished. Next is 10b, the reusable half of
-milestone 10.**
+**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b.**
 
 ## Instructions for Claude
 
@@ -63,19 +62,20 @@ Cargo.toml                 workspace, one Cargo.lock
 crates/engine/
   src/  app.rs             App builder, command line, window loop, hot reload
         game.rs            Game, Plugin, Context, Setup
+        menu.rs  settings.rs  save.rs  files.rs
         runner.rs          one running game: steps, scene changes, camera; used by window, screenshots and tests
         headless.rs        screenshots and timings
         scene.rs  style.rs  ron_fields.rs  transform.rs  camera.rs  animation.rs  input.rs  time.rs ...
         assets/            glTF, textures
         render/            frame setup, pass order, timing, the painterly material, shadows
-        plugins/           physics, post, grass, foliage, glass
+        plugins/           physics, audio, post, grass, foliage, glass
   shaders/                 built into the program; read from disk while developing, so they reload
 samples/glade/             src/, assets/, blender/, tools/
 template/                  the smallest game
 tools/                     package.ps1 (takes the folder of a game), compare.py
 ```
 
-Sounds, settings, saving and menus join the engine in 10b, `samples/marble` in 12 and `samples/ruins` in 14.
+`samples/marble` joins in 12 and `samples/ruins` in 14.
 
 One engine crate with modules, not one crate per feature. Splitting later is easy, and doing it now
 would make every type public between crates.
@@ -108,7 +108,7 @@ pub trait Plugin: 'static {
 - `load_scene`, `spawn` and `despawn` take effect at the end of the step, never in the middle of a query.
 - A plugin may add render passes only from inside the engine crate. So wgpu never appears in the public
   API, and the price is that a game can't bring its own pass. It can bring its own WGSL material (14).
-- `DefaultPlugins` is physics and post effects, and audio from 10b on. Grass, foliage and glass are added by name.
+- `DefaultPlugins` is physics, audio and post effects. Grass, foliage and glass are added by name.
 - Each plugin owns its style section, sliders, uniform buffer and timed passes. A style section for a
   plugin that is switched off is an error that names the plugin.
 - Physics follows the world: a body appears with its component and goes away with it, so a forgotten
@@ -187,50 +187,40 @@ fn main() -> ExitCode {
 | One skeleton per scene | Any number | 14 |
 | Fixed list of solid objects | Bodies that appear, move and vanish | 15 |
 | Path of this computer compiled in as a fallback for `cargo run` | Asked from cargo at run time | 11, done |
-| `Cue`, sound names and levels in `audio.rs` and `style.ron` | Named sounds and channels that a game lists | 10b |
-| Title, colours and key help in `menu.rs` | Given by the game | 10b |
-| Position and lantern in `save.rs`, volumes in the same file | Any data of a game, settings in their own file | 10b |
+| `Cue`, sound names and levels in `audio.rs` and `style.ron` | Named sounds and channels that a game lists | 10b, done |
+| Title, colours and key help in `menu.rs` | Given by the game | 10b, done |
+| Position and lantern in `save.rs`, volumes in the same file | Components marked as saved, settings in their own file | 10b, done |
 
 ## Milestones
 
 ### 9. Skeletal animation - finished
 
-### 10. Audio, menu, save, release - works for the glade
-- Finished: three volumes, varied pitch, versioned save, menu, live GPU times, Windows package.
-- Missing: settings are still in the save file, and all of it is written for the glade. That is 10b.
+### 10. Audio, menu, save, release - finished
+Three volumes, varied pitch, versioned save, menu, live GPU times, Windows package.
 
-### 10b. Audio, menus, settings and saving for any game - after 11, before 12
-It needs an engine crate to move into, so it follows the split. Milestone 11 first moves the glade's
-versions to the sample unchanged.
-- **Audio:** `ctx.play("coin", place)`. A game lists its sounds in `audio.ron`: file or variants, channel,
-  level, loop, pitch variation, distance. Channels are named there too, and each one gets a volume.
-- **Settings:** `%APPDATA%/<game>/settings.ron`, written when changed. It holds the volume of each channel now.
-  Keys join in 13 and quality in 14, when they do something. A game can add its own section.
-- **Saving:** `ctx.save("slot", ..)` and `ctx.load("slot")` for any data with a version number. A game can
-  convert old versions. Writing through a second file and setting damaged saves aside stay as they are.
-- **Menus:** the engine draws a list of entries and a settings page. The game gives title, entries and what
-  they do. Colours are a style section.
-- The glade's version 1 save is converted, which also tests converting.
-- **Check:** the template gets sound, a menu and saving without copying anything from the glade.
-  Deleting all saves keeps the volumes. The glade looks and sounds as before.
+### 10b. Audio, menus, settings and saving for any game - finished
+- **Audio:** `ctx.play("coin", place)`. A game lists its sounds in `audio.ron`: files, channel, level, loop, pitch variation,
+  distance. Each channel gets a volume slider. Loops only start once.
+- **Settings:** `settings.ron`, written half a second after a change. Keys join in 13 and quality in 14.
+- **Saving:** `ctx.save("slot")` and `ctx.load("slot")`. A saved game lists only what differs from the scene file, for components
+  marked with `.saves::<T>()`. `.save_version(2, convert)` reads older files.
+- **Menu:** `ctx.menu(ui, &menu)` adds Continue, Settings and Quit to the game's own entries. Colours are the style section `menu`.
+- Different from the plan: no settings section of a game's own, because no sample needs one.
+- **Known limits:** objects that were added or removed while playing are not saved. The world goes on behind the menu.
 - **Maths:** none new. Decibels and falloff were in 10.
 
 ### 11. Split engine and game - finished
 Results and times are in the log of `PLAN.md`. Different from the plan:
 - Scene files can already attach components, and `Game` has `loaded` and `closing`. The glade could not leave the engine
   without them. Prefab patches, `Ready` and spawning are still 12.
-- Audio is not a plugin yet. The glade's audio moved to the sample unchanged and becomes one in 10b.
 - "Liquid" is called "filling" in the engine. The glade's scene maps its material: `materials: {"liquid": Filling}`.
 
 What the glade has to work around, and where it gets fixed:
 
 | Workaround | Fixed in |
 |---|---|
-| Uses kira directly, and watches its sound folder itself | 10b |
-| Has its own menu, save file and volumes | 10b |
 | Asks for fixed keys | 13 |
 | Only one skeleton, one filled glass and one thing that bends grass can be shown at a time | 14 |
-| `Game::start` can't return an error, so the sound device is opened in `loaded` | 10b |
 
 The task was:
 - Workspace with `engine` and `samples/glade`. The `Game` trait, `Context`, and `template`.

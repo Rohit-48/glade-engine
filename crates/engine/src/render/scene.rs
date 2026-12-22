@@ -13,7 +13,7 @@ use crate::{
         texture::{Image, Mask},
     },
     scene::{Lighting, Scene, Shown},
-    transform::{Before, Transform, between},
+    transform::{Before, Start, Transform, between},
 };
 
 /// A scene on the GPU, ready to draw.
@@ -115,12 +115,17 @@ impl GpuScene {
 
     /// Puts objects where their entities are.
     pub fn move_objects(&mut self, queue: &wgpu::Queue, view: &View) {
-        type Moving<'a> = (&'a Shown, &'a Transform, Option<&'a Before<Transform>>);
-        for (shown, now, before) in view.world.query::<Moving>().iter() {
+        type Moving<'a> = (
+            &'a Shown,
+            &'a Start,
+            &'a Transform,
+            Option<&'a Before<Transform>>,
+        );
+        for (shown, start, now, before) in view.world.query::<Moving>().iter() {
             let place = between(before, now, view.alpha);
             // Most things never move, and those keep the exact matrix from the layout.
             let moved = &mut self.moved[shown.object];
-            *moved |= place != shown.start;
+            *moved |= place != start.0;
             if *moved {
                 let offset = self.slots[shown.object] * size_of::<Instance>();
                 let instance = Instance::new(place.matrix());

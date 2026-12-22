@@ -3,6 +3,7 @@
 use std::{collections::BTreeSet, path::PathBuf, process::ExitCode, sync::Arc, time::Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use serde::Serialize;
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -16,11 +17,13 @@ use winit::{
 
 use crate::{
     asset_path,
-    game::{Component, Game, Plugin, Plugins, Setup, folder},
+    files::folder,
+    game::{Component, Game, Plugin, Plugins, Setup},
     headless, logging,
     reload::Watcher,
     render::{WindowRenderer, shader_folder},
     runner::Runner,
+    save::Convert,
     style::Section,
     time::FixedStep,
 };
@@ -33,6 +36,8 @@ pub struct App {
     pub(crate) setup: Setup,
     pub(crate) plugins: Vec<Box<dyn Plugin>>,
     flags: Vec<&'static str>,
+    pub(crate) save_version: u32,
+    pub(crate) convert: Option<Convert>,
 }
 
 /// What the command line can choose.
@@ -57,6 +62,8 @@ impl App {
             setup: Setup::default(),
             plugins: Vec::new(),
             flags: Vec::new(),
+            save_version: 1,
+            convert: None,
         }
     }
 
@@ -69,6 +76,20 @@ impl App {
     /// Lets scene files attach this component by name.
     pub fn component<T: Component>(mut self, name: &'static str) -> Self {
         self.setup.component::<T>(name);
+        self
+    }
+
+    /// Makes a component part of saved games: `Transform`, or one that is already registered. Only
+    /// fields that differ from the scene file are saved.
+    pub fn saves<T: Component + Serialize>(mut self) -> Self {
+        self.setup.saves::<T>();
+        self
+    }
+
+    /// Raise this from 1 when older saved games no longer fit. `convert` turns their text into a
+    /// `SavedGame`, or into `None` if there was no game in it.
+    pub fn save_version(mut self, version: u32, convert: Convert) -> Self {
+        (self.save_version, self.convert) = (version, Some(convert));
         self
     }
 
@@ -186,8 +207,7 @@ fn run_window<G: Game>(runner: Runner<G>) -> Result<()> {
         failure: None,
     };
     event_loop.run_app(&mut windowed)?;
-    let runner = &mut windowed.runner;
-    runner.game.closing(&runner.world, &mut runner.ctx);
+    windowed.runner.close()?;
 
     if let Some(error) = windowed.failure {
         return Err(error);
@@ -229,7 +249,6 @@ impl<G: Game> Windowed<G> {
         renderer.renderer.set_scene(&self.runner.scene);
         // Loading does not count as simulated time.
         self.last_frame = Instant::now();
-        window.request_redraw();
         self.running = Some(Running {
             window,
             renderer,
@@ -260,7 +279,7 @@ impl<G: Game> Windowed<G> {
         if changed(&|name| ["scenes", "models", "textures"].contains(&name)) {
             report("scene", runner.reload_scene());
         }
-        // The rest belongs to the game.
+        // The rest belongs to the plugins.
         runner.ctx.changed.extend(changes);
     }
 
@@ -283,9 +302,9 @@ impl<G: Game> Windowed<G> {
             self.last_frame = Instant::now();
         }
 
-        let had_input = !runner.ctx.ui_takes_input;
+        let had_input = !runner.ctx.menu.is_open();
         let save_style = running.renderer.render(runner, self.clock.alpha())?;
-        if had_input && runner.ctx.ui_takes_input {
+        if had_input && runner.ctx.menu.is_open() {
             runner.ctx.input.clear();
         }
         if save_style {
@@ -328,18 +347,11 @@ impl<G: Game> ApplicationHandler for Windowed<G> {
             return;
         };
         let ctx = &mut self.runner.ctx;
-        let used_by_ui = running.renderer.on_event(&event) || ctx.ui_takes_input;
+        let used_by_ui = running.renderer.on_event(&event) || ctx.menu.is_open();
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => {
-                running.renderer.resize(size);
-                running.window.request_redraw();
-            }
+            WindowEvent::Resized(size) => running.renderer.resize(size),
             WindowEvent::RedrawRequested => {
-                // While minimised, stop asking for frames. Restoring sends a Resized event.
-                if running.window.is_minimized() != Some(true) {
-                    running.window.request_redraw();
-                }
                 let result = self.frame(event_loop);
                 self.stop_on_error(event_loop, result);
             }
@@ -373,6 +385,17 @@ impl<G: Game> ApplicationHandler for Windowed<G> {
             }
             WindowEvent::Focused(false) => ctx.input.clear(),
             _ => {}
+        }
+    }
+
+    /// Asks for the next frame. Asking while one is drawn is not safe: Windows can send a second
+    /// paint message in the middle of the first, which swallows the request and freezes the picture.
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        // While minimised, nothing is drawn. Restoring sends events, and that starts it again.
+        if let Some(running) = &self.running
+            && running.window.is_minimized() != Some(true)
+        {
+            running.window.request_redraw();
         }
     }
 

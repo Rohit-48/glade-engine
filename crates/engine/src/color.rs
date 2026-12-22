@@ -21,8 +21,12 @@ impl Color {
         Some(Self::hex(u32::from_str_radix(digits, 16).ok()?))
     }
 
+    pub fn to_srgb8(self) -> [u8; 3] {
+        self.0.map(linear_to_srgb8)
+    }
+
     pub fn to_hex(self) -> String {
-        let [r, g, b] = self.0.map(linear_to_srgb8);
+        let [r, g, b] = self.to_srgb8();
         format!("#{r:02x}{g:02x}{b:02x}")
     }
 }

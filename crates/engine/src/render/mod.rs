@@ -499,6 +499,7 @@ mod tests {
             ..Default::default()
         };
         let object = Object {
+            name: "square".into(),
             model: 0,
             transform: Mat4::IDENTITY,
             moves: false,

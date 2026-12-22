@@ -1,18 +1,22 @@
 //! Runs a game step by step. `app.rs` does it in real time, `headless.rs` without a window.
 
 use anyhow::{Context as _, Result};
-use hecs::World;
+use hecs::{Entity, World};
 use winit::keyboard::KeyCode;
 
 use crate::{
     app::{App, Options},
     asset_path,
     camera::Camera,
-    game::{Context, Game, Plugin, Setup, folder},
+    files::folder,
+    game::{Context, Game, Plugin, Setup},
     input::Input,
+    menu::Page,
     plugins::Solids,
     render::View,
-    scene::Scene,
+    save::{SaveFiles, SavedGame},
+    scene::{Scene, Shown},
+    settings::Settings,
     time::STEP,
 };
 
@@ -42,30 +46,42 @@ impl<G: Game> Runner<G> {
         let mut style = setup.style.clone();
         style.load(&asset_path("style.ron"))?;
         let camera = Camera::looking_at(glam::Vec3::Z, glam::Vec3::ZERO, 1.0);
+        let folder = (!headless).then(|| folder(&app.name));
+        let mut settings = folder.as_deref().map(Settings::load).unwrap_or_default();
+        settings.channels = setup.channels.clone().unwrap_or_default();
         let mut ctx = Context {
             camera,
             focus: glam::Vec3::ZERO,
             input: Input::default(),
-            ui_takes_input: false,
             style,
+            settings,
             physics: None,
+            sounds: setup.channels.is_some().then(Default::default),
+            menu: Page::default(),
             shown: camera,
             focus_distance: NEAREST_FOCUS,
             flying: false,
             next_scene: None,
+            save_files: SaveFiles {
+                folder,
+                kinds: setup.saved.clone(),
+                version: app.save_version,
+                convert: app.convert,
+            },
+            save_as: None,
             scene_edited: false,
             changed: Default::default(),
             quit: false,
             headless,
             flags: options.flags,
-            folder: folder(&app.name),
         };
         let mut world = World::new();
         game.start(&mut world, &mut ctx);
         let asked = ctx.next_scene.take();
         // The command line can start somewhere else.
-        let name = options.scene.or(asked);
-        let name = name.context("Game::start has to load a scene")?;
+        let first = options.scene.map(|name| SavedGame::new(&name)).or(asked);
+        let first = first.context("Game::start has to load a scene")?;
+        let name = first.scene().to_owned();
         let mut runner = Self {
             game,
             world,
@@ -80,17 +96,17 @@ impl<G: Game> Runner<G> {
             focus_before: NEAREST_FOCUS,
             steps: 0,
         };
-        runner.enter(None)?;
+        runner.enter(None, Some(&first))?;
         Ok(runner)
     }
 
     /// Puts the objects of a scene into a new world. `edited` is a new version of the scene that is
     /// already running. If anything fails, the old world stays.
-    fn enter(&mut self, edited: Option<Scene>) -> Result<()> {
+    fn enter(&mut self, edited: Option<Scene>, saved: Option<&SavedGame>) -> Result<()> {
         let is_edited = edited.is_some();
         let scene = edited.as_ref().unwrap_or(&self.scene);
         let mut world = World::new();
-        let entities = scene.spawn(&mut world, &self.setup)?;
+        let entities = scene.spawn(&mut world, &self.setup, saved)?;
         let physics = match self.setup.physics {
             true => Some(Solids::new(scene, &entities)?),
             false => None,
@@ -123,25 +139,64 @@ impl<G: Game> Runner<G> {
         Ok(())
     }
 
-    /// Loads the running scene again after its files have changed.
+    /// Loads the running scene again after its files have changed. The game goes on: what it would
+    /// save is taken over.
     pub fn reload_scene(&mut self) -> Result<()> {
         let scene = Scene::load(&self.scene_name, &self.setup)?;
-        self.enter(Some(scene))
+        let game = self.saved_game()?;
+        self.enter(Some(scene), Some(&game))
+    }
+
+    /// What `Context::save` would write now.
+    pub fn saved_game(&self) -> Result<SavedGame> {
+        let mut start = World::new();
+        let started = self.scene.spawn(&mut start, &self.setup, None)?;
+        let mut game = SavedGame::new(&self.scene_name);
+        for (entity, shown) in self.world.query::<(Entity, &Shown)>().iter() {
+            let before = (&start, started[shown.object]);
+            let changed = self.setup.saved.difference((&self.world, entity), before)?;
+            if !changed.is_empty() {
+                game.add(&self.scene.objects[shown.object].name, changed);
+            }
+        }
+        Ok(game)
+    }
+
+    /// Goes on with a saved game. For tests, which have no files.
+    pub fn load_game(&mut self, game: SavedGame) -> Result<()> {
+        self.ctx.next_scene = Some(game);
+        self.change_scene()
     }
 
     /// Enters a changed copy of the scene as if it had been loaded like that. For tests.
     pub fn edit_scene(&mut self, edit: impl FnOnce(&mut Scene)) -> Result<()> {
         edit(&mut self.scene);
-        self.enter(None)
+        self.enter(None, None)
     }
 
-    /// Goes to the scene that the game has asked for, if any.
+    /// Saves, and then goes to another scene, if the game has asked for that.
     pub(crate) fn change_scene(&mut self) -> Result<()> {
-        if let Some(name) = self.ctx.next_scene.take() {
-            self.scene = Scene::load(&name, &self.setup)?;
-            self.scene_name = name;
-            self.enter(None)?;
+        if let Some(slot) = self.ctx.save_as.take() {
+            let game = self.saved_game();
+            match game.and_then(|game| self.ctx.save_files.write(&slot, &game)) {
+                Ok(()) => log::info!("saved the game as {slot}"),
+                Err(error) => log::error!("could not save the game: {error:#}"),
+            }
         }
+        if let Some(next) = self.ctx.next_scene.take() {
+            self.scene = Scene::load(next.scene(), &self.setup)?;
+            self.scene_name = next.scene().to_owned();
+            self.enter(None, Some(&next))?;
+        }
+        Ok(())
+    }
+
+    /// Lets the game save before the window closes.
+    pub(crate) fn close(&mut self) -> Result<()> {
+        self.game.closing(&self.world, &mut self.ctx);
+        self.ctx.next_scene = None;
+        self.change_scene()?;
+        self.ctx.settings.write();
         Ok(())
     }
 
@@ -170,6 +225,7 @@ impl<G: Game> Runner<G> {
         for plugin in &mut self.plugins {
             plugin.step(&mut self.world, ctx);
         }
+        ctx.settings.step();
         ctx.changed.clear();
         self.steps += 1;
         self.change_scene()

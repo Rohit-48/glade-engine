@@ -17,6 +17,7 @@ glam = { version = "0.33.12", features = ["bytemuck", "serde"] }
 gltf = { version = "1.4.1", default-features = false, features = ["import", "names", "utils"] }
 hecs = "0.11.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
+kira = { version = "=0.12.5", default-features = false, features = ["cpal-realtime", "wav", "pcm"] }
 log = "0.4"
 notify = "9.0.1"
 pollster = "0.4"

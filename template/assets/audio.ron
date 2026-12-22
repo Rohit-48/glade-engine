@@ -1,0 +1,11 @@
+// The sounds of the game. The files are WAV files in assets/audio.
+(
+    // Each channel gets a slider in the settings.
+    channels: ["Effects"],
+    sounds: {
+        // The level is in decibels: every 10 less sounds about half as loud. The pitch is how much
+        // higher or lower it may be each time. The distance is where it has exactly this level.
+        "turn": (files: ["turn.wav"], channel: "Effects", level: -8.0, pitch: 0.05, distance: 6.0),
+        // Music would be: (files: ["music.wav"], channel: "Music", level: -15.0, looped: true)
+    },
+)

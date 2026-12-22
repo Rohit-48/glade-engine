@@ -3,11 +3,9 @@
 // The packaged game opens no console next to its window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod audio;
 mod creature;
 mod game;
 mod lantern;
-mod menu;
 #[cfg(test)]
 mod pictures;
 mod save;
@@ -24,7 +22,9 @@ fn app() -> App {
         .component::<lantern::Lantern>("lantern")
         .component::<stage_camera::StageCamera>("stage_camera")
         .style::<lantern::LanternStyle>()
-        .style::<audio::Sound>()
+        .saves::<Transform>()
+        .saves::<lantern::Lantern>()
+        .save_version(save::VERSION, save::convert)
         // Starts with the lantern awake.
         .flag("awake")
 }

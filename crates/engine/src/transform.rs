@@ -2,13 +2,69 @@
 
 use glam::{Mat4, Quat, Vec3};
 use hecs::World;
+use serde::{Deserialize, Serialize};
 
 /// Place, turn and size of an object.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Unchecked")]
 pub struct Transform {
     pub position: Vec3,
     pub rotation: Quat,
     pub scale: Vec3,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            position: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+        }
+    }
+}
+
+/// Where the layout put an object. This stays the same while the object moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Start(pub Transform);
+
+/// A `Transform` from a file. A single unusable number in one would spread through the world.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Unchecked {
+    position: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+}
+
+impl Default for Unchecked {
+    fn default() -> Self {
+        let Transform {
+            position,
+            rotation,
+            scale,
+        } = Transform::default();
+        Self {
+            position,
+            rotation,
+            scale,
+        }
+    }
+}
+
+impl TryFrom<Unchecked> for Transform {
+    type Error = &'static str;
+
+    fn try_from(file: Unchecked) -> Result<Self, Self::Error> {
+        let numbers = file.position.is_finite() && file.scale.is_finite();
+        if !numbers || (file.rotation.length() - 1.0).abs() > 0.01 {
+            return Err("this is not a place, turn and size");
+        }
+        Ok(Self {
+            position: file.position,
+            rotation: file.rotation,
+            scale: file.scale,
+        })
+    }
 }
 
 impl Transform {

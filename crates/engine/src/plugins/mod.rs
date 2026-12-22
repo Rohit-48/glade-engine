@@ -1,5 +1,6 @@
 //! Features that a game switches on with `App::plugins`.
 
+mod audio;
 mod foliage;
 mod glass;
 mod grass;
@@ -9,18 +10,20 @@ mod post;
 
 use crate::game::{Plugin, Plugins};
 
+pub use audio::Audio;
+pub(crate) use audio::Sounds;
 pub use foliage::{Foliage, FoliageStyle};
 pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow};
 pub use grass::{BendsGrass, Grass, GrassStyle, Moss};
 pub use physics::{Physics, Solids, Walked, Walker};
 pub use post::{Bloom, BloomStyle, DepthOfField, Focus};
 
-/// What most games want: physics, bloom and depth of field.
+/// What most games want: physics, sounds, bloom and depth of field.
 pub struct DefaultPlugins;
 
 impl Plugins for DefaultPlugins {
     fn add_to(self, list: &mut Vec<Box<dyn Plugin>>) {
-        (Physics, DepthOfField, Bloom).add_to(list);
+        (Physics, Audio, DepthOfField, Bloom).add_to(list);
     }
 }
 

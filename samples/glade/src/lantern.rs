@@ -5,18 +5,19 @@ use engine::{
     style::{Panel, Section},
 };
 
-use crate::audio::Cue;
-
 /// It reacts to E within this distance from its middle.
 const REACH: f32 = 2.4;
 const WAKE_SECONDS: f32 = 2.5;
 
-/// From the scene file: how full it is, 0 to 1.
-#[derive(Debug, Clone, Default, Deserialize)]
+/// From the scene file, and part of a saved game.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Lantern {
+    /// How full it is, from 0 to 1.
     asleep: f32,
     awake: f32,
+    /// Whether it is awake right now.
+    lit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,10 +55,9 @@ impl Section for LanternStyle {
     }
 }
 
-/// How awake it is right now.
+/// How far it is on its way to being awake or asleep.
 #[derive(Default)]
 struct State {
-    awake: bool,
     /// 0 is asleep, 1 is fully awake.
     wake: f32,
     slosh: Slosh,
@@ -102,17 +102,16 @@ impl State {
 }
 
 /// Gives the lantern of a new scene its state.
-pub fn prepare(world: &mut World, ctx: &Context, awake: bool) {
+pub fn prepare(world: &mut World, ctx: &Context) {
     let Some((entity, _)) = find(world) else {
         return;
     };
-    let state = State {
-        awake,
-        wake: f32::from(u8::from(awake)),
-        slosh: Slosh::default(),
-    };
+    let mut state = State::default();
     let style = ctx.style.get::<LanternStyle>();
-    for (lantern, filling, glow) in world.query_mut::<(&Lantern, &mut Filling, &mut Glow)>() {
+    for (lantern, filling, glow) in world.query_mut::<(&mut Lantern, &mut Filling, &mut Glow)>() {
+        // While the scene is edited, the player's choice counts.
+        lantern.lit |= ctx.flag("awake") && !ctx.scene_edited();
+        state.wake = f32::from(u8::from(lantern.lit));
         state.show(lantern, style, filling, glow);
     }
     // It was there a moment ago.
@@ -126,50 +125,46 @@ pub fn find(world: &World) -> Option<(Entity, Vec3)> {
     Some((entity, place.position))
 }
 
+#[cfg(test)]
 pub fn is_awake(world: &World) -> bool {
-    world.query::<&State>().iter().any(|state| state.awake)
+    world.query::<&Lantern>().iter().any(|lantern| lantern.lit)
 }
 
 /// What E would do for someone who stands there.
 pub fn hint(world: &World, feet: Vec3) -> Option<&'static str> {
-    let mut lanterns = world.query::<(&Transform, &State)>();
-    let (place, state) = lanterns.iter().next()?;
+    let mut lanterns = world.query::<(&Transform, &Lantern)>();
+    let (place, lantern) = lanterns.iter().next()?;
     let away = (place.position - feet).with_y(0.0).length();
-    (away < REACH).then_some(match state.awake {
+    (away < REACH).then_some(match lantern.lit {
         true => "E   Let the lantern sleep",
         false => "E   Wake the lantern",
     })
 }
 
 /// `touched` switches between asleep and awake. `pushing` is the velocity of someone who leans on it.
-pub fn update(
-    world: &mut World,
-    ctx: &Context,
-    touched: bool,
-    pushing: Option<Vec3>,
-    cues: &mut Vec<Cue>,
-) {
-    let style = ctx.style.get::<LanternStyle>();
-    for (place, lantern, state, filling, glow) in
-        world.query_mut::<(&Transform, &Lantern, &mut State, &mut Filling, &mut Glow)>()
-    {
+pub fn update(world: &mut World, ctx: &mut Context, touched: bool, pushing: Option<Vec3>) {
+    let style = ctx.style.get::<LanternStyle>().clone();
+    for (place, lantern, state, filling, glow) in world.query_mut::<(
+        &Transform,
+        &mut Lantern,
+        &mut State,
+        &mut Filling,
+        &mut Glow,
+    )>() {
         if touched {
-            state.awake = !state.awake;
-            cues.push(match state.awake {
-                true => Cue::Wake(place.position),
-                false => Cue::Sleep(place.position),
-            });
+            lantern.lit = !lantern.lit;
+            ctx.play(if lantern.lit { "wake" } else { "sleep" }, place.position);
             let away = (place.position - ctx.focus).with_y(0.0);
             let nudge = away.normalize_or_zero();
             state.slosh.speed += Vec2::new(nudge.x, nudge.z) * 1.2;
         }
         let step = STEP / WAKE_SECONDS;
-        state.wake += if state.awake { step } else { -step };
+        state.wake += if lantern.lit { step } else { -step };
         state.wake = state.wake.clamp(0.0, 1.0);
         // Leaning on the lantern tips it slightly, and letting go sets the liquid swinging.
         let rest = pushing.map_or(Vec2::ZERO, |v| Vec2::new(v.x, v.z) * 0.06);
-        state.slosh.step(rest, style);
-        state.show(lantern, style, filling, glow);
+        state.slosh.step(rest, &style);
+        state.show(lantern, &style, filling, glow);
     }
 }
 

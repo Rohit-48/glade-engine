@@ -8,7 +8,7 @@ facts behind them, the glade's look and its assets, and the log.
 "Glade" is a working name: a small creature in a dark forest glade, a pool of warm light, and a glass
 lantern it can wake up.
 
-**Status: milestones 0 to 9 and 11 are finished. 10 works for the glade, and 10b makes it reusable. That is next.**
+**Status: milestones 0 to 11 are finished, including 10b. `docs/ENGINE_PLAN.md` says what is next.**
 
 | Milestone | State | Commit |
 |---|---|---|
@@ -22,8 +22,9 @@ lantern it can wake up.
 | 7 Glass, liquid, glow | finished | `4f11468` |
 | 8 Physics, character, camera | finished | `7e02564` |
 | 9 Skeletal animation | finished | `8e8b893` |
-| 10 Audio, menu, save, package | works for the glade; settings share a file with the save, nothing is reusable (10b) | `dcb783a` |
-| 11 Split engine and game | finished | see the log |
+| 10 Audio, menu, save, package | finished for the glade, reusable since 10b | `dcb783a` |
+| 11 Split engine and game | finished | `98bf9b8` |
+| 10b Audio, menus, settings, saving for any game | finished | see the log |
 
 The models, textures and sounds are still placeholders.
 
@@ -569,3 +570,20 @@ What makes the look, most important first:
 
   - Found by measuring: the split drew the ground before the rocks that hide it, which cost 0.16 ms. Fixed.
   - Screenshot: `docs/shots/m11.png`. The glade's look is unchanged.
+- 22 Dec 2026: **Milestone 10b done.** Sounds, settings, saved games and the menu moved from the glade into the engine.
+  - Checked: fmt, clippy, 102 tests (72 engine, 30 glade), no wgpu errors. The glade's frames 0, 120 and 400 (awake) are pixel for
+    pixel the same as before.
+  - Played in a window with scripted keys. Glade: a version 1 save became a version 2 save plus `settings.ron`, and the game went on
+    at the lantern. Deleting the save kept the volumes. A damaged save was set aside. Broken `audio.ron`, sound, scene and shader
+    files were logged and the old version kept. Template: sound, menu, a slider moved with the keyboard, saving.
+  - Checked with the Windows output meter: each slider changes only its own channel, and with all at zero it is silent.
+  - **Bug found and fixed, older than this milestone:** the window could stop drawing after its first frame. It asked for the next
+    frame while drawing, and Windows can lose that request. This probably also explains milestone 10's run in which E did nothing.
+  - GPU time at 1920x1080 on the RTX 3050, median of 200 frames, and CPU time per step, median of 600:
+
+    | Game | Shadow | Opaque | Foliage | Grass | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest |
+    |---|---|---|---|---|---|---|---|---|---|---|---|
+    | glade | 0.23 | 0.53 | 0.89 | 0.85 | 0.33 | 1.15 | 0.20 | 0.10 | 4.33 ms | 0.07 ms | 0.14 ms |
+    | template | 0.03 | 0.37 | | | | 1.04 | 0.17 | 0.10 | 1.74 ms | under 0.01 ms | 0.01 ms |
+
+  - Not judged by ear. The volume sliders moved to a settings page of their own.

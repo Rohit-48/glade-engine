@@ -1,140 +1,60 @@
 //! What happens in the glade, from start to saving.
 
-use std::path::PathBuf;
-
-use engine::{egui, prelude::*};
+use engine::{
+    egui::{self, RichText},
+    prelude::*,
+};
 
 use crate::{
-    audio::{Audio, Cue, Sound},
     creature, lantern,
-    menu::{Choice, Menu, show_hint},
-    save::{Progress, Save},
     stage_camera::{FollowCamera, StageCamera},
 };
 
-const SCENE: &str = "demo";
+pub const SCENE: &str = "demo";
+/// Name of the only saved game.
+const SLOT: &str = "save";
+const KEYS: &str =
+    "WASD walks, E wakes the lantern\nRight mouse turns, wheel zooms\nEsc opens this menu";
 
 #[derive(Default)]
 pub struct Glade {
-    menu: Menu,
-    /// None in tests and screenshots, which are silent and save nothing.
-    audio: Option<Audio>,
-    save_path: Option<PathBuf>,
-    /// Where the next scene to appear continues.
-    saved: Option<Progress>,
-    /// The state after the last step. None without a creature.
-    progress: Option<Progress>,
+    /// There is a game to go back to, and to save.
+    has_game: bool,
     follow: Option<FollowCamera>,
     /// What E would do right now.
     pub hint: Option<&'static str>,
-    pub cues: Vec<Cue>,
-}
-
-impl Glade {
-    #[cfg(test)]
-    pub fn continuing(saved: Progress) -> Self {
-        Self {
-            saved: Some(saved),
-            ..Default::default()
-        }
-    }
-
-    #[cfg(test)]
-    pub fn progress(&self) -> Option<Progress> {
-        self.progress
-    }
-
-    fn save(&self) {
-        let Some(path) = &self.save_path else { return };
-        let game = self.progress.filter(|_| self.menu.has_game);
-        match Save::new(self.menu.volumes, game).store(path) {
-            Ok(()) => log::info!("saved the game"),
-            Err(error) => log::error!("{error:#}"),
-        }
-    }
-
-    fn choose(&mut self, choice: Choice, ctx: &mut Context) {
-        match choice {
-            Choice::Continue => self.menu.open = false,
-            Choice::NewGame => {
-                self.saved = None;
-                self.menu.has_game = true;
-                self.menu.open = false;
-                ctx.load_scene(SCENE);
-            }
-            Choice::Quit => ctx.quit(),
-        }
-    }
-
-    /// Escape goes back and forth between the game and the menu.
-    fn toggle_menu(&mut self) {
-        if !self.menu.open {
-            self.menu.open = true;
-            self.save();
-        } else if self.menu.has_game {
-            self.menu.open = false;
-        }
-    }
 }
 
 impl Game for Glade {
     fn start(&mut self, _: &mut World, ctx: &mut Context) {
-        if !ctx.is_headless() {
-            let path = ctx.folder().join("save.ron");
-            let save = Save::load(&path);
-            self.menu = Menu::new(save.game.is_some(), save.volumes);
-            self.saved = save.game;
-            self.save_path = Some(path);
-            ctx.ui_takes_input = true;
+        self.has_game = ctx.load(SLOT);
+        if !self.has_game {
+            ctx.load_scene(SCENE);
         }
-        ctx.load_scene(SCENE);
+        ctx.open_menu();
+        ctx.play("music", None);
+        ctx.play("ambience", None);
     }
 
     fn loaded(&mut self, world: &mut World, ctx: &mut Context) -> Result<()> {
-        if self.audio.is_none() && !ctx.is_headless() {
-            let sound = ctx.style.get::<Sound>();
-            self.audio = Some(Audio::new(sound, self.menu.volumes)?);
-        }
-        let edited = ctx.scene_edited();
-        let mut restore = if edited { self.progress } else { self.saved };
-        if let Some(saved) = &mut restore
-            && !edited
-        {
-            saved.lantern_awake |= ctx.flag("awake");
-        }
-        let awake = restore.map_or(ctx.flag("awake"), |saved| saved.lantern_awake);
-        lantern::prepare(world, ctx, awake);
-
-        let home = creature::prepare(world, ctx)?;
+        lantern::prepare(world, ctx);
+        let creature = creature::prepare(world, ctx)?;
         let limits = world.query::<&StageCamera>().iter().next().cloned();
-        let mut follow = home
-            .zip(limits)
-            .map(|(home, limits)| FollowCamera::new(ctx.camera, ctx.focus, limits, home));
-        if let Some(saved) = &restore {
-            creature::restore(world, ctx, saved);
-        }
-        let now = creature::find(world);
-        if let (Some(follow), Some((feet, _))) = (&mut follow, now) {
-            match &self.follow {
-                Some(old) if edited => {
-                    follow.keep_view(old);
-                    ctx.camera = follow.camera();
-                }
-                _ if restore.is_some() => ctx.camera = follow.jump(feet),
-                // A new game starts with the camera of the scene file.
-                _ => {}
+        let old = self.follow.take().filter(|_| ctx.scene_edited());
+        if let (Some((home, feet)), Some(limits)) = (creature, limits) {
+            let mut follow = FollowCamera::new(ctx.camera, ctx.focus, limits, home);
+            if let Some(old) = old {
+                follow.keep_view(&old);
+                ctx.camera = follow.camera();
+            } else if feet != home {
+                // A new game starts with the camera of the scene file, a saved one doesn't.
+                ctx.camera = follow.jump(feet);
             }
+            self.follow = Some(follow);
         }
-        if let Some((feet, yaw)) = now {
+        if let Some((_, feet)) = creature {
             ctx.focus = feet;
-            self.progress = Some(Progress {
-                feet,
-                yaw,
-                lantern_awake: awake,
-            });
         }
-        self.saved = None;
-        self.follow = follow;
         Ok(())
     }
 
@@ -146,55 +66,58 @@ impl Game for Glade {
         let pressed = ctx.input.take_press(KeyCode::KeyE) && self.hint.is_some();
         let touched = creature::interact(world, pressed);
         let lantern = lantern::find(world);
-        let pushing = creature::walk(world, ctx, wish, lantern, &mut self.cues);
-        let now = creature::find(world);
-        if let Some((feet, _)) = now {
+        let pushing = creature::walk(world, ctx, wish, lantern);
+        if let Some((feet, _)) = creature::find(world) {
             ctx.focus = feet;
         }
-        lantern::update(world, ctx, touched, pushing, &mut self.cues);
+        lantern::update(world, ctx, touched, pushing);
         let busy = ctx.is_flying() || creature::is_interacting(world);
         self.hint = lantern::hint(world, ctx.focus).filter(|_| !busy);
         if let Some(follow) = &mut self.follow {
             ctx.camera = follow.step(&mut ctx.input, ctx.focus);
         }
-        self.progress = now.map(|(feet, yaw)| Progress {
-            feet,
-            yaw,
-            lantern_awake: lantern::is_awake(world),
-        });
-
-        if let Some(audio) = &mut self.audio {
-            let sound = ctx.style.get::<Sound>();
-            for cue in self.cues.drain(..) {
-                audio.play(cue, &ctx.camera, sound);
-            }
-            if ctx.folder_changed("audio") {
-                match audio.reload(sound) {
-                    Ok(()) => log::info!("reloaded sounds"),
-                    Err(error) => log::error!("kept the old sounds: {error:#}"),
-                }
-            }
-        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &World, ctx: &mut Context) {
-        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-            self.toggle_menu();
-        }
-        if self.menu.open {
-            if let Some(choice) = self.menu.show(ui.ctx()) {
-                self.choose(choice, ctx);
+        let menu = Menu {
+            title: "Glade",
+            entries: if self.has_game {
+                &["New game"]
+            } else {
+                &["Start"]
+            },
+            can_continue: self.has_game,
+            help: KEYS,
+        };
+        match ctx.menu(ui, &menu) {
+            Some(MenuEvent::Opened) => ctx.save(SLOT),
+            // Either of the two entries.
+            Some(MenuEvent::Chosen(_)) => {
+                self.has_game = true;
+                ctx.load_scene(SCENE);
             }
-        } else if let Some(hint) = self.hint {
-            show_hint(ui.ctx(), hint);
+            None => {}
         }
-        ctx.ui_takes_input = self.menu.open;
-        if let Some(audio) = &mut self.audio {
-            audio.adjust(ctx.style.get::<Sound>(), self.menu.volumes);
+        if let Some(hint) = self.hint.filter(|_| !ctx.is_menu_open()) {
+            show_hint(ui.ctx(), hint);
         }
     }
 
-    fn closing(&mut self, _: &World, _: &mut Context) {
-        self.save();
+    fn closing(&mut self, _: &World, ctx: &mut Context) {
+        if self.has_game {
+            ctx.save(SLOT);
+        }
     }
+}
+
+/// One line at the bottom of the screen that says which key does something here.
+fn show_hint(context: &egui::Context, hint: &str) {
+    egui::Area::new(egui::Id::unique("hint"))
+        .anchor(egui::Align2::CENTER_BOTTOM, (0.0, -36.0))
+        .interactable(false)
+        .show(context, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(hint).size(18.0)).extend());
+            });
+        });
 }

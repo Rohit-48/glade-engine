@@ -6,24 +6,31 @@ mod app;
 pub mod assets;
 pub mod camera;
 pub mod color;
+mod files;
 mod game;
 pub mod headless;
 pub mod input;
 mod logging;
+mod menu;
 pub mod plugins;
 mod reload;
 mod render;
 mod ron_fields;
 mod runner;
+mod save;
 pub mod scene;
+mod settings;
 pub mod style;
 pub mod time;
 mod transform;
 
 pub use app::App;
 pub use game::{Component, Context, Game, Plugin, Plugins, Setup};
+pub use menu::{Menu, MenuEvent, MenuStyle};
 pub use runner::Runner;
-pub use transform::{Blend, Transform};
+pub use save::{Convert, SavedGame};
+pub use settings::Settings;
+pub use transform::{Blend, Start, Transform};
 
 // Games use these through the engine, so that there is only one version of each.
 pub use {egui, glam, hecs, image};
@@ -39,8 +46,8 @@ pub mod prelude {
     pub use winit::keyboard::KeyCode;
 
     pub use crate::{
-        App, Context, Game, Plugin, Setup, Transform, camera::Camera, egui::Ui, input::Input,
-        plugins::*, time::STEP,
+        App, Context, Game, Menu, MenuEvent, Plugin, Setup, Transform, camera::Camera, egui::Ui,
+        input::Input, plugins::*, time::STEP,
     };
 }
 

@@ -62,14 +62,19 @@ the user replaces placeholders with finished models.
 - A plugin with a render pass implements `Feature` in `src/render/mod.rs`. The order there is fixed: solid things first,
   see-through things last. Draw what hides other things first: ground before rocks cost 0.16 ms.
 - WGSL entry points can't call each other. Put shared code in a plain function.
-- Files that a game writes go to `ctx.folder()`, which is `%APPDATA%\<title>`. Live tests set their own `APPDATA`, so they
+- Sounds are listed in the game's `assets/audio.ron` and played with `ctx.play(name, place)`. Each channel there gets a slider.
+- A saved game holds the differences from the scene file, for components marked with `App::saves`, by the object's name in the
+  layout. Raise `App::save_version` and extend its convert function when old files no longer fit.
+- Ask for the next frame in `about_to_wait`, never while drawing: Windows can lose that request, and the picture freezes.
+- Files that a game writes go to `%APPDATA%\<title>`: `settings.ron`, saved games and the log. Live tests set their own `APPDATA`, so they
   never touch the user's game. Run a program directly only with `CARGO_MANIFEST_DIR` set to the game's folder, because
   that is where it finds `assets/` while developing. A packaged game finds `assets/` next to the exe.
 - Never write a path of this computer into the program.
 - Lighting is linear HDR. Tonemap once, at the end, in `composite.wgsl`. `Post` in `post.wgsl` must
   match `PostUniform` in `src/render/post.rs`.
 - Assets and engine shaders reload while running. A failed reload logs and keeps the old version.
-- Test the window as well as headless mode: the panel only exists there.
+- Test the window as well as headless mode: the panel only exists there. Play one window at a time, with the window on top:
+  Windows draws no covered window, and egui needs the focus.
 - Any wgpu error is a bug. They are logged and make the program exit with a failure code.
 - +Y up, right-handed.
 

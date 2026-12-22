@@ -1,0 +1,24 @@
+// Every sound of the game. Saving this file while the game runs changes what you hear.
+//
+// files:    in assets/audio. With several, they take turns.
+// channel:  one of the channels below. Each of them has a slider in the settings.
+// level:    decibels. 0 plays the file as it is, and every 10 less sounds about half as loud.
+// looped:   repeats for ever.
+// pitch:    how much higher or lower it may be each time.
+// distance: how far from the camera a sound in the world has its level. Closer is louder.
+(
+    channels: ["Music", "Ambience", "Effects"],
+    sounds: {
+        "music": (files: ["music.wav"], channel: "Music", level: -20.0, looped: true),
+        "ambience": (files: ["ambience.wav"], channel: "Ambience", level: -8.0, looped: true),
+        "step": (
+            files: ["footstep_1.wav", "footstep_2.wav", "footstep_3.wav"],
+            channel: "Effects",
+            level: -14.0,
+            pitch: 0.07,
+            distance: 11.0,
+        ),
+        "wake": (files: ["lantern_wake.wav"], channel: "Effects", level: -6.0, distance: 11.0),
+        "sleep": (files: ["lantern_sleep.wav"], channel: "Effects", level: -6.0, distance: 11.0),
+    },
+)

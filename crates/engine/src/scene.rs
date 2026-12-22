@@ -17,7 +17,8 @@ use crate::{
     camera::Camera,
     game::Setup,
     ron_fields::parse,
-    transform::Transform,
+    save::SavedGame,
+    transform::{Start, Transform},
 };
 
 #[derive(Debug, Deserialize)]
@@ -110,8 +111,10 @@ pub struct Lighting {
     pub shadow_area: Area,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Object {
+    /// From the layout, for example `rock_a.003`. No other object has the same.
+    pub name: String,
     /// Index into `Scene::models`.
     pub model: usize,
     pub transform: Mat4,
@@ -123,8 +126,6 @@ pub struct Object {
 pub(crate) struct Shown {
     /// Index into `Scene::objects`.
     pub object: usize,
-    /// Where the layout put it.
-    pub start: Transform,
 }
 
 impl Scene {
@@ -201,17 +202,24 @@ impl Scene {
         }
     }
 
-    /// Makes one entity per object, in the same order.
-    pub(crate) fn spawn(&self, world: &mut World, setup: &Setup) -> Result<Vec<Entity>> {
+    /// Makes one entity per object, in the same order, with the changes of a saved game.
+    pub(crate) fn spawn(
+        &self,
+        world: &mut World,
+        setup: &Setup,
+        saved: Option<&SavedGame>,
+    ) -> Result<Vec<Entity>> {
+        for name in saved.iter().flat_map(|game| game.object_names()) {
+            if !self.objects.iter().any(|object| object.name == name) {
+                log::warn!("the saved game mentions {name}, which is no longer in the scene");
+            }
+        }
         let mut entity = EntityBuilder::new();
         let mut spawned = Vec::with_capacity(self.objects.len());
         for (index, object) in self.objects.iter().enumerate() {
             let start = Transform::from_matrix(object.transform);
-            let shown = Shown {
-                object: index,
-                start,
-            };
-            entity.add(start).add(shown);
+            entity.add(start).add(Start(start));
+            entity.add(Shown { object: index });
             if let Some(skeleton) = &self.models[object.model].skeleton {
                 entity.add(skeleton.rest()).add(skeleton.clone());
             }
@@ -220,6 +228,10 @@ impl Scene {
                 setup
                     .attach(component, values.get_ron(), &mut entity)
                     .with_context(|| format!("prefab {name}"))?;
+            }
+            if let Some(patch) = saved.and_then(|game| game.object(&object.name)) {
+                let applied = setup.saved.apply(patch, &mut entity);
+                applied.with_context(|| format!("saved object {}", object.name))?;
             }
             spawned.push(world.spawn(entity.build()));
         }
@@ -243,6 +255,7 @@ fn place(markers: &[Marker], prefabs: &[(String, Prefab)]) -> Result<Vec<Object>
                     )
                 })?;
             Ok(Object {
+                name: marker.name.clone(),
                 model,
                 transform: marker.transform,
                 moves: prefabs[model].1.moves,
@@ -309,6 +322,7 @@ mod tests {
         let text = format!("(model: \"door.glb\", components: {{{components}}})");
         let camera = Camera::looking_at(Vec3::Z, Vec3::ZERO, 1.0);
         let door = Object {
+            name: "door".into(),
             model: 0,
             transform: Mat4::from_translation(Vec3::X),
             moves: false,
@@ -316,7 +330,7 @@ mod tests {
         let mut scene = Scene::from_parts(camera, vec![Model::default()], vec![door]);
         scene.prefabs = vec![("door".into(), ron::from_str(&text)?)];
         let mut world = World::new();
-        scene.spawn(&mut world, &setup)?;
+        scene.spawn(&mut world, &setup, None)?;
         Ok(world)
     }
 
