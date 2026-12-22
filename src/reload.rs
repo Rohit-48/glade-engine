@@ -20,6 +20,7 @@ pub struct Changes {
     pub style: bool,
     /// Scene files, models and textures.
     pub scene: bool,
+    pub sounds: bool,
 }
 
 pub struct Watcher {
@@ -80,6 +81,7 @@ impl Pending {
             Some("shaders") => self.changes.shaders = true,
             Some("style.ron") => self.changes.style = true,
             Some("scenes" | "models" | "textures") => self.changes.scene = true,
+            Some("audio") => self.changes.sounds = true,
             _ => return,
         }
         self.last = Some(now);

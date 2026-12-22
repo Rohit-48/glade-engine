@@ -12,6 +12,7 @@ use crate::{
     camera::{Camera, FollowCamera},
     input::Input,
     physics::Physics,
+    save::Progress,
     scene::{Area, LanternShape, Role, Scene},
     style::{Liquid, Style},
     time::{STEP, approach},
@@ -27,6 +28,8 @@ const REACH: f32 = 2.4;
 const WAKE_SECONDS: f32 = 2.5;
 /// The lantern reacts after this share of the interact clip.
 const TOUCH: f32 = 0.5;
+/// Steps are only heard above this share of the walking speed.
+const AUDIBLE_WALK: f32 = 0.3;
 /// Seconds in which the interact clip takes over from the others, and gives way again.
 const CROSSFADE: f32 = 0.15;
 /// The focus never comes closer than this.
@@ -137,7 +140,17 @@ pub struct Sim {
     focus_before: f32,
     /// True when E would do something.
     can_reach_lantern: bool,
+    cues: Vec<Cue>,
     steps: u64,
+}
+
+/// Something that happened and makes a sound, and where.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cue {
+    /// A foot touches the ground.
+    Step(Vec3),
+    Wake(Vec3),
+    Sleep(Vec3),
 }
 
 /// What the renderer needs to know about one moment in time.
@@ -223,6 +236,7 @@ impl Sim {
             focus,
             focus_before: focus,
             can_reach_lantern: false,
+            cues: Vec::new(),
             steps: 0,
         })
     }
@@ -257,6 +271,47 @@ impl Sim {
         new.steps = self.steps;
         *self = new;
         Ok(())
+    }
+
+    /// What a save file needs to know. None without a character.
+    pub fn progress(&self) -> Option<Progress> {
+        let mut places = self.world.query::<(&Place, &Walker)>();
+        let (place, _) = places.iter().next()?;
+        let mut lanterns = self.world.query::<&Lantern>();
+        Some(Progress {
+            feet: place.feet,
+            yaw: place.yaw,
+            lantern_awake: lanterns.iter().any(|lantern| lantern.awake),
+        })
+    }
+
+    /// Puts the character and the lantern of a new game where a save file had them.
+    pub fn restore(&mut self, saved: &Progress) {
+        for (place, before, _) in self
+            .world
+            .query_mut::<(&mut Place, &mut Before, &mut Walker)>()
+        {
+            // The scene may have changed since then. Lifted a little, in case the ground rose.
+            let feet = keep_inside(saved.feet, &self.walk_area) + Vec3::Y * 0.1;
+            place.feet = self.physics.drop_to_ground(feet);
+            place.yaw = saved.yaw;
+            before.0 = *place;
+            self.subject = place.feet;
+        }
+        for lantern in self.world.query_mut::<&mut Lantern>() {
+            lantern.awake = saved.lantern_awake;
+            lantern.wake = f32::from(u8::from(saved.lantern_awake));
+            lantern.wake_before = lantern.wake;
+        }
+        self.camera = self.follow.jump(self.subject);
+        self.camera_before = self.camera;
+        self.focus = distance_ahead(&self.camera, self.subject).max(NEAREST_FOCUS);
+        self.focus_before = self.focus;
+    }
+
+    /// Everything that made a sound since the last call.
+    pub fn take_cues(&mut self) -> Vec<Cue> {
+        std::mem::take(&mut self.cues)
     }
 
     /// Advances the world by exactly one `time::STEP`.
@@ -371,9 +426,14 @@ impl Sim {
                 let distance = (place.feet - before.0.feet).with_y(0.0).length();
                 let now = &mut animator.now;
                 now.idle += STEP;
+                let landed = (now.walk * 2.0).floor();
                 now.walk += distance / self.stride;
                 let walking = (distance / (WALK_SPEED * STEP)).min(1.0);
                 now.walking += (walking - now.walking) * approach(AGILITY);
+                // One foot lands at the start of the walk clip and the other in the middle.
+                if (now.walk * 2.0).floor() > landed && now.walking > AUDIBLE_WALK {
+                    self.cues.push(Cue::Step(place.feet));
+                }
             }
             self.subject = place.feet;
         }
@@ -390,6 +450,11 @@ impl Sim {
             lantern.tilt_before = lantern.slosh.tilt;
             if touched {
                 lantern.awake = !lantern.awake;
+                let place = lantern.shape.bottom;
+                self.cues.push(match lantern.awake {
+                    true => Cue::Wake(place),
+                    false => Cue::Sleep(place),
+                });
                 let nudge = away.normalize_or_zero();
                 lantern.slosh.speed += Vec2::new(nudge.x, nudge.z) * 1.2;
             }
@@ -612,7 +677,9 @@ mod tests {
         input.press(KeyCode::KeyE);
         let touching = run(&mut sim, &mut input, 5);
         assert_eq!((touching.hint, touching.lantern.wake), (None, 0.0));
+        sim.take_cues();
         let awake = run(&mut sim, &mut input, 240);
+        assert_eq!(sim.take_cues(), [Cue::Wake(bottom)]);
         assert_eq!(awake.lantern.wake, 1.0);
         assert!(awake.lantern.surface.y > asleep.lantern.surface.y + 0.3);
     }
@@ -636,6 +703,8 @@ mod tests {
             "{}",
             now.walk
         );
+        let heard = sim.take_cues().len() as f32;
+        assert!((heard - 2.0 * now.walk).abs() <= 1.0, "{heard} steps");
 
         input.clear();
         run(&mut sim, &mut input, 60);
@@ -668,6 +737,44 @@ mod tests {
             }
             last = now;
         }
+    }
+
+    #[test]
+    fn a_saved_game_continues_in_the_same_place() {
+        let mut sim = demo();
+        let mut input = Input::default();
+        input.press(KeyCode::KeyS);
+        run(&mut sim, &mut input, 90);
+        input.clear();
+        let old = run(&mut sim, &mut input, 300);
+        let saved = Progress {
+            lantern_awake: true,
+            ..sim.progress().unwrap()
+        };
+
+        let mut sim = demo();
+        sim.restore(&saved);
+        let new = run(&mut sim, &mut input, 1);
+        assert!(old.player.unwrap().distance(new.player.unwrap()) < 0.05);
+        assert!(old.camera.position.distance(new.camera.position) < 0.1);
+        assert!((old.focus_distance - new.focus_distance).abs() < 0.1);
+        assert_eq!(new.lantern.wake, 1.0);
+        // The world starts out moving normally, without a jolt.
+        let later = run(&mut sim, &mut input, 60);
+        assert!(new.player.unwrap().distance(later.player.unwrap()) < 0.03);
+    }
+
+    #[test]
+    fn a_save_from_far_away_ends_up_inside_the_glade() {
+        let mut sim = demo();
+        let saved = Progress {
+            feet: Vec3::new(900.0, 1.0, 0.0),
+            yaw: 0.0,
+            lantern_awake: false,
+        };
+        sim.restore(&saved);
+        let end = run(&mut sim, &mut Input::default(), 60).player.unwrap();
+        assert!((-1.0..4.0).contains(&end.y), "{end}");
     }
 
     #[test]

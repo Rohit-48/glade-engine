@@ -7,17 +7,18 @@ Small Rust 3D engine plus one demo scene. PLAN.md holds the design, milestones a
 The project lives at `C:\dev\glade` and builds with the Windows toolchain. From WSL, call
 `/mnt/c/Users/Rohit/.cargo/bin/cargo.exe` with the repo as the working directory.
 
-- `cargo run` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, F1 panel, F2 flies
+- `cargo run` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, Esc menu, F1 panel, F2 flies
   with WASD and Q/E)
 - `cargo run -- --scene demo --frame 120 --shot out.png`
 - `--awake` starts with the lantern awake
 - `cargo run -- --timings` prints the median GPU time per pass
+- `powershell.exe -ExecutionPolicy Bypass -File tools/package.ps1` builds the zip for other computers in `target/dist`
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
 - `cargo test`
 - `python3 tools/compare.py out.png` compares brightness with the reference
 
-Placeholder models and leaf mask: run Blender with `-b --factory-startup -P blender/placeholders.py`. It never
+Placeholder sounds: `python3 tools/placeholder_sounds.py`. Placeholder models and leaf mask: run Blender with `-b --factory-startup -P blender/placeholders.py`. It never
 overwrites a file, because the user replaces placeholders with finished models.
 
 ## Rules
@@ -39,6 +40,10 @@ overwrites a file, because the user replaces placeholders with finished models.
 - `MAX_JOINTS` in `src/animation.rs` and `Influence` in `src/assets/gltf.rs` must match `common.wgsl`. The
   character's model needs clips `idle`, `walk` and `interact` if it has a skeleton.
 - WGSL entry points can't call each other. Put shared code in a plain function.
+- Sounds are cues that `Sim` collects and `src/audio.rs` plays. A computer without a sound device must still work.
+- The save, settings and the packaged game's log are in `%APPDATA%\Glade`. Live tests set their own `APPDATA`, so
+  they never touch the user's game.
+- The packaged game finds `assets/` next to the exe. Never write a path of this computer into the program.
 - A new pass also goes into `PASSES` in `src/render/timing.rs`.
 - Lighting is linear HDR. Tonemap once, at the end, in `composite.wgsl`. `Post` in `post.wgsl` must
   match `PostUniform` in `src/render/post.rs`.

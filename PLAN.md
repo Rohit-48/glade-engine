@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 9 done, waiting for review. Next: milestone 10.**
+**Status: milestone 10 done, waiting for review. Next: milestone 11, see `docs/ENGINE_PLAN.md`.**
 
 ## 1. Decisions
 
@@ -147,15 +147,16 @@ glade/
     app.rs                 window, event loop, reloading
     headless.rs            screenshot and timing mode
     input.rs  camera.rs  time.rs  sim.rs  color.rs  style.rs  scene.rs  reload.rs
+    physics.rs  animation.rs  grass.rs  audio.rs  save.rs  menu.rs
     assets/                gltf.rs, texture.rs (plain data, no GPU)
     render/                mod.rs (pass order), window.rs, gpu.rs, shader.rs, mesh.rs, scene.rs, timing.rs,
                            shadow.rs, opaque.rs, grass.rs, foliage.rs, glass.rs, post.rs, ui.rs
-    game/                  physics.rs, character.rs, interact.rs, anim.rs, audio.rs, save.rs, menu.rs
   assets/
     scenes/demo.ron  style.ron
     shaders/               common.wgsl, ramp.wgsl, grass.wgsl, ...
     models/  textures/  audio/
   blender/                 your .blend sources, placeholders.py
+  tools/                   compare.py, placeholder_sounds.py, package.ps1
   tests/
 ```
 
@@ -267,7 +268,7 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 | M5 | `leaf_card_a`, `leaf_card_b`, `leaf_mask.png` | Broad pointed leaves. One 1024² leaf texture with alpha, plus a greyscale mask for the light |
 | M7 | `lantern.glb` | Materials named `glass`, `liquid`, `glow`, the rest solid. Glass and liquid are separate closed, convex shapes; the liquid fills the whole inside and the engine cuts it at its level. Markings are a patch just outside the glass, with UVs and a texture with alpha. |
 | M9 | `creature.glb` | Faces Blender's +Y, about 0.8 tall and 0.75 wide without ears or leaves, feet at the origin. Up to 8k tris, 40 bones (the engine allows 64), 4 weights per vertex, plain materials only. One NLA track per clip: `idle` and `walk` loop, so their first and last frame must be the same pose; `interact` touches the lantern in the middle. Export with animation mode "NLA Tracks". No root motion: the walk stays in place. Set `stride` in `demo.ron` to the distance one walk cycle covers. |
-| M10 | Audio | Ambience, footsteps, lantern. Synthesised placeholders until you choose. |
+| M10 | Audio in `assets/audio` | WAV, 16 or 24 bit. `ambience.wav` loops, so its end must run into its start. `footstep_1` to `footstep_3`: one step each, with no silence in front. `lantern_wake`, `lantern_sleep`. `tools/placeholder_sounds.py` makes placeholders and never overwrites a file. Feet must land at the start and in the middle of the `walk` clip, because that is when steps are heard. |
 
 Export rules: glTF binary, active vertex colour layer included, +Y up, scale and rotation applied, modifiers applied, 1 Blender metre = 1 unit (one creature length),
 origin at the base. Collision meshes start with `col_`. Material names will choose the shader
@@ -522,3 +523,28 @@ What makes the look, most important first:
     large readable leaves and lit grass in the top left; the front and sides need more and more
     varied flowers (your models); the creature is plain, without texture or a strong silhouette
     (your model).
+- 22 Dec 2026: **Milestone 10 done.** It includes the two additions from `docs/ENGINE_PLAN.md`:
+  separate music, ambience and effects volumes, and a version number in the save.
+  - Checked: fmt, clippy, 84 tests. The zip was unpacked into a new folder with a space and an accent in
+    its name and played with scripted keys: start, walk, wake the lantern, menu, close, start again,
+    continue in the same place, quit. The development build was played while breaking a sound, a
+    shader and the style (old versions kept). No wgpu errors.
+  - Checked with the Windows output meter: each volume slider changes only its own sounds, and with
+    all three at zero the output is silent. Nobody has judged by ear yet how it sounds.
+  - The program needs only DLLs that belong to Windows. It has only run on this computer so far.
+  - GPU time at 1920x1080 on the RTX 3050, median of 250 frames:
+
+    | View | Shadow | Opaque | Foliage | Grass | Glass | DoF | Bloom | Composite | Total |
+    |---|---|---|---|---|---|---|---|---|---|
+    | Demo camera | 0.23 | 0.53 | 0.88 | 0.85 | 0.35 | 1.15 | 0.20 | 0.10 | 4.37 ms |
+
+  - How it works: `Sim` collects cues (a step, the lantern) and `src/audio.rs` plays them, louder when
+    the camera is close and on the side where they happen. Steps are tied to the walk clip. The save
+    is written to a second file first and then swapped. `tools/package.ps1` links the C runtime
+    into the program and collects the licences of all libraries.
+  - Known: the GPU times in the F1 panel leave out the panel and the menu themselves. An idle GPU lowers its
+    clock, so they can be higher than those of `--timings`. No icon, and Windows may warn about an
+    unknown publisher because the program is not signed. In one of the scripted runs the lantern
+    did not wake after E. It worked in the six runs after that, and I found no cause in the code.
+  - Screenshot: `docs/shots/m10.png`, pixel for pixel the same as milestone 9, so the brightness and the
+    three biggest gaps to the reference are unchanged.

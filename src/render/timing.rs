@@ -1,5 +1,7 @@
 //! Measures how long the GPU spends on each pass.
 
+use std::sync::mpsc::{self, Receiver};
+
 use anyhow::{Result, ensure};
 
 use super::gpu::Gpu;
@@ -22,6 +24,20 @@ pub struct Timer {
     warm_up: u32,
     frames: u32,
     frame: u32,
+    /// Finished measurements on their way back from the GPU.
+    arriving: Option<Arriving>,
+}
+
+struct Arriving {
+    buffer: wgpu::Buffer,
+    ready: Receiver<Result<(), wgpu::BufferAsyncError>>,
+}
+
+/// Median milliseconds per pass, and of whole frames.
+#[derive(Debug, Clone, Copy)]
+pub struct Times {
+    pub passes: [f32; PASSES.len()],
+    pub total: f32,
 }
 
 impl Timer {
@@ -42,6 +58,7 @@ impl Timer {
             warm_up,
             frames,
             frame: 0,
+            arriving: None,
         })
     }
 
@@ -74,12 +91,37 @@ impl Timer {
         self.frame += 1;
     }
 
-    /// Median milliseconds per pass, and of whole frames. Call after all frames are submitted.
-    pub fn read(&self, gpu: &Gpu) -> Result<([f32; PASSES.len()], f32)> {
+    /// Waits for the GPU. Call after all frames are submitted.
+    pub fn read(&self, gpu: &Gpu) -> Result<Times> {
         ensure!(
             self.frame >= self.warm_up + self.frames,
             "not all frames were drawn"
         );
+        let bytes = gpu.read_buffer(&self.copy_out(gpu))?;
+        Ok(self.evaluate(gpu, &bytes))
+    }
+
+    /// Never waits. Returns a result once every few frames and then measures again.
+    pub(super) fn poll(&mut self, gpu: &Gpu) -> Option<Times> {
+        if self.arriving.is_none() && self.frame >= self.warm_up + self.frames {
+            let buffer = self.copy_out(gpu);
+            let (sender, ready) = mpsc::channel();
+            buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+                // The receiver is gone if the panel was closed meanwhile.
+                let _ = sender.send(result);
+            });
+            self.arriving = Some(Arriving { buffer, ready });
+        }
+        let result = self.arriving.as_ref()?.ready.try_recv().ok()?;
+        let arrived = self.arriving.take()?;
+        self.frame = self.warm_up;
+        result.ok()?;
+        let bytes = arrived.buffer.get_mapped_range(..).ok()?.to_vec();
+        Some(self.evaluate(gpu, &bytes))
+    }
+
+    /// Copies all timestamps into a buffer that the CPU can read.
+    fn copy_out(&self, gpu: &Gpu) -> wgpu::Buffer {
         let count = self.frames * PASSES.len() as u32 * 2;
         let size = u64::from(count) * size_of::<u64>() as u64;
         let buffer = |usage| {
@@ -96,9 +138,11 @@ impl Timer {
         encoder.resolve_query_set(&self.queries, 0..count, &resolved, 0);
         encoder.copy_buffer_to_buffer(&resolved, 0, &readable, 0, size);
         gpu.queue.submit([encoder.finish()]);
-        let bytes = gpu.read_buffer(&readable)?;
-        let ticks: &[u64] = bytemuck::cast_slice(&bytes);
+        readable
+    }
 
+    fn evaluate(&self, gpu: &Gpu, bytes: &[u8]) -> Times {
+        let ticks: &[u64] = bytemuck::cast_slice(bytes);
         let to_ms = gpu.queue.get_timestamp_period() / 1_000_000.0;
         let frames: Vec<_> = ticks.as_chunks::<{ PASSES.len() * 2 }>().0.iter().collect();
         let time = |first: usize, last: usize| {
@@ -109,10 +153,10 @@ impl Timer {
                     .collect(),
             )
         };
-        Ok((
-            std::array::from_fn(|pass| time(pass * 2, pass * 2 + 1)),
-            time(0, PASSES.len() * 2 - 1),
-        ))
+        Times {
+            passes: std::array::from_fn(|pass| time(pass * 2, pass * 2 + 1)),
+            total: time(0, PASSES.len() * 2 - 1),
+        }
     }
 }
 

@@ -45,4 +45,5 @@
         shoulder: 0.2,
     ),
     vignette: (strength: 0.75, size: 0.35),
+    sound: (music: -20.0, ambience: -8.0, steps: -14.0, lantern: -6.0, distance: 11.0),
 )

@@ -1,6 +1,6 @@
 //! Window and event loop.
 
-use std::{sync::Arc, time::Instant};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use anyhow::{Result, bail};
 use winit::{
@@ -15,8 +15,17 @@ use winit::{
 };
 
 use crate::{
-    asset_path, input::Input, reload::Watcher, render::WindowRenderer, scene::Scene, sim::Sim,
-    style::Style, time::FixedStep,
+    asset_path,
+    audio::Audio,
+    input::Input,
+    menu::{Choice, Menu},
+    reload::Watcher,
+    render::WindowRenderer,
+    save::{self, Progress, Save},
+    scene::Scene,
+    sim::Sim,
+    style::Style,
+    time::FixedStep,
 };
 
 /// Opens the window and runs until it is closed. Fails if anything went wrong on the way,
@@ -24,15 +33,28 @@ use crate::{
 pub fn run(scene_name: &str, scene: Scene) -> Result<()> {
     let style = Style::load(&asset_path("style.ron"))?;
     let watcher = Watcher::new(asset_path(""))?;
+    let save_path = save::folder().join("save.ron");
+    let save = Save::load(&save_path);
+    let audio = Audio::new(&style.sound, save.volumes)?;
+    let mut sim = Sim::new(&scene)?;
+    if let Some(game) = &save.game {
+        sim.restore(&Progress {
+            lantern_awake: game.lantern_awake || scene.awake,
+            ..*game
+        });
+    }
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut app = App {
         scene_name: scene_name.to_owned(),
         style,
-        sim: Sim::new(&scene)?,
+        sim,
         scene,
         watcher,
+        audio,
+        menu: Menu::new(save.game.is_some(), save.volumes),
+        save_path,
         input: Input::default(),
         clock: FixedStep::default(),
         last_frame: Instant::now(),
@@ -40,6 +62,7 @@ pub fn run(scene_name: &str, scene: Scene) -> Result<()> {
         failure: None,
     };
     event_loop.run_app(&mut app)?;
+    app.save();
 
     if let Some(error) = app.failure {
         return Err(error);
@@ -60,6 +83,9 @@ struct App {
     scene: Scene,
     sim: Sim,
     watcher: Watcher,
+    audio: Audio,
+    menu: Menu,
+    save_path: PathBuf,
     input: Input,
     clock: FixedStep,
     last_frame: Instant,
@@ -113,9 +139,45 @@ impl App {
             });
             report("scene", loaded);
         }
+        if changes.sounds {
+            report("sounds", self.audio.reload(&self.style.sound));
+        }
     }
 
-    fn frame(&mut self) -> Result<()> {
+    fn save(&self) {
+        let game = self.menu.has_game.then(|| self.sim.progress()).flatten();
+        let save = Save::new(self.menu.volumes, game);
+        match save.store(&self.save_path) {
+            Ok(()) => log::info!("saved the game"),
+            Err(error) => log::error!("{error:#}"),
+        }
+    }
+
+    /// Escape goes back and forth between the game and the menu.
+    fn toggle_menu(&mut self) {
+        self.input.clear();
+        if !self.menu.open {
+            self.menu.open = true;
+            self.save();
+        } else if self.menu.has_game {
+            self.menu.open = false;
+        }
+    }
+
+    fn choose(&mut self, choice: Choice, event_loop: &ActiveEventLoop) -> Result<()> {
+        match choice {
+            Choice::Continue => self.menu.open = false,
+            Choice::NewGame => {
+                self.sim = Sim::new(&self.scene)?;
+                self.menu.has_game = true;
+                self.menu.open = false;
+            }
+            Choice::Quit => event_loop.exit(),
+        }
+        Ok(())
+    }
+
+    fn frame(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         self.reload_changes();
         let Some(running) = &mut self.running else {
             return Ok(());
@@ -127,14 +189,23 @@ impl App {
             self.sim.step(&mut self.input, &self.style);
         }
         let snapshot = self.sim.snapshot(self.clock.alpha());
-        let actions = running.renderer.render(&mut self.style, &snapshot)?;
+        for cue in self.sim.take_cues() {
+            self.audio.play(cue, &snapshot.camera, &self.style.sound);
+        }
+        let actions = running
+            .renderer
+            .render(&mut self.style, &mut self.menu, &snapshot)?;
+        self.audio.adjust(&self.style.sound, self.menu.volumes);
         if actions.save_style {
             match self.style.save(&asset_path("style.ron")) {
                 Ok(()) => log::info!("saved style.ron"),
                 Err(error) => log::error!("{error:#}"),
             }
         }
-        Ok(())
+        match actions.choice {
+            Some(choice) => self.choose(choice, event_loop),
+            None => Ok(()),
+        }
     }
 
     fn stop_on_error(&mut self, event_loop: &ActiveEventLoop, result: Result<()>) {
@@ -164,7 +235,7 @@ impl ApplicationHandler for App {
         let Some(running) = &mut self.running else {
             return;
         };
-        let used_by_panel = running.renderer.on_event(&event);
+        let used_by_panel = running.renderer.on_event(&event) || self.menu.open;
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -176,7 +247,7 @@ impl ApplicationHandler for App {
                 if running.window.is_minimized() != Some(true) {
                     running.window.request_redraw();
                 }
-                let result = self.frame();
+                let result = self.frame(event_loop);
                 self.stop_on_error(event_loop, result);
             }
             WindowEvent::KeyboardInput {
@@ -189,6 +260,16 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => running.renderer.toggle_panel(),
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(KeyCode::Escape),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                ..
+            } => self.toggle_menu(),
             // Releases always get through, so nothing stays held down.
             WindowEvent::KeyboardInput { event, .. }
                 if !used_by_panel || event.state == ElementState::Released =>

@@ -29,7 +29,7 @@ use scene::GpuScene;
 use shadow::ShadowPass;
 
 pub use gpu::create_instance;
-pub use timing::{PASSES, Timer};
+pub use timing::{PASSES, Timer, Times};
 pub use window::WindowRenderer;
 
 /// Half floats store light far brighter than white, which bloom and the tonemap need.

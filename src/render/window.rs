@@ -8,9 +8,13 @@ use winit::{dpi::PhysicalSize, event::WindowEvent, window::Window};
 
 use super::{
     Renderer, create_instance,
-    ui::{Actions, Ui},
+    timing::{Timer, Times},
+    ui::{Actions, Overlay, Ui},
 };
-use crate::{sim::Snapshot, style::Style};
+use crate::{menu::Menu, sim::Snapshot, style::Style};
+
+/// Frames behind each update of the times in the panel.
+const TIMED_FRAMES: u32 = 30;
 
 /// Not an sRGB format, which would make the GPU encode colours. The composite pass does that
 /// itself, because egui blends its panel in already encoded colours.
@@ -20,6 +24,7 @@ pub struct WindowRenderer {
     window: Arc<Window>,
     pub renderer: Renderer,
     ui: Ui,
+    times: Option<Times>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
 }
@@ -44,6 +49,7 @@ impl WindowRenderer {
             window,
             renderer,
             ui,
+            times: None,
             surface,
             config,
         })
@@ -59,17 +65,28 @@ impl WindowRenderer {
         self.configure();
     }
 
-    /// Returns true if the panel used the event, so the game should ignore it.
+    /// Returns true if the panel or the menu used the event, so the game should ignore it.
     pub fn on_event(&mut self, event: &WindowEvent) -> bool {
         self.ui.on_event(&self.window, event)
     }
 
     pub fn toggle_panel(&mut self) {
         self.ui.visible = !self.ui.visible;
+        // Measuring only runs while someone is looking. A GPU that can't leaves the times out.
+        self.times = None;
+        self.renderer.timer = match self.ui.visible {
+            true => Timer::new(&self.renderer.gpu, 0, TIMED_FRAMES).ok(),
+            false => None,
+        };
     }
 
     /// Draws one frame. The panel may edit `style`, which shows from the next frame on.
-    pub fn render(&mut self, style: &mut Style, snapshot: &Snapshot) -> Result<Actions> {
+    pub fn render(
+        &mut self,
+        style: &mut Style,
+        menu: &mut Menu,
+        snapshot: &Snapshot,
+    ) -> Result<Actions> {
         let (frame, reconfigure) = match self.surface.get_current_texture() {
             Frame::Success(frame) => (frame, false),
             Frame::Suboptimal(frame) => (frame, true),
@@ -108,10 +125,17 @@ impl WindowRenderer {
             &mut encoder,
             &view,
             size,
-            style,
-            snapshot.hint,
+            Overlay {
+                style,
+                menu,
+                hint: snapshot.hint,
+                times: self.times,
+            },
         );
         self.renderer.gpu.queue.submit([encoder.finish()]);
+        if let Some(timer) = &mut self.renderer.timer {
+            self.times = timer.poll(&self.renderer.gpu).or(self.times);
+        }
 
         self.window.pre_present_notify();
         self.renderer.gpu.queue.present(frame);

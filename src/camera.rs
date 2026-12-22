@@ -148,6 +148,13 @@ impl FollowCamera {
         (self.wanted, self.shown) = (other.wanted, other.shown);
     }
 
+    /// Goes to a character that is suddenly somewhere else, without gliding there.
+    pub fn jump(&mut self, character: Vec3) -> Camera {
+        self.step(&mut Input::default(), character);
+        self.shown = self.wanted;
+        self.step(&mut Input::default(), character)
+    }
+
     /// Right mouse drag turns, the wheel zooms.
     pub fn step(&mut self, input: &mut Input, character: Vec3) -> Camera {
         let look = input.take_look() * LOOK_SPEED;

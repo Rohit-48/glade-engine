@@ -10,7 +10,7 @@ use crate::color::Color;
 
 /// Written at the top of the file when saving, because saving drops other comments.
 const HEADER: &str = "\
-// Every value that shapes the look. Colours are sRGB hex, as in any colour picker.
+// Every value that shapes the look and the sound. Colours are sRGB hex, as in any colour picker.
 // The meaning of each value is documented in src/style.rs.
 // \"Save style\" in the F1 panel rewrites this file, so comments added here will be lost.
 ";
@@ -38,6 +38,7 @@ pub struct Style {
     pub bloom: Bloom,
     pub grade: Grade,
     pub vignette: Vignette,
+    pub sound: Sound,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -246,6 +247,18 @@ pub struct Vignette {
     pub strength: f32,
     /// Where it starts: 0 is the centre, 1 is the corners.
     pub size: f32,
+}
+
+/// Loudness in decibels. 0 plays a file as it is, and every 10 less sounds about half as loud.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sound {
+    pub music: f32,
+    pub ambience: f32,
+    pub steps: f32,
+    pub lantern: f32,
+    /// How far from the camera steps and lantern have the loudness above. Closer is louder.
+    pub distance: f32,
 }
 
 impl Style {

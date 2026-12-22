@@ -5,9 +5,13 @@ use std::ops::RangeInclusive;
 use egui::ViewportId;
 use winit::{event::WindowEvent, window::Window};
 
-use super::gpu::Gpu;
+use super::{
+    gpu::Gpu,
+    timing::{PASSES, Times},
+};
 use crate::{
     color::Color,
+    menu::{Choice, Menu},
     style::{RampStop, Style},
 };
 
@@ -18,10 +22,20 @@ pub struct Ui {
     renderer: egui_wgpu::Renderer,
 }
 
-/// What the user asked for in the panel.
+/// What the user asked for in the panel or the menu.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Actions {
     pub save_style: bool,
+    pub choice: Option<Choice>,
+}
+
+/// What appears on top of the picture.
+pub struct Overlay<'a> {
+    pub style: &'a mut Style,
+    pub menu: &'a mut Menu,
+    /// What a key would do right now. Shows even while the panel is hidden.
+    pub hint: Option<&'a str>,
+    pub times: Option<Times>,
 }
 
 impl Ui {
@@ -36,20 +50,19 @@ impl Ui {
             Some(gpu.device.limits().max_texture_dimension_2d as usize),
         );
         Self {
-            visible: true,
+            visible: false,
             context,
             state,
             renderer: egui_wgpu::Renderer::new(&gpu.device, output_format, Default::default()),
         }
     }
 
-    /// Returns true if the panel used the event, so the game should ignore it.
+    /// Returns true if the panel or the menu used the event, so the game should ignore it.
     pub fn on_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
-        self.visible && self.state.on_window_event(window, event).consumed
+        self.state.on_window_event(window, event).consumed
     }
 
-    /// Runs the panel and draws it over `target`. The hint shows even while the panel is hidden.
-    #[expect(clippy::too_many_arguments, reason = "all of them are needed to draw")]
+    /// Runs the panel and the menu and draws them over `target`.
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -57,20 +70,18 @@ impl Ui {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         size: (u32, u32),
-        style: &mut Style,
-        hint: Option<&str>,
+        overlay: Overlay,
     ) -> Actions {
         let mut actions = Actions::default();
-        if !self.visible && hint.is_none() {
-            return actions;
-        }
         let visible = self.visible;
         let input = self.state.take_egui_input(window);
         let mut output = self.context.run_ui(input, |ui| {
             if visible {
-                show_window(ui.ctx(), style, &mut actions);
+                show_window(ui.ctx(), overlay.style, overlay.times, &mut actions);
             }
-            if let Some(hint) = hint {
+            if overlay.menu.open {
+                actions.choice = overlay.menu.show(ui.ctx()).or(actions.choice);
+            } else if let Some(hint) = overlay.hint {
                 show_hint(ui.ctx(), hint);
             }
         });
@@ -119,11 +130,16 @@ impl Ui {
     }
 }
 
-fn show_window(context: &egui::Context, style: &mut Style, actions: &mut Actions) {
+fn show_window(
+    context: &egui::Context,
+    style: &mut Style,
+    times: Option<Times>,
+    actions: &mut Actions,
+) {
     egui::Window::new("Glade")
         .default_pos((12.0, 12.0))
         .resizable(false)
-        .show(context, |ui| panel(ui, style, actions));
+        .show(context, |ui| panel(ui, style, times, actions));
 }
 
 /// One line at the bottom of the screen that says which key does something here.
@@ -138,7 +154,7 @@ fn show_hint(context: &egui::Context, hint: &str) {
         });
 }
 
-fn panel(ui: &mut egui::Ui, style: &mut Style, actions: &mut Actions) {
+fn panel(ui: &mut egui::Ui, style: &mut Style, times: Option<Times>, actions: &mut Actions) {
     // Stays in reach however far the sections below are scrolled.
     ui.horizontal(|ui| {
         // egui may build the panel twice in one frame, so a click must not be overwritten.
@@ -146,6 +162,19 @@ fn panel(ui: &mut egui::Ui, style: &mut Style, actions: &mut Actions) {
         ui.weak("F1 hides this panel, F2 flies");
     });
     ui.separator();
+    if let Some(times) = times {
+        ui.collapsing(format!("GPU {:.2} ms", times.total), |ui| {
+            egui::Grid::new("times").show(ui, |ui| {
+                for (name, ms) in PASSES.iter().zip(times.passes) {
+                    ui.label(*name);
+                    ui.monospace(format!("{ms:5.2}"));
+                    ui.end_row();
+                }
+            });
+            ui.weak("A GPU with little to do slows down,\nso --timings shows lower numbers.");
+        });
+        ui.separator();
+    }
     egui::ScrollArea::vertical().show(ui, |ui| sections(ui, style));
 }
 
@@ -239,6 +268,14 @@ fn sections(ui: &mut egui::Ui, style: &mut Style) {
         slider(ui, "Strength", &mut style.bloom.strength, 0.0..=0.5);
         slider(ui, "Spread", &mut style.bloom.spread, 0.0..=1.0);
     });
+    section(ui, "Sound", |ui| {
+        let sound = &mut style.sound;
+        slider(ui, "Music", &mut sound.music, -60.0..=6.0);
+        slider(ui, "Ambience", &mut sound.ambience, -60.0..=6.0);
+        slider(ui, "Steps", &mut sound.steps, -60.0..=6.0);
+        slider(ui, "Lantern", &mut sound.lantern, -60.0..=6.0);
+        slider(ui, "Natural distance", &mut sound.distance, 1.0..=30.0);
+    });
     section(ui, "Colour grade", |ui| {
         let grade = &mut style.grade;
         slider(ui, "Exposure", &mut grade.exposure, 0.0..=3.0);
@@ -320,8 +357,9 @@ mod tests {
             events,
             ..Default::default()
         };
-        let mut output =
-            context.run_ui(input, |ui| show_window(ui.ctx(), &mut style, &mut actions));
+        let mut output = context.run_ui(input, |ui| {
+            show_window(ui.ctx(), &mut style, None, &mut actions)
+        });
         output.textures_delta.clear();
         (actions, output)
     }
@@ -335,7 +373,7 @@ mod tests {
         let before = style.clone();
         for _ in 0..2 {
             let mut output = context.run_ui(Default::default(), |ui| {
-                show_window(ui.ctx(), &mut style, &mut Actions::default());
+                show_window(ui.ctx(), &mut style, None, &mut Actions::default());
             });
             output.textures_delta.clear();
         }

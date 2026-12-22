@@ -5,7 +5,7 @@ use image::RgbaImage;
 
 use crate::{
     input::Input,
-    render::{PASSES, Renderer, Timer},
+    render::{PASSES, Renderer, Timer, Times},
     scene::Scene,
     sim::{Sim, Snapshot},
     style::Style,
@@ -81,7 +81,7 @@ pub fn timings(
         stage.renderer.gpu.device.poll(wgpu::PollType::Poll)?;
     }
     let timer = stage.renderer.timer.take().context("the timer is gone")?;
-    let (passes, total) = timer.read(&stage.renderer.gpu)?;
+    let Times { passes, total } = timer.read(&stage.renderer.gpu)?;
 
     let mut report = format!("GPU time at {width}x{height}, median of {MEASURED} frames:");
     for (name, ms) in PASSES.iter().zip(passes) {
