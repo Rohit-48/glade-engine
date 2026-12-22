@@ -7,19 +7,35 @@ use super::{DEPTH_FORMAT, frame, mesh::vertex_layouts, scene::GpuScene, shader};
 
 const SHADER: &str = "shadow.wgsl";
 
+struct Pipelines {
+    solid: wgpu::RenderPipeline,
+    /// Leaves need their texture, to cut the shadow to shape.
+    foliage: wgpu::RenderPipeline,
+}
+
 pub struct ShadowPass {
-    pipeline: wgpu::RenderPipeline,
-    pipeline_layout: wgpu::PipelineLayout,
+    pipelines: Pipelines,
+    solid_layout: wgpu::PipelineLayout,
+    foliage_layout: wgpu::PipelineLayout,
     pub map: wgpu::TextureView,
 }
 
 impl ShadowPass {
-    pub fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> Result<Self> {
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("shadow"),
-            bind_group_layouts: &[Some(frame_layout)],
-            immediate_size: 0,
-        });
+    pub fn new(
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        material_layout: &wgpu::BindGroupLayout,
+    ) -> Result<Self> {
+        let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("shadow"),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
+        };
+        let solid_layout = layout(&[Some(frame_layout)]);
+        // Group 1 holds the shadow map, which can't be read while it is being drawn.
+        let foliage_layout = layout(&[Some(frame_layout), None, Some(material_layout)]);
         let map = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("shadow map"),
             size: wgpu::Extent3d {
@@ -35,14 +51,15 @@ impl ShadowPass {
             view_formats: &[],
         });
         Ok(Self {
-            pipeline: create_pipeline(device, &pipeline_layout)?,
-            pipeline_layout,
+            pipelines: create_pipelines(device, &solid_layout, &foliage_layout)?,
+            solid_layout,
+            foliage_layout,
             map: map.create_view(&Default::default()),
         })
     }
 
     pub fn reload_shader(&mut self, device: &wgpu::Device) -> Result<()> {
-        self.pipeline = create_pipeline(device, &self.pipeline_layout)?;
+        self.pipelines = create_pipelines(device, &self.solid_layout, &self.foliage_layout)?;
         Ok(())
     }
 
@@ -66,48 +83,67 @@ impl ShadowPass {
             timestamp_writes: timestamps,
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines.solid);
         pass.set_bind_group(0, frame, &[]);
         scene.draw_depth(&mut pass);
+        pass.set_pipeline(&self.pipelines.foliage);
+        scene.draw_foliage(&mut pass);
     }
 }
 
-fn create_pipeline(
+fn create_pipelines(
     device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-) -> Result<wgpu::RenderPipeline> {
+    solid_layout: &wgpu::PipelineLayout,
+    foliage_layout: &wgpu::PipelineLayout,
+) -> Result<Pipelines> {
     shader::build(device, SHADER, &shader::read(SHADER)?, |module| {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("shadow"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &vertex_layouts(),
-            },
-            primitive: wgpu::PrimitiveState {
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                // Not reversed here. An orthographic depth is evenly spread, so reversing it
-                // would gain nothing.
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                // Pushes steep surfaces away from the sun, against self-shadowing.
-                bias: wgpu::DepthBiasState {
-                    constant: 0,
-                    slope_scale: 2.0,
-                    clamp: 0.0,
+        let pipeline = |layout, vertex, cull_mode, fragment| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("shadow"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers: &vertex_layouts(),
                 },
-            }),
-            multisample: Default::default(),
-            fragment: None,
-            multiview_mask: None,
-            cache: None,
-        })
+                primitive: wgpu::PrimitiveState {
+                    cull_mode,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    // Not reversed here. An orthographic depth is evenly spread, so reversing it
+                    // would gain nothing.
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    // Pushes steep surfaces away from the sun, against self-shadowing.
+                    bias: wgpu::DepthBiasState {
+                        constant: 0,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: Default::default(),
+                fragment,
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        Pipelines {
+            solid: pipeline(solid_layout, "vs_main", Some(wgpu::Face::Back), None),
+            foliage: pipeline(
+                foliage_layout,
+                "vs_foliage",
+                None,
+                Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some("fs_foliage"),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
+            ),
+        }
     })
 }

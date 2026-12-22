@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use super::gpu::Gpu;
 
 /// Every timed pass, in drawing order.
-pub const PASSES: [&str; 3] = ["shadow", "opaque", "grass"];
+pub const PASSES: [&str; 4] = ["shadow", "opaque", "foliage", "grass"];
 
 /// Records a timestamp at the start and end of each pass, for a fixed number of frames.
 pub struct Timer {

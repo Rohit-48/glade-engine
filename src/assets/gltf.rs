@@ -20,7 +20,8 @@ pub struct MeshData {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
     pub uvs: Vec<Vec2>,
-    /// Painted values. On terrain, red is grass density and green is moss.
+    /// Painted values. On terrain, red is grass density and green is moss. On foliage, red is
+    /// sway and green is brightness.
     pub colors: Vec<Vec3>,
     pub indices: Vec<u32>,
     /// Index into `Model::materials`.
@@ -42,15 +43,25 @@ pub enum MaterialKind {
     Ramp,
     Terrain,
     MossRock,
+    Foliage,
 }
 
 impl MaterialKind {
     fn from_name(name: &str) -> Self {
-        // Blender adds .001 to repeated names.
+        // Blender adds .001 to repeated names. It also allows names like foliage.petal.
         match name.split('.').next() {
             Some("terrain") => Self::Terrain,
             Some("moss_rock") => Self::MossRock,
+            Some("foliage") => Self::Foliage,
             _ => Self::Ramp,
+        }
+    }
+
+    /// What unpainted models get: terrain is grass everywhere, foliage is bright and stands still.
+    fn default_paint(self) -> Vec3 {
+        match self {
+            Self::Foliage => Vec3::Y,
+            _ => Vec3::X,
         }
     }
 }
@@ -120,10 +131,10 @@ fn read_model(path: &Path) -> Result<Model> {
                 Some(uvs) => uvs.into_f32().map(Vec2::from).collect(),
                 None => vec![Vec2::ZERO; positions.len()],
             };
+            let material = primitive.material().index().unwrap_or(default_material);
             let colors = match reader.read_colors(0) {
                 Some(colors) => colors.into_rgb_f32().map(Vec3::from).collect(),
-                // Unpainted terrain is grass everywhere, without moss.
-                None => vec![Vec3::X; positions.len()],
+                None => vec![materials[material].kind.default_paint(); positions.len()],
             };
             let mut indices: Vec<u32> = match reader.read_indices() {
                 Some(indices) => indices.into_u32().collect(),
@@ -141,7 +152,7 @@ fn read_model(path: &Path) -> Result<Model> {
                 uvs,
                 colors,
                 indices,
-                material: primitive.material().index().unwrap_or(default_material),
+                material,
             });
         }
     }
@@ -236,6 +247,7 @@ mod tests {
         for (name, kind) in [
             ("terrain", MaterialKind::Terrain),
             ("moss_rock.002", MaterialKind::MossRock),
+            ("foliage.petal", MaterialKind::Foliage),
             ("wood", MaterialKind::Ramp),
         ] {
             assert_eq!(MaterialKind::from_name(name), kind);

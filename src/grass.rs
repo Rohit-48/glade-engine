@@ -65,7 +65,7 @@ impl Meadow {
                 let (density, moss) = match model.materials[mesh.material].kind {
                     MaterialKind::Terrain => (scene.growth.grass_per_unit, false),
                     MaterialKind::MossRock => (scene.growth.moss_per_unit, true),
-                    MaterialKind::Ramp => continue,
+                    MaterialKind::Ramp | MaterialKind::Foliage => continue,
                 };
                 scatter(
                     mesh,
@@ -117,7 +117,9 @@ impl Cover {
         for object in &scene.objects {
             let model = &scene.models[object.model];
             for mesh in &model.meshes {
-                if model.materials[mesh.material].kind == MaterialKind::Terrain {
+                // Grass grows right up to flowers.
+                let kind = model.materials[mesh.material].kind;
+                if matches!(kind, MaterialKind::Terrain | MaterialKind::Foliage) {
                     continue;
                 }
                 for corners in mesh.indices.as_chunks::<3>().0 {

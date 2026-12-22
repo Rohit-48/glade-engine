@@ -45,8 +45,12 @@ struct Frame {
     grass_amount: f32,
     tuft_height: f32,
     grass_gradient: f32,
-    padding_a: f32,
-    padding_b: f32,
+    // Brightness of foliage where its vertex colour has no green.
+    foliage_shade: f32,
+    // How far a full gust moves the top of a plant, in units per radian of blade bend.
+    foliage_sway: f32,
+    through_color: vec3f,
+    through: f32,
     ramp: array<vec4f, RAMP_SIZE>,
 }
 
@@ -66,7 +70,8 @@ struct VertexIn {
     @location(7) normal_x: vec3f,
     @location(8) normal_y: vec3f,
     @location(9) normal_z: vec3f,
-    // Vertex colour. On terrain, red is grass density and green is moss.
+    // Vertex colour. On terrain, red is grass density and green is moss. On foliage, red is how
+    // much it sways and green is brightness.
     @location(10) paint: vec3f,
 }
 
@@ -96,4 +101,26 @@ fn moss_amount(world: vec3f, normal: vec3f) -> f32 {
     let noise = 0.65 * soft_noise(p * 2.5) + 0.35 * soft_noise(p * 9.0);
     let edge = 1.0 - frame.moss_coverage + (noise - 0.5) * 0.6;
     return smoothstep(edge - frame.moss_softness, edge + frame.moss_softness, normal.y);
+}
+
+// Gusts are a noise pattern that scrolls over the meadow. Each blade also trembles by itself.
+fn wind(position: vec2f, random: f32) -> f32 {
+    let scrolled = position - frame.wind_direction * frame.wind_speed * frame.time;
+    let gust = soft_noise(scrolled / frame.gust_size * 3.0);
+    let tremble = sin(frame.time * (2.0 + random * 2.0) + random * 40.0) * 0.12;
+    return frame.wind_strength * (0.25 + gust + tremble);
+}
+
+// Foliage moves with the wind that bends the grass. Its vertex colour says which parts move.
+fn swayed_position(in: VertexIn) -> vec3f {
+    let origin = in.model_w.xyz;
+    let scale = length(in.model_y.xyz);
+    // Neighbours get different numbers, so they don't move in step.
+    let random = fract(origin.x * 0.73 + origin.z * 0.41);
+    let flutter = sin(frame.time * 3.0 + dot(in.position, vec3f(4.0, 5.0, 3.0)) + random * 9.0) * 0.05;
+    let push = (wind(origin.xz, random) + flutter * frame.wind_strength)
+        * frame.foliage_sway * in.paint.r * scale;
+    // The top sinks as it moves aside, like something bending rather than stretching.
+    let offset = vec3f(frame.wind_direction.x * push, -0.4 * push * push, frame.wind_direction.y * push);
+    return world_position(in) + offset;
 }

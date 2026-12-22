@@ -29,6 +29,7 @@ pub struct Style {
     pub fog: Fog,
     pub grass: Grass,
     pub moss: Moss,
+    pub foliage: Foliage,
     pub wind: Wind,
 }
 
@@ -113,6 +114,20 @@ pub struct Moss {
     /// Width of the fade between moss and rock.
     pub softness: f32,
     pub height: f32,
+}
+
+/// Flowers and leaves. Their colours come from the models.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Foliage {
+    /// Brightness of the parts that are painted dark, usually near the root.
+    pub shade: f32,
+    /// How far plants move in the wind, compared to grass.
+    pub sway: f32,
+    /// How much sunlight shines through to the far side of a leaf, 0 to 1.
+    pub through: f32,
+    /// Tint of that light.
+    pub through_color: Color,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

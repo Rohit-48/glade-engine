@@ -19,6 +19,22 @@ fn ramp_light(world: vec3f, normal: vec3f) -> vec3f {
     let direct = smoothstep(0.0, frame.sun_softness, facing) * sun_visibility(world, normal, facing);
     let pool = pool_light(world);
 
+    return combine_light(fill, direct, pool);
+}
+
+// Leaves are so thin that the side facing away from the sun lights up too, in a warmer green.
+fn leaf_light(world: vec3f, normal: vec3f) -> vec3f {
+    let facing = dot(normal, frame.sun_direction);
+    let fill = frame.fill * mix(facing * 0.5 + 0.5, normal.y * 0.5 + 0.5, 0.5);
+    let sunny_side = normal * select(-1.0, 1.0, facing > 0.0);
+    let visible = sun_visibility(world, sunny_side, abs(facing));
+    let front = smoothstep(0.0, frame.sun_softness, facing) * visible;
+    let through = smoothstep(0.0, frame.sun_softness, -facing) * visible * frame.through;
+    let light = combine_light(fill, front + through, pool_light(world));
+    return light * mix(vec3f(1.0), frame.through_color, through);
+}
+
+fn combine_light(fill: f32, direct: f32, pool: f32) -> vec3f {
     let amount = fill + direct * (frame.sun_strength + frame.pool_strength * pool);
     return sample_ramp(amount) * (1.0 + direct * pool * frame.pool_glow);
 }

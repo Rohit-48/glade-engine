@@ -92,14 +92,6 @@ fn vs_main(@builtin(vertex_index) vertex: u32, blade: Blade) -> VertexOut {
 
 const SHRINK = 0.15;
 
-// Gusts are a noise pattern that scrolls over the meadow. Each blade also trembles by itself.
-fn wind(position: vec2f, random: f32) -> f32 {
-    let scrolled = position - frame.wind_direction * frame.wind_speed * frame.time;
-    let gust = soft_noise(scrolled / frame.gust_size * 3.0);
-    let tremble = sin(frame.time * (2.0 + random * 2.0) + random * 40.0) * 0.12;
-    return frame.wind_strength * (0.25 + gust + tremble);
-}
-
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4f {
     return vec4f(in.color, 1.0);

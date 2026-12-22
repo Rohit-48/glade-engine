@@ -30,6 +30,8 @@ overwrites a file, because the user replaces placeholders with finished models.
   `src/render/frame.rs`. Where light falls is in the scene file, how it looks is in the style.
 - `kept_share` and `SHRINK` in `src/render/grass.rs` must match `grass.wgsl`, and `Blade` in
   `src/grass.rs` must match the shader's `Blade`.
+- Material names in the glTF choose the shading: `terrain`, `moss_rock`, `foliage`, otherwise the
+  plain ramp. A suffix after a dot is ignored.
 - A new pass also goes into `PASSES` in `src/render/timing.rs`.
 - Lighting is linear HDR. Tonemap once, at the end.
 - Everything in `assets/` reloads while running. A failed reload logs and keeps the old version.

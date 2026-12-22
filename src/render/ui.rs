@@ -175,6 +175,13 @@ fn sections(ui: &mut egui::Ui, style: &mut Style) {
         slider(ui, "Edge softness", &mut moss.softness, 0.0..=0.5);
         slider(ui, "Height", &mut moss.height, 0.0..=0.4);
     });
+    section(ui, "Flowers and leaves", |ui| {
+        let foliage = &mut style.foliage;
+        slider(ui, "Dark parts", &mut foliage.shade, 0.0..=1.0);
+        slider(ui, "Sway", &mut foliage.sway, 0.0..=2.0);
+        slider(ui, "Light through", &mut foliage.through, 0.0..=1.0);
+        color(ui, "Tint of that light", &mut foliage.through_color);
+    });
     section(ui, "Wind", |ui| {
         let wind = &mut style.wind;
         slider(ui, "Direction", &mut wind.direction, 0.0..=360.0);

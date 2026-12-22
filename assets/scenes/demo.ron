@@ -20,5 +20,10 @@
         "rock_b": (model: "rock_b.glb"),
         "rock_c": (model: "rock_c.glb"),
         "lantern": (model: "lantern.glb"),
+        "flower_a": (model: "flower_a.glb"),
+        "flower_b": (model: "flower_b.glb"),
+        "flower_c": (model: "flower_c.glb"),
+        "leaf_card_a": (model: "leaf_card_a.glb"),
+        "leaf_card_b": (model: "leaf_card_b.glb"),
     },
 )

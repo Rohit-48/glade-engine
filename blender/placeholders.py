@@ -13,7 +13,7 @@ import random
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector, noise
+from mathutils import Matrix, Vector, noise
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
 OUT = os.path.join(ASSETS, "models")
@@ -44,7 +44,7 @@ def blotch_image(name, colors, seed, size=256):
     return image
 
 
-def material(name, color=None, image=None):
+def material(name, color=None, image=None, cutout=False):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     shader = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
@@ -52,6 +52,8 @@ def material(name, color=None, image=None):
         texture = mat.node_tree.nodes.new("ShaderNodeTexImage")
         texture.image = image
         mat.node_tree.links.new(texture.outputs["Color"], shader.inputs["Base Color"])
+        if cutout:
+            mat.node_tree.links.new(texture.outputs["Alpha"], shader.inputs["Alpha"])
     else:
         shader.inputs["Base Color"].default_value = (*color, 1.0)
     return mat
@@ -146,6 +148,183 @@ def lantern():
     cap.scale = (0.38, 0.38, 0.4)
 
 
+def leaf_image(name, dark, light, size=512):
+    """One broad pointed leaf, root at the bottom. Alpha is the outline."""
+    v, u = np.mgrid[0:size, 0:size] / (size - 1)
+    side = np.abs(u - 0.5) * 2
+    # Widest at a third of its length, with a slightly wavy edge.
+    outline = 1.32 * np.sqrt(v) * (1 - v) ** 0.75 * (1 + 0.04 * np.sin(v * 38)) + 0.02 * (v < 0.1)
+    alpha = np.clip((outline * 0.95 - side) * size / 8 + 0.5, 0, 1)
+    veins = np.clip(1 - np.abs(((v - side * 0.35) * 7) % 1 - 0.5) * 9, 0, 1) * 0.35
+    veins = np.maximum(veins, np.clip(1 - side * 22, 0, 1) * 0.8)
+    mix = np.clip(0.25 + 0.5 * v + 0.2 * side + veins, 0, 1)[..., None]
+    pixels = np.ones((size, size, 4), dtype=np.float32)
+    # The colour continues outside the outline, so blurred edges don't pick up a black rim.
+    pixels[..., :3] = np.array(dark) * (1 - mix) + np.array(light) * mix
+    pixels[..., 3] = alpha
+    image = bpy.data.images.new(name, size, size, alpha=True)
+    image.alpha_mode = "STRAIGHT"
+    image.pixels.foreach_set(pixels.ravel())
+    image.pack()
+    return image
+
+
+class Plant:
+    """Collects curved strips. Vertex colour red is sway, green goes from dark (0) to bright (1)."""
+
+    def __init__(self, height):
+        self.height = height
+        self.bm = bmesh.new()
+        self.uv = self.bm.loops.layers.uv.new("UVMap")
+        self.paint = self.bm.verts.layers.float_color.new("Color")
+
+    def vertex(self, co, shade):
+        vertex = self.bm.verts.new(co)
+        # Nothing moves at the ground, and the top moves most.
+        vertex[self.paint] = (max(0.0, min(1.0, co.z / self.height)) ** 1.5, shade, 0.0, 1.0)
+        return vertex
+
+    def strip(self, base, along, up, length, width, curl, rows=3, profile=None, shade=(0.3, 1.0)):
+        """A leaf or petal that starts at base and curves away from up. Folded along the middle."""
+        along, up = along.normalized(), up.normalized()
+        side = along.cross(up).normalized()
+        up = side.cross(along)
+        curl = curl or 0.001
+        previous = None
+        for row in range(rows + 1):
+            t = row / rows
+            half = width / 2 * (max(profile(t), 0.03) if profile else 1)
+            center = (base + along * (length * math.sin(curl * t) / curl)
+                      - up * (length * (1 - math.cos(curl * t)) / curl))
+            value = shade[0] + (shade[1] - shade[0]) * t
+            current = [
+                self.vertex(center - side * half + up * half * 0.25, value),
+                self.vertex(center, value),
+                self.vertex(center + side * half + up * half * 0.25, value),
+            ]
+            if previous:
+                for i in (0, 1):
+                    face = self.bm.faces.new((previous[i], previous[i + 1], current[i + 1], current[i]))
+                    for loop, uv in zip(face.loops, [(i / 2, t - 1 / rows), (i / 2 + 0.5, t - 1 / rows),
+                                                     (i / 2 + 0.5, t), (i / 2, t)]):
+                        loop[self.uv].uv = uv
+            previous = current
+
+    def stem(self, start, end, radius):
+        """A thin three-sided tube."""
+        middle = (start + end) / 2 + Vector((end.x - start.x, end.y - start.y, 0)) * -0.2
+        rings = []
+        for t, point in ((0, start), (0.5, middle), (1, end)):
+            rings.append([
+                self.vertex(point + Vector((math.cos(a), math.sin(a), 0)) * radius * (1 - 0.4 * t), 0.2 + 0.6 * t)
+                for a in (0, math.tau / 3, 2 * math.tau / 3)
+            ])
+        for low, high in zip(rings, rings[1:]):
+            for i in range(3):
+                j = (i + 1) % 3
+                self.bm.faces.new((low[i], low[j], high[j], high[i]))
+
+    def finish(self, name, mat, parent=None):
+        return mesh_object(name, self.bm, mat, parent)
+
+
+def petal_shape(t):
+    """Narrow at the root, widest past the middle, with a round tip."""
+    return min(1.0, 0.25 + 1.3 * t) * math.sqrt(max(0.0, 1 - max(0.0, (t - 0.55) / 0.45) ** 2))
+
+
+def flower(height, blooms, petals, petal_length, petal_width, color, center_color, curl, leaves, seed):
+    """Blooms on thin stems. The heads lean outwards and face up and towards the camera."""
+    rng = random.Random(seed)
+    green, bloom, center = Plant(height), Plant(height), Plant(height)
+    for index in range(blooms):
+        angle = index * 2.4 + rng.uniform(-0.3, 0.3)
+        spread = 0 if blooms == 1 else height * 0.32 * math.sqrt(index / blooms)
+        top = Vector((math.cos(angle) * spread, math.sin(angle) * spread, height * rng.uniform(0.78, 1.0)))
+        green.stem(Vector((top.x * 0.2, top.y * 0.2, 0)), top, 0.022)
+        facing = Vector((top.x * 0.7, top.y * 0.7 - 0.75, 0.75)).normalized()
+        across = facing.orthogonal().normalized()
+        for p in range(petals):
+            around = p * math.tau / petals
+            out = Matrix.Rotation(around, 3, facing) @ across
+            size = rng.uniform(0.88, 1.1)
+            bloom.strip(top, out + facing * 0.45, facing, petal_length * size, petal_width * size, curl, 6,
+                        petal_shape, (0.35, 1.0))
+        for p in range(3):
+            out = Matrix.Rotation(p * math.tau / 3, 3, facing) @ across
+            center.strip(top + facing * 0.02, out + facing * 1.4, facing, petal_length * 0.25,
+                         petal_length * 0.16, 0.3, 1, None, (0.8, 1.0))
+    for index in range(leaves):
+        angle = index * 2.4 + 1
+        out = Vector((math.cos(angle), math.sin(angle), 1.5))
+        green.strip(Vector((0, 0, 0)), out, Vector((-out.x, -out.y, 0.8)) * -1, height * 0.62, 0.16, -0.9, 4,
+                    petal_shape, (0.1, 0.9))
+    stem = green.finish("stem", material("foliage.stem", color=(0.05, 0.17, 0.05)))
+    bloom.finish("petals", material("foliage.petal", color=color), stem)
+    center.finish("center", material("foliage.center", color=center_color), stem)
+
+
+def leaf_card_a():
+    """A climbing vine, about 2.4 units tall. It faces the camera."""
+    rng = random.Random(3)
+    leaves = Plant(2.4)
+    for index in range(15):
+        z = 0.1 + index * 0.155
+        turn = (1 if index % 2 else -1) * rng.uniform(0.5, 1.5)
+        along = Vector((math.sin(turn), -0.25, -math.cos(turn) * 0.55 + 0.1))
+        base = Vector((math.sin(index * 0.9) * 0.18, rng.uniform(-0.15, 0.1), z))
+        leaves.strip(base, along, Vector((0, -1, 0.45)), rng.uniform(0.8, 1.2), rng.uniform(0.7, 1.0), 0.8, 4, None, (0.0, 1.0))
+    image = leaf_image("vine_leaf", (0.10, 0.30, 0.18), (0.42, 0.70, 0.36))
+    leaves.finish("leaves", material("foliage.leaf", image=image, cutout=True))
+
+
+def leaf_card_b():
+    """A low plant with very broad leaves, for the dark frame in front."""
+    rng = random.Random(8)
+    leaves = Plant(1.8)
+    for index in range(9):
+        angle = index * 2.4
+        rise = rng.uniform(0.9, 2.2)
+        along = Vector((math.cos(angle), math.sin(angle), rise))
+        leaves.strip(Vector((0, 0, 0.05)), along, Vector((-along.x, -along.y, 1)), rng.uniform(1.5, 2.1),
+                     rng.uniform(0.75, 1.0), 1.1, 5)
+    image = leaf_image("frame_leaf", (0.03, 0.14, 0.13), (0.10, 0.30, 0.20))
+    leaves.finish("leaves", material("foliage.leaf", image=image, cutout=True))
+
+
+def layout_plants():
+    """Prefab, position, rotation in degrees and scale of flowers and leaves."""
+    rng = random.Random(11)
+    found = []
+
+    def grow(name, x, y, scale=1.0):
+        turn = (0, 0, rng.uniform(-40, 40))
+        found.append((name, (x, y, ground_height(x, y) - 0.03), turn, scale * rng.uniform(0.85, 1.15)))
+
+    for x, y in [(4.9, -1.6), (5.6, -0.5), (4.5, 1.6), (-5.2, 3.4), (-5.9, 2.4), (-6.4, -0.6)]:
+        grow("flower_a", x, y)
+    for x, y in [(-4.6, -3.0), (-3.7, -3.8), (-5.2, -2.1), (3.3, -4.2), (-5.7, -3.4)]:
+        grow("flower_b", x, y)
+    while sum(p[0] == "flower_c" for p in found) < 22:
+        x, y = rng.uniform(-7.5, 7.5), rng.uniform(-5, 8)
+        rocks = [(-2.2, 0.5, 2.9), (0.6, 4.6, 2.5), (5.6, 4.0, 2.2), (2.6, 0.2, 1.3), (0.0, -3.0, 3.4)]
+        if all(math.hypot(x - rx, y - ry) > r for rx, ry, r in rocks):
+            grow("flower_c", x, y)
+
+    # A wall of vines behind everything, thicker than one layer.
+    for column in range(20):
+        for row in range(5):
+            x = -15 + column * 1.6 + rng.uniform(-0.6, 0.6)
+            y = 11.5 + rng.uniform(-0.9, 1.6) + 0.02 * x * x
+            found.append(("leaf_card_a", (x, y, row * 1.45 - 0.4 + rng.uniform(-0.4, 0.4)),
+                          (rng.uniform(-12, 18), rng.uniform(-25, 25), rng.uniform(-30, 30)), rng.uniform(1.1, 1.6)))
+    # Dark leaves close to the camera, around the edges of the view.
+    for x, y, z, tilt, scale in [(-2.9, -6.4, 0.7, 0, 1.0), (2.8, -6.6, 0.6, 0, 1.0), (4.0, -5.4, 0.5, 0, 1.1),
+                                 (-4.0, -5.6, 0.6, 0, 1.0), (3.1, -5.6, 5.9, 180, 1.0), (-3.4, -5.2, 6.1, 180, 1.0)]:
+        found.append(("leaf_card_b", (x, y, z), (tilt, 0, rng.uniform(0, 360)), scale))
+    return found
+
+
 def layout():
     rng = random.Random(4)
     placed = [
@@ -166,6 +345,12 @@ def layout():
         bpy.context.collection.objects.link(empty)
         empty.location = (x, y, ground_height(x, y) - 0.05)
         empty.rotation_euler = (0, 0, math.radians(angle))
+        empty.scale = (scale, scale, scale)
+    for name, position, rotation, scale in layout_plants():
+        empty = bpy.data.objects.new(name, None)
+        bpy.context.collection.objects.link(empty)
+        empty.location = position
+        empty.rotation_euler = [math.radians(angle) for angle in rotation]
         empty.scale = (scale, scale, scale)
     # The ground is a prefab like any other.
     bpy.context.collection.objects.link(bpy.data.objects.new("terrain", None))
@@ -206,6 +391,12 @@ MODELS = {
     "rock_b": lambda: rock(2, (2.1, 1.7, 1.5)),
     "rock_c": lambda: rock(3, (1.6, 1.8, 1.2)),
     "lantern": lantern,
+    # height, blooms, petals, petal length and width, colour, centre colour, curl, leaves, seed
+    "flower_a": lambda: flower(2.0, 2, 6, 0.52, 0.27, (0.75, 0.16, 0.10), (0.85, 0.55, 0.12), 1.3, 4, 1),
+    "flower_b": lambda: flower(1.35, 6, 5, 0.27, 0.23, (0.30, 0.09, 0.50), (0.85, 0.65, 0.25), 0.7, 4, 2),
+    "flower_c": lambda: flower(1.3, 5, 5, 0.15, 0.12, (0.72, 0.78, 0.66), (0.80, 0.60, 0.12), 0.4, 3, 3),
+    "leaf_card_a": leaf_card_a,
+    "leaf_card_b": leaf_card_b,
     "layout": layout,
 }
 

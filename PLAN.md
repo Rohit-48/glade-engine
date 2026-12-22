@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 4 done, waiting for review. Next: milestone 5.**
+**Status: milestone 5 done, waiting for review. Next: milestone 6.**
 
 ## 1. Decisions
 
@@ -262,7 +262,7 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 | M4 | `terrain.glb` | 40 x 40 units, up to 20k tris. Vertex colour R = grass density, G = moss on bare ground. Without vertex colours, grass grows everywhere. |
 | M4 | `rock_a`, `rock_b`, `rock_c` | Up to 2k tris, big rounded boulders, 3 to 6 units wide, smooth shaded, no baked moss |
 | M4 | `layout.glb` | Empties only, named after prefabs |
-| M5 | `flower_a`, `flower_b`, `flower_c` | One tall, one low cluster, one tiny white. Up to 300 tris each. Vertex colour R = sway (0 at root), G = gradient. |
+| M5 | `flower_a`, `flower_b`, `flower_c` | One tall, one low cluster, one tiny white. Up to 300 tris each. Vertex colour R = sway (0 at root), G = brightness. Material names start with `foliage`. |
 | M5 | `leaf_card_a`, `leaf_card_b`, `leaf_mask.png` | Broad pointed leaves. One 1024² leaf texture with alpha, plus a greyscale mask for the light |
 | M7 | `lantern.glb` | Separate meshes `glass`, `liquid`, `marks`. Closed surfaces, UVs on `marks`. |
 | M9 | `creature.glb` | Up to 8k tris, 40 bones, 4 weights per vertex. Clips `idle`, `walk`, `interact`. |
@@ -385,3 +385,26 @@ What makes the look, most important first:
     Milestones 5 and 6 cover these.
   - Known: grass casts no shadows, as planned, and the canopy shadow on the rock has a hard
     straight edge that comes from the placeholder leaf mask.
+- 22 Dec 2026: **Milestone 5 done.**
+  - Checked: fmt, clippy, 48 tests. While running: edits to the sun and the scene showed up live, a
+    broken foliage shader and a broken style were logged and the old versions kept, closed with no
+    wgpu errors. The new sliders have not been dragged with a real mouse.
+  - GPU time at 1920x1080 on the RTX 3050, median of 300 frames:
+
+    | View | Shadow | Opaque | Foliage | Grass | Total |
+    |---|---|---|---|---|---|
+    | Demo camera | 0.23 ms | 0.46 ms | 0.84 ms | 0.65 ms | 2.20 ms |
+    | Low, next to the front leaves | 0.22 ms | 0.33 ms | 0.64 ms | 0.69 ms | 1.91 ms |
+    | Close to the leaf wall | 0.22 ms | 0.07 ms | 1.38 ms | 0.16 ms | 1.86 ms |
+
+  - How it works: the `foliage` pass draws flowers and leaves between the opaque and grass passes.
+    Any material named `foliage` or `foliage.something` uses it.
+  - Changed from the plan: flowers get their colours from the glTF material, not from a texture.
+    The two placeholder leaf models carry their own textures instead of sharing one.
+  - The front leaves stand at fixed places in the layout. When the camera starts to follow the
+    character in milestone 8, their placement needs another look.
+  - Screenshot: `docs/shots/m05.png`. Brightness: median 41 (reference 48), 95th percentile 149
+    (166), 99th percentile 194 (199).
+  - Biggest gaps to the reference: everything is equally sharp, without depth of field; no bloom,
+    grade or vignette, so light doesn't glow and the corners aren't darker; the lantern is a solid
+    green shape. Milestones 6 and 7 cover these.

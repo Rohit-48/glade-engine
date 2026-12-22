@@ -27,5 +27,6 @@
         detail_distance: 16.0,
     ),
     moss: (root: "#2c4a16", tip: "#8a9c40", coverage: 0.33, softness: 0.12, height: 0.14),
+    foliage: (shade: 0.35, sway: 0.5, through: 0.7, through_color: "#e6f07a"),
     wind: (direction: 70.0, strength: 0.35, speed: 1.6, gust_size: 6.0),
 )

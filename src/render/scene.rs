@@ -23,7 +23,8 @@ pub struct GpuScene {
     pub light_group: wgpu::BindGroup,
     pub grass: GrassField,
     instances: wgpu::Buffer,
-    items: Vec<DrawItem>,
+    solid: Vec<DrawItem>,
+    foliage: Vec<DrawItem>,
 }
 
 /// One mesh with one material, drawn once for every object that uses it.
@@ -96,6 +97,9 @@ impl GpuScene {
             }));
         }
 
+        let (foliage, solid) = items
+            .into_iter()
+            .partition(|item: &DrawItem| item.kind == MaterialKind::Foliage);
         Self {
             lighting: scene.lighting,
             light_group: create_light_group(gpu, light_layout, shadow_map, &scene.leaf_mask),
@@ -105,37 +109,46 @@ impl GpuScene {
                 contents: bytemuck::cast_slice(&instances),
                 usage: wgpu::BufferUsages::VERTEX,
             }),
-            items,
+            solid,
+            foliage,
         }
     }
 
-    /// Draws everything. Materials are bound to group 2.
+    /// Draws everything except foliage. Materials are bound to group 2.
     pub fn draw<'a>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipeline: impl Fn(MaterialKind) -> &'a wgpu::RenderPipeline,
     ) {
-        self.draw_items(pass, |pass, item| {
+        self.draw_items(pass, &self.solid, |pass, item| {
             pass.set_pipeline(pipeline(item.kind));
             pass.set_bind_group(2, &item.material, &[]);
         });
     }
 
-    /// Draws everything without materials, for passes that only need depth.
+    /// Draws flowers and leaves with one pipeline. Materials are bound to group 2.
+    pub fn draw_foliage(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_items(pass, &self.foliage, |pass, item| {
+            pass.set_bind_group(2, &item.material, &[]);
+        });
+    }
+
+    /// Draws everything except foliage, without materials.
     pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_items(pass, |_, _| {});
+        self.draw_items(pass, &self.solid, |_, _| {});
     }
 
     fn draw_items(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
+        items: &[DrawItem],
         prepare: impl Fn(&mut wgpu::RenderPass<'_>, &DrawItem),
     ) {
-        if self.items.is_empty() {
+        if items.is_empty() {
             return;
         }
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        for item in &self.items {
+        for item in items {
             prepare(pass, item);
             item.mesh.draw(pass, item.instances.clone());
         }

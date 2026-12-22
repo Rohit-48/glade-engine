@@ -112,6 +112,7 @@ impl OpaquePass {
                 MaterialKind::Ramp => &self.pipelines.ramp,
                 MaterialKind::Terrain => &self.pipelines.terrain,
                 MaterialKind::MossRock => &self.pipelines.moss_rock,
+                MaterialKind::Foliage => unreachable!("foliage has its own pass"),
             });
         }
     }

@@ -59,7 +59,10 @@ struct FrameUniform {
     grass_amount: f32,
     tuft_height: f32,
     grass_gradient: f32,
-    padding: [f32; 2],
+    foliage_shade: f32,
+    foliage_sway: f32,
+    through_color: [f32; 3],
+    through: f32,
     ramp: [[f32; 4]; RAMP_SIZE],
 }
 
@@ -70,6 +73,7 @@ impl FrameUniform {
         let shadow_width = shadow.radius * 2.0;
         let pool = PoolCone::new(&lighting.pool, sun);
         let (grass, moss, wind) = (&style.grass, &style.moss, &style.wind);
+        let foliage = &style.foliage;
         let (wind_x, wind_z) = wind.direction.to_radians().sin_cos();
         Self {
             view_proj: snapshot.camera.view_proj(aspect).to_cols_array_2d(),
@@ -113,7 +117,10 @@ impl FrameUniform {
             grass_amount: grass.amount,
             tuft_height: moss.height,
             grass_gradient: grass.gradient.max(0.01),
-            padding: [0.0; 2],
+            foliage_shade: foliage.shade,
+            foliage_sway: foliage.sway,
+            through_color: foliage.through_color.0,
+            through: foliage.through,
             ramp: bake_ramp::<RAMP_SIZE>(&style.ramp).map(|[r, g, b]| [r, g, b, 1.0]),
         }
     }

@@ -45,12 +45,40 @@ impl Image {
         let mut all = self.pixels.clone();
         let mut levels = 1;
         let mut level = self.clone();
+        let opaque_share = self.opaque_share();
         while level.width > 1 || level.height > 1 {
             level = level.half_size(&to_linear);
-            all.extend_from_slice(&level.pixels);
+            all.extend(level.with_opaque_share(opaque_share).pixels);
             levels += 1;
         }
         (all, levels)
+    }
+
+    /// Share of the pixels that an alpha test keeps, 0 to 1.
+    fn opaque_share(&self) -> f32 {
+        let pixels = self.pixels.as_chunks::<4>().0;
+        pixels.iter().filter(|pixel| pixel[3] > 127).count() as f32 / pixels.len() as f32
+    }
+
+    /// Scales alpha so that an alpha test keeps this share of the pixels. Averaging blurs thin
+    /// parts to below the limit, so without this, leaves would shrink with distance.
+    fn with_opaque_share(&self, share: f32) -> Self {
+        let mut result = self.clone();
+        let mut alphas: Vec<u8> = self.pixels.iter().skip(3).step_by(4).copied().collect();
+        alphas.sort_unstable_by(|a, b| b.cmp(a));
+        let keep = (share * alphas.len() as f32).round() as usize;
+        // The faintest pixel that should survive has to end up just above the limit.
+        let Some(&faintest) = keep.checked_sub(1).and_then(|last| alphas.get(last)) else {
+            return result;
+        };
+        if faintest == 0 || faintest == 255 {
+            return result;
+        }
+        let scale = 128.0 / f32::from(faintest);
+        for alpha in result.pixels.iter_mut().skip(3).step_by(4) {
+            *alpha = (f32::from(*alpha) * scale).round().min(255.0) as u8;
+        }
+        result
     }
 
     /// Averages each 2x2 block. The average is taken in linear light: averaging sRGB bytes would
@@ -100,6 +128,32 @@ mod tests {
         assert_eq!(levels, 2);
         // Half the light is 188 in sRGB. Averaging the bytes would give 127.
         assert_eq!(pixels[16..], [188, 188, 188, 255]);
+    }
+
+    #[test]
+    fn thin_leaves_stay_as_large_in_small_mipmaps() {
+        // One spike in every 8 columns, 1 pixel wide at the top and 4 at the bottom.
+        let size = 64;
+        let mut level = Image {
+            width: size,
+            height: size,
+            pixels: (0..size * size)
+                .flat_map(|i| {
+                    let (x, y) = (i % size, i / size);
+                    let spike = 1.0 + 3.0 * y as f32 / size as f32;
+                    let alpha = (spike - (x % 8) as f32).clamp(0.0, 1.0);
+                    [40, 90, 40, (alpha * 255.0) as u8]
+                })
+                .collect(),
+        };
+        let wanted = level.opaque_share();
+        let to_linear = [0.0; 256];
+        for _ in 0..3 {
+            level = level.half_size(&to_linear);
+        }
+        assert!(level.opaque_share() < 0.1, "averaging alone loses them");
+        let kept = level.with_opaque_share(wanted).opaque_share();
+        assert!((kept - wanted).abs() < 0.07, "{kept} instead of {wanted}");
     }
 
     #[test]

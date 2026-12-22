@@ -1,5 +1,6 @@
 //! Runs the render passes in order. `window.rs` and `headless.rs` decide where the result goes.
 
+mod foliage;
 mod frame;
 mod gpu;
 mod grass;
@@ -15,6 +16,7 @@ mod window;
 use anyhow::{Result, anyhow};
 
 use crate::{camera::Frustum, scene::Scene, sim::Snapshot, style::Style};
+use foliage::FoliagePass;
 use frame::Frame;
 use gpu::Gpu;
 use grass::{GrassPass, View};
@@ -39,6 +41,7 @@ pub struct Renderer {
     frame: Frame,
     shadow: ShadowPass,
     opaque: OpaquePass,
+    foliage: FoliagePass,
     grass: GrassPass,
     output_format: wgpu::TextureFormat,
     scene: Option<GpuScene>,
@@ -62,8 +65,15 @@ impl Renderer {
     ) -> Result<Self> {
         let gpu = pollster::block_on(Gpu::new(instance, surface))?;
         let frame = Frame::new(&gpu.device);
-        let shadow = ShadowPass::new(&gpu.device, &frame.layout)?;
         let opaque = OpaquePass::new(&gpu.device, &frame.layout, output_format)?;
+        let shadow = ShadowPass::new(&gpu.device, &frame.layout, &opaque.material_layout)?;
+        let foliage = FoliagePass::new(
+            &gpu.device,
+            &frame.layout,
+            &opaque.light_layout,
+            &opaque.material_layout,
+            output_format,
+        )?;
         let grass = GrassPass::new(
             &gpu.device,
             &frame.layout,
@@ -75,6 +85,7 @@ impl Renderer {
             frame,
             shadow,
             opaque,
+            foliage,
             grass,
             output_format,
             scene: None,
@@ -100,6 +111,7 @@ impl Renderer {
         let failures: Vec<String> = [
             self.shadow.reload_shader(device),
             self.opaque.reload_shader(device),
+            self.foliage.reload_shader(device),
             self.grass.reload_shader(device),
         ]
         .into_iter()
@@ -140,6 +152,13 @@ impl Renderer {
             frame,
             self.scene.as_ref(),
             time("opaque"),
+        );
+        self.foliage.draw(
+            encoder,
+            &targets,
+            frame,
+            self.scene.as_ref(),
+            time("foliage"),
         );
         let view = View {
             frustum: Frustum::new(snapshot.camera.view_proj(aspect)),
