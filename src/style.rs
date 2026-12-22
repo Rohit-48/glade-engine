@@ -1,12 +1,23 @@
-//! Style values, loaded from `assets/style.ron`.
+//! Style values, loaded from `assets/style.ron` and editable while the program runs.
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use serde::{Deserialize, Deserializer, de::Error as _};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+use crate::color::Color;
+
+/// Written at the top of the file when saving, because saving drops other comments.
+const HEADER: &str = "\
+// Every value that shapes the look. Colours are sRGB hex, as in any colour picker.
+// The meaning of each value is documented in src/style.rs.
+// \"Save style\" in the F1 panel rewrites this file, so comments added here will be lost.
+";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Style {
+    /// Fills the screen where nothing is drawn.
     pub background: Color,
 }
 
@@ -16,47 +27,15 @@ impl Style {
             .with_context(|| format!("could not read {}", path.display()))?;
         ron::from_str(&text).with_context(|| format!("could not parse {}", path.display()))
     }
-}
 
-/// A colour in linear light. Files store sRGB hex, and this is the only place it is converted.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Color {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-}
-
-impl Color {
-    /// Parses `#rrggbb`.
-    pub fn from_hex(text: &str) -> Option<Self> {
-        let digits = text.strip_prefix('#')?;
-        if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
-        let value = u32::from_str_radix(digits, 16).ok()?;
-        let channel = |shift: u32| srgb_to_linear(((value >> shift) & 0xff) as f32 / 255.0);
-        Some(Self {
-            r: channel(16),
-            g: channel(8),
-            b: channel(0),
-        })
+    pub fn save(&self, path: &Path) -> Result<()> {
+        std::fs::write(path, self.to_text()?)
+            .with_context(|| format!("could not write {}", path.display()))
     }
-}
 
-impl<'de> Deserialize<'de> for Color {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = String::deserialize(deserializer)?;
-        Self::from_hex(&text)
-            .ok_or_else(|| D::Error::custom(format!("expected a colour like #11aa33, got {text}")))
-    }
-}
-
-/// Undoes the sRGB curve, so that adding and multiplying values behaves like adding real light.
-fn srgb_to_linear(value: f32) -> f32 {
-    if value <= 0.04045 {
-        value / 12.92
-    } else {
-        ((value + 0.055) / 1.055).powf(2.4)
+    fn to_text(&self) -> Result<String> {
+        let body = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::new().new_line("\n"))?;
+        Ok(format!("{HEADER}{body}\n"))
     }
 }
 
@@ -65,31 +44,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn srgb_curve_matches_known_points() {
-        assert_eq!(srgb_to_linear(0.0), 0.0);
-        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-6);
-        // Mid grey on screen is only about 21% of the light of white.
-        assert!((srgb_to_linear(0.5) - 0.2140).abs() < 1e-4);
-    }
-
-    #[test]
-    fn hex_channels_are_in_order() {
-        let color = Color::from_hex("#ff8000").unwrap();
-        assert!((color.r - 1.0).abs() < 1e-6);
-        assert!((color.g - 0.2159).abs() < 1e-3);
-        assert_eq!(color.b, 0.0);
-    }
-
-    #[test]
-    fn bad_hex_is_rejected() {
-        for text in ["ff8000", "#ff80", "#gg8000", "#+f8000", ""] {
-            assert_eq!(Color::from_hex(text), None, "{text:?}");
-        }
-    }
-
-    #[test]
-    fn shipped_style_file_loads() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/style.ron");
-        Style::load(&path).unwrap();
+    fn shipped_file_survives_saving_and_loading() {
+        let style = Style::load(&crate::asset_path("style.ron")).unwrap();
+        let path = std::env::temp_dir().join(format!("glade-style-{}.ron", std::process::id()));
+        style.save(&path).unwrap();
+        let loaded = Style::load(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(loaded.unwrap(), style);
     }
 }

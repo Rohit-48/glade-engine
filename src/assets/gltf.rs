@@ -1,0 +1,213 @@
+//! Loads `.glb` files: models with meshes and materials, and layouts made of named empties.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, bail, ensure};
+use glam::{Mat3, Mat4, Vec2, Vec3};
+
+use super::texture::Image;
+
+#[derive(Debug)]
+pub struct Model {
+    pub meshes: Vec<MeshData>,
+    pub materials: Vec<MaterialData>,
+    pub images: Vec<Image>,
+}
+
+/// Triangles that share one material. Node transforms are already applied to the vertices.
+#[derive(Debug)]
+pub struct MeshData {
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub uvs: Vec<Vec2>,
+    pub indices: Vec<u32>,
+    /// Index into `Model::materials`.
+    pub material: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct MaterialData {
+    /// Linear colour, multiplied with the texture.
+    pub color: [f32; 3],
+    /// Index into `Model::images`.
+    pub image: Option<usize>,
+}
+
+/// A named point in a layout file.
+#[derive(Debug, PartialEq)]
+pub struct Marker {
+    pub name: String,
+    pub transform: Mat4,
+}
+
+pub fn load_model(path: &Path) -> Result<Model> {
+    read_model(path).with_context(|| format!("could not load model {}", path.display()))
+}
+
+pub fn load_layout(path: &Path) -> Result<Vec<Marker>> {
+    read_layout(path).with_context(|| format!("could not load layout {}", path.display()))
+}
+
+fn read_model(path: &Path) -> Result<Model> {
+    let (document, buffers, images) = gltf::import(path)?;
+
+    let mut materials: Vec<_> = document
+        .materials()
+        .map(|material| {
+            let pbr = material.pbr_metallic_roughness();
+            let [r, g, b, _] = pbr.base_color_factor();
+            MaterialData {
+                color: [r, g, b],
+                image: pbr
+                    .base_color_texture()
+                    .map(|info| info.texture().source().index()),
+            }
+        })
+        .collect();
+    // glTF gives meshes without a material a white one. Ours goes at the end of the list.
+    let default_material = materials.len();
+    materials.push(MaterialData {
+        color: [1.0; 3],
+        image: None,
+    });
+
+    let mut meshes = Vec::new();
+    for (node, transform) in nodes(&document)? {
+        let Some(mesh) = node.mesh() else { continue };
+        let name = node.name().unwrap_or("unnamed");
+        for primitive in mesh.primitives() {
+            ensure!(
+                primitive.mode() == gltf::mesh::Mode::Triangles,
+                "object {name} contains loose edges or points"
+            );
+            let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
+            let positions: Vec<Vec3> = reader
+                .read_positions()
+                .with_context(|| format!("object {name} has no vertices"))?
+                .map(|p| transform.transform_point3(p.into()))
+                .collect();
+            let normal_matrix = normal_matrix(transform);
+            let normals = reader
+                .read_normals()
+                .with_context(|| format!("object {name} has no normals, enable them in export"))?
+                .map(|n| (normal_matrix * Vec3::from(n)).normalize_or_zero())
+                .collect();
+            let uvs = match reader.read_tex_coords(0) {
+                Some(uvs) => uvs.into_f32().map(Vec2::from).collect(),
+                None => vec![Vec2::ZERO; positions.len()],
+            };
+            let mut indices: Vec<u32> = match reader.read_indices() {
+                Some(indices) => indices.into_u32().collect(),
+                None => (0..positions.len() as u32).collect(),
+            };
+            // A mirrored object turns its triangles inside out. Swapping two corners fixes that.
+            if transform.determinant() < 0.0 {
+                for corners in indices.as_chunks_mut::<3>().0 {
+                    corners.swap(1, 2);
+                }
+            }
+            meshes.push(MeshData {
+                positions,
+                normals,
+                uvs,
+                indices,
+                material: primitive.material().index().unwrap_or(default_material),
+            });
+        }
+    }
+    ensure!(!meshes.is_empty(), "the file contains no meshes");
+
+    Ok(Model {
+        meshes,
+        materials,
+        images: images
+            .into_iter()
+            .map(convert_image)
+            .collect::<Result<_>>()?,
+    })
+}
+
+fn read_layout(path: &Path) -> Result<Vec<Marker>> {
+    let (document, _, _) = gltf::import(path)?;
+    nodes(&document)?
+        .into_iter()
+        .filter(|(node, _)| node.mesh().is_none())
+        .map(|(node, transform)| {
+            Ok(Marker {
+                name: node.name().context("an empty has no name")?.to_owned(),
+                transform,
+            })
+        })
+        .collect()
+}
+
+/// Every node of the default scene with its world transform.
+///
+/// A node's transform is relative to its parent, so the world transform is the product of all
+/// transforms from the root down to the node.
+fn nodes(document: &gltf::Document) -> Result<Vec<(gltf::Node<'_>, Mat4)>> {
+    let scene = document
+        .default_scene()
+        .or_else(|| document.scenes().next())
+        .context("the file contains no scene")?;
+    let mut waiting: Vec<_> = scene.nodes().map(|node| (node, Mat4::IDENTITY)).collect();
+    let mut found = Vec::new();
+    while let Some((node, parent)) = waiting.pop() {
+        let world = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        waiting.extend(node.children().map(|child| (child, world)));
+        found.push((node, world));
+    }
+    Ok(found)
+}
+
+/// The matrix that keeps normals at right angles to the surface.
+///
+/// Squash a sphere flat and its normals must turn *towards* the squashed axis, the opposite of
+/// what the positions do. The inverse transpose does exactly that, and equals the plain matrix
+/// when there is only rotation.
+pub fn normal_matrix(transform: Mat4) -> Mat3 {
+    Mat3::from_mat4(transform).inverse().transpose()
+}
+
+fn convert_image(image: gltf::image::Data) -> Result<Image> {
+    let pixels = match image.format {
+        gltf::image::Format::R8G8B8A8 => image.pixels,
+        gltf::image::Format::R8G8B8 => image
+            .pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
+            .collect(),
+        other => bail!("textures must be 8-bit RGB or RGBA, found {other:?}"),
+    };
+    Ok(Image {
+        width: image.width,
+        height: image.height,
+        pixels,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normals_stay_perpendicular_when_squashed() {
+        let squash = Mat4::from_scale(Vec3::new(1.0, 0.2, 1.0));
+        let (normal, along) = (Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, -1.0, 0.0));
+        assert_eq!(normal.dot(along), 0.0);
+        let turned = normal_matrix(squash) * normal;
+        assert!(turned.dot(squash.transform_vector3(along)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn lantern_parts_are_placed_by_their_parent() {
+        let model = load_model(&crate::asset_path("models/lantern.glb")).unwrap();
+        assert_eq!(model.meshes.len(), 3);
+        let top = |mesh: &MeshData| mesh.positions.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+        // The cap is modelled 1 unit tall at the origin, then scaled and moved to the top.
+        let highest = model.meshes.iter().map(top).fold(f32::MIN, f32::max);
+        assert!((highest - 3.02).abs() < 0.01, "{highest}");
+    }
+}

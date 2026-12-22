@@ -1,5 +1,6 @@
-// Every value that shapes the look lives here. Colours are sRGB hex, as in any colour picker.
+// Every value that shapes the look. Colours are sRGB hex, as in any colour picker.
+// The meaning of each value is documented in src/style.rs.
+// "Save style" in the F1 panel rewrites this file, so comments added here will be lost.
 (
-    // Darkest background tone measured in docs/reference.png.
     background: "#011a1a",
 )

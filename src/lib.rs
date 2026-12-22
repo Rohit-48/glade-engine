@@ -1,10 +1,14 @@
 //! Glade: a small stylised 3D engine. See PLAN.md for the architecture.
 
 pub mod app;
+pub mod assets;
 pub mod camera;
+pub mod color;
 pub mod headless;
 pub mod input;
+pub mod reload;
 pub mod render;
+pub mod scene;
 pub mod sim;
 pub mod style;
 pub mod time;

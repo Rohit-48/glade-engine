@@ -1,0 +1,196 @@
+//! Copies a loaded scene to the GPU.
+
+use wgpu::util::{DeviceExt, TextureDataOrder};
+
+use super::{
+    gpu::Gpu,
+    mesh::{Instance, Mesh},
+};
+use crate::{
+    assets::{gltf::MaterialData, texture::Image},
+    scene::Scene,
+};
+
+/// A scene on the GPU, ready to draw.
+pub struct GpuScene {
+    instances: wgpu::Buffer,
+    items: Vec<DrawItem>,
+}
+
+/// One mesh with one material, drawn once for every object that uses it.
+struct DrawItem {
+    mesh: Mesh,
+    material: wgpu::BindGroup,
+    instances: std::ops::Range<u32>,
+}
+
+impl GpuScene {
+    pub fn new(gpu: &Gpu, material_layout: &wgpu::BindGroupLayout, scene: &Scene) -> Self {
+        let device = &gpu.device;
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("material"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            // Keeps the ground sharp when seen from a low angle.
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let white = upload_image(
+            gpu,
+            &Image {
+                width: 1,
+                height: 1,
+                pixels: vec![255; 4],
+            },
+        );
+
+        let mut instances = Vec::new();
+        let mut items = Vec::new();
+        for (index, model) in scene.models.iter().enumerate() {
+            // Objects that share a model sit next to each other, so one draw call covers them all.
+            let first = instances.len() as u32;
+            instances.extend(
+                scene
+                    .objects
+                    .iter()
+                    .filter(|object| object.model == index)
+                    .map(|object| Instance::new(object.transform)),
+            );
+            let range = first..instances.len() as u32;
+            if range.is_empty() {
+                continue;
+            }
+            let images: Vec<_> = model.images.iter().map(|i| upload_image(gpu, i)).collect();
+            let materials: Vec<_> = model
+                .materials
+                .iter()
+                .map(|material| {
+                    let texture = material.image.map_or(&white, |image| &images[image]);
+                    create_material(device, material_layout, material, texture, &sampler)
+                })
+                .collect();
+            items.extend(model.meshes.iter().map(|mesh| DrawItem {
+                mesh: Mesh::new(device, mesh),
+                material: materials[mesh.material].clone(),
+                instances: range.clone(),
+            }));
+        }
+
+        Self {
+            instances: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("instances"),
+                contents: bytemuck::cast_slice(&instances),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            items,
+        }
+    }
+
+    /// Draws everything. Materials are bound to group 1.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.items.is_empty() {
+            return;
+        }
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for item in &self.items {
+            pass.set_bind_group(1, &item.material, &[]);
+            item.mesh.draw(pass, item.instances.clone());
+        }
+    }
+}
+
+/// Must match group 1 in `basic.wgsl`.
+pub fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty,
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("material"),
+        entries: &[
+            entry(
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+            entry(
+                1,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            entry(
+                2,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ],
+    })
+}
+
+fn create_material(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    material: &MaterialData,
+    texture: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    let [r, g, b] = material.color;
+    let color = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("material colour"),
+        contents: bytemuck::bytes_of(&[r, g, b, 1.0]),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("material"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: color.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(texture),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+/// The sRGB format makes the GPU convert colours to linear light when a shader reads them.
+fn upload_image(gpu: &Gpu, image: &Image) -> wgpu::TextureView {
+    let (pixels, mip_level_count) = image.with_mipmaps();
+    let texture = gpu.device.create_texture_with_data(
+        &gpu.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("material"),
+            size: wgpu::Extent3d {
+                width: image.width,
+                height: image.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        TextureDataOrder::LayerMajor,
+        &pixels,
+    );
+    texture.create_view(&Default::default())
+}

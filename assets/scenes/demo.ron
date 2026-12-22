@@ -1,0 +1,17 @@
+// The demo scene. Positions come from empties in the layout model: an empty called "rock_a" or
+// "rock_a.003" places the prefab "rock_a". Models are files in assets/models.
+(
+    camera: (
+        position: (0.4, 2.3, 10.5),
+        look_at: (0.4, 1.2, 0.0),
+        fov_degrees: 34.0,
+    ),
+    layout: "layout.glb",
+    prefabs: {
+        "terrain": (model: "terrain.glb"),
+        "rock_a": (model: "rock_a.glb"),
+        "rock_b": (model: "rock_b.glb"),
+        "rock_c": (model: "rock_c.glb"),
+        "lantern": (model: "lantern.glb"),
+    },
+)

@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 1 done, waiting for review. Next: milestone 2.**
+**Status: milestone 2 done, waiting for review. Next: milestone 3.**
 
 ## 1. Decisions
 
@@ -88,7 +88,8 @@ winit events -> input
 - **Fixed update.** An accumulator collects real time and spends it in 1/60 s steps. Rendering
   blends the last two states by the leftover fraction. On your 120 Hz display this matters:
   without it, every second frame would repeat.
-- **ECS (hecs)** holds game objects. Terrain and grass are plain renderer data, because nothing
+- **ECS (hecs)** holds game objects once they do something (milestone 8). Until then a scene is a
+  plain list. Terrain and grass are plain renderer data, because nothing
   queries individual blades.
 - **Extract step.** The renderer gets a flat list of draw items and never touches the ECS.
 - **Materials** are a small fixed enum: `Ramp`, `Terrain`, `MossRock`, `Foliage`, `Grass`,
@@ -142,11 +143,11 @@ glade/
   docs/        reference.png, shots/m01.png ...
   src/
     lib.rs  main.rs        engine library / demo entry and CLI
-    app.rs                 window, event loop, fixed timestep
+    app.rs                 window, event loop, reloading
     headless.rs            screenshot and timing mode
-    input.rs  camera.rs  time.rs  sim.rs  style.rs  scene.rs  reload.rs
-    assets/                gltf.rs, texture.rs, mesh.rs
-    render/                mod.rs (pass order), window.rs, gpu.rs, shader.rs, mesh.rs, timing.rs,
+    input.rs  camera.rs  time.rs  sim.rs  color.rs  style.rs  scene.rs  reload.rs
+    assets/                gltf.rs, texture.rs (plain data, no GPU)
+    render/                mod.rs (pass order), window.rs, gpu.rs, shader.rs, mesh.rs, scene.rs, timing.rs,
                            shadow.rs, opaque.rs, grass.rs, foliage.rs, glass.rs, post.rs, ui.rs
     game/                  physics.rs, character.rs, interact.rs, anim.rs, audio.rs, save.rs, menu.rs
   assets/
@@ -157,8 +158,8 @@ glade/
   tests/
 ```
 
-Files appear only when their milestone needs them. WGSL has no includes, so `shader.rs` supports
-one textual `#include "common.wgsl"` line and nothing more.
+Files appear only when their milestone needs them. WGSL has no includes, so `shader.rs` gets one
+textual `#include "common.wgsl"` line, and nothing more, once a second shader needs it.
 
 ## 6. Milestones
 
@@ -267,8 +268,8 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 | M10 | Audio | Ambience, footsteps, lantern. Synthesised placeholders until you choose. |
 
 Export rules: glTF binary, +Y up, scale and rotation applied, modifiers applied, 1 Blender metre = 1 unit (one creature length),
-origin at the base. Collision meshes start with `col_`. Material names match the RON material
-table. Your own designs, please: the reference's creature is a red
+origin at the base. Collision meshes start with `col_`. Material names will choose the shader
+(from milestone 3); colour and texture come from the glTF material. Your own designs, please: the reference's creature is a red
 frilled caterpillar and its device is a white-capped measuring cylinder with a scale, a pointer,
 a number and a blue hose. Avoid all of those.
 
@@ -331,3 +332,14 @@ What makes the look, most important first:
     shapes, only test objects; hard jagged edges, with no blur or smoothing (4x MSAA comes with the
     grass in milestone 4).
   - Left for later: textures have no mipmaps until milestone 2.
+- 22 Dec 2026: **Milestone 2 done.**
+  - Checked: fmt, clippy, 28 tests. While running: edits to the style, a shader and a model showed
+    up live; a broken style and a broken shader were logged and the old versions kept; the panel
+    draws and F1 hides it. No wgpu errors. "Save style" is covered by tests for the click and for
+    the file, but has not been clicked with a real mouse.
+  - Found by running it: egui 0.38 panics unless texture changes are drained. Fixed.
+  - Screenshot: `docs/shots/m02.png`, with placeholder models.
+  - Biggest gaps to the reference: no light pool or coloured shadows, only simple top-down shading;
+    bare ground and rocks, no grass, moss or leaves; hard lantern shape with no glass or glow.
+  - Known: egui warns that it prefers a non-sRGB window, so its colours are slightly off until
+    milestone 6. Loading happens on the main thread, so a big model causes a short freeze.

@@ -26,6 +26,16 @@ pub struct Camera {
 }
 
 impl Camera {
+    pub fn looking_at(position: Vec3, target: Vec3, fov_y: f32) -> Self {
+        let direction = (target - position).normalize_or(Vec3::NEG_Z);
+        Self {
+            position,
+            yaw: (-direction.x).atan2(-direction.z),
+            pitch: direction.y.asin(),
+            fov_y,
+        }
+    }
+
     pub fn forward(&self) -> Vec3 {
         let (yaw_sin, yaw_cos) = self.yaw.sin_cos();
         let (pitch_sin, pitch_cos) = self.pitch.sin_cos();
@@ -103,6 +113,19 @@ mod tests {
         let up = (CAMERA.fov_y / 2.0).tan();
         let edge = project(&CAMERA, CAMERA.position + Vec3::new(0.0, up, -1.0));
         assert!((edge.y - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn looking_at_faces_the_target() {
+        for target in [
+            Vec3::ZERO,
+            Vec3::new(9.0, 3.0, 1.0),
+            Vec3::new(1.0, 0.0, 8.0),
+        ] {
+            let camera = Camera::looking_at(CAMERA.position, target, 1.0);
+            let wanted = (target - CAMERA.position).normalize();
+            assert!((camera.forward() - wanted).length() < 1e-5);
+        }
     }
 
     #[test]

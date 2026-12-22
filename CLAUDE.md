@@ -13,14 +13,20 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 - `cargo clippy --all-targets -- -D warnings`
 - `cargo test`
 
+Placeholder models: run Blender with `-b --factory-startup -P blender/placeholders.py`. It never
+overwrites a file, because the user replaces placeholders with finished models.
+
 ## Rules
 - Build only what the demo scene uses. No editor, no backend abstraction, no custom physics.
 - wgpu stays at 30 (egui-wgpu needs it), kira at exactly 0.12.5 (0.12.6 uses glam 0.34).
 - wgpu clip space is DirectX-style: use `glam::camera::rh::proj::directx`. Depth is reversed
   (near 1, far 0): clear to 0, compare with `Greater`.
 - Read the pinned crate's source or docs.rs before using an API. Do not trust memory.
-- Style values live in `assets/style.ron`, never in code. Hex colours convert to linear on load.
+- Style values live in `assets/style.ron`, never in code. Each one gets a slider in `render/ui.rs`.
+  The F1 panel rewrites that file, so document values in `src/style.rs`. Hex colours convert to linear on load.
 - Lighting is linear HDR. Tonemap once, at the end.
+- Everything in `assets/` reloads while running. A failed reload logs and keeps the old version.
+- Test the window as well as headless mode: the panel only exists there.
 - Any wgpu error is a bug. They are logged and make the program exit with a failure code.
 - 1 unit = one creature length, +Y up, right-handed.
 

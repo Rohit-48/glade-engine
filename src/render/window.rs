@@ -4,9 +4,12 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use wgpu::CurrentSurfaceTexture as Frame;
-use winit::{dpi::PhysicalSize, window::Window};
+use winit::{dpi::PhysicalSize, event::WindowEvent, window::Window};
 
-use super::{Renderer, create_instance};
+use super::{
+    Renderer, create_instance,
+    ui::{Actions, Ui},
+};
 use crate::{sim::Snapshot, style::Style};
 
 /// With an sRGB format the GPU encodes our linear colours when it writes them. Milestone 6
@@ -15,7 +18,8 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 
 pub struct WindowRenderer {
     window: Arc<Window>,
-    renderer: Renderer,
+    pub renderer: Renderer,
+    ui: Ui,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
 }
@@ -35,9 +39,11 @@ impl WindowRenderer {
         surface.configure(&renderer.gpu.device, &config);
         log::info!("surface: {}x{} {FORMAT:?}", config.width, config.height);
 
+        let ui = Ui::new(&renderer.gpu, &window, FORMAT);
         Ok(Self {
             window,
             renderer,
+            ui,
             surface,
             config,
         })
@@ -53,15 +59,25 @@ impl WindowRenderer {
         self.configure();
     }
 
-    pub fn render(&mut self, style: &Style, snapshot: &Snapshot) -> Result<()> {
+    /// Returns true if the panel used the event, so the game should ignore it.
+    pub fn on_event(&mut self, event: &WindowEvent) -> bool {
+        self.ui.on_event(&self.window, event)
+    }
+
+    pub fn toggle_panel(&mut self) {
+        self.ui.visible = !self.ui.visible;
+    }
+
+    /// Draws one frame. The panel may edit `style`, which shows from the next frame on.
+    pub fn render(&mut self, style: &mut Style, snapshot: &Snapshot) -> Result<Actions> {
         let (frame, reconfigure) = match self.surface.get_current_texture() {
             Frame::Success(frame) => (frame, false),
             Frame::Suboptimal(frame) => (frame, true),
             // Nothing to draw to right now. The next frame tries again.
-            Frame::Timeout | Frame::Occluded => return Ok(()),
+            Frame::Timeout | Frame::Occluded => return Ok(Actions::default()),
             Frame::Outdated => {
                 self.configure();
-                return Ok(());
+                return Ok(Actions::default());
             }
             Frame::Lost => {
                 log::warn!("window surface lost, recreating it");
@@ -71,10 +87,10 @@ impl WindowRenderer {
                     .instance
                     .create_surface(self.window.clone())?;
                 self.configure();
-                return Ok(());
+                return Ok(Actions::default());
             }
             // Already reported by the error handler in gpu.rs.
-            Frame::Validation => return Ok(()),
+            Frame::Validation => return Ok(Actions::default()),
         };
 
         let view = frame.texture.create_view(&Default::default());
@@ -86,6 +102,14 @@ impl WindowRenderer {
         let size = (self.config.width, self.config.height);
         self.renderer
             .draw(&mut encoder, &view, size, style, snapshot);
+        let actions = self.ui.draw(
+            &self.renderer.gpu,
+            &self.window,
+            &mut encoder,
+            &view,
+            size,
+            style,
+        );
         self.renderer.gpu.queue.submit([encoder.finish()]);
 
         self.window.pre_present_notify();
@@ -93,7 +117,7 @@ impl WindowRenderer {
         if reconfigure {
             self.configure();
         }
-        Ok(())
+        Ok(actions)
     }
 
     /// How many wgpu errors have been logged since start.

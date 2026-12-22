@@ -1,0 +1,91 @@
+//! Texture pixels and mipmaps.
+
+use crate::color::{linear_to_srgb8, srgb_to_linear};
+
+/// An sRGB image with four bytes per pixel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Image {
+    /// This image followed by every smaller version, each half the size, down to 1x1. Returns the
+    /// pixels of all levels in one block, and the number of levels.
+    pub fn with_mipmaps(&self) -> (Vec<u8>, u32) {
+        let to_linear: Vec<f32> = (0..=255u8)
+            .map(|byte| srgb_to_linear(f32::from(byte) / 255.0))
+            .collect();
+        let mut all = self.pixels.clone();
+        let mut levels = 1;
+        let mut level = self.clone();
+        while level.width > 1 || level.height > 1 {
+            level = level.half_size(&to_linear);
+            all.extend_from_slice(&level.pixels);
+            levels += 1;
+        }
+        (all, levels)
+    }
+
+    /// Averages each 2x2 block. The average is taken in linear light: averaging sRGB bytes would
+    /// make distant textures too dark.
+    fn half_size(&self, to_linear: &[f32]) -> Self {
+        let (width, height) = ((self.width / 2).max(1), (self.height / 2).max(1));
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let block = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| {
+                    let px = (x * 2 + dx).min(self.width - 1);
+                    let py = (y * 2 + dy).min(self.height - 1);
+                    ((py * self.width + px) * 4) as usize
+                });
+                for channel in 0..3 {
+                    let sum: f32 = block
+                        .iter()
+                        .map(|&at| to_linear[usize::from(self.pixels[at + channel])])
+                        .sum();
+                    pixels.push(linear_to_srgb8(sum / 4.0));
+                }
+                // Alpha is a plain fraction, not a colour.
+                let alpha: u32 = block.iter().map(|&at| u32::from(self.pixels[at + 3])).sum();
+                pixels.push((alpha / 4) as u8);
+            }
+        }
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn black_and_white_average_to_half_the_light() {
+        let image = Image {
+            width: 2,
+            height: 2,
+            pixels: [[0, 0, 0, 255], [255; 4], [255; 4], [0, 0, 0, 255]].concat(),
+        };
+        let (pixels, levels) = image.with_mipmaps();
+        assert_eq!(levels, 2);
+        // Half the light is 188 in sRGB. Averaging the bytes would give 127.
+        assert_eq!(pixels[16..], [188, 188, 188, 255]);
+    }
+
+    #[test]
+    fn odd_sizes_shrink_to_one_pixel() {
+        let image = Image {
+            width: 5,
+            height: 3,
+            pixels: vec![200; 5 * 3 * 4],
+        };
+        let (pixels, levels) = image.with_mipmaps();
+        // 5x3, 2x1, 1x1
+        assert_eq!((pixels.len(), levels), ((15 + 2 + 1) * 4, 3));
+    }
+}

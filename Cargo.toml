@@ -9,15 +9,24 @@ publish = false
 [dependencies]
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
+egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
+egui-wgpu = { version = "0.38.1", default-features = false }
+egui-winit = { version = "0.38.1", default-features = false }
 env_logger = "0.11"
-glam = { version = "0.33.12", features = ["bytemuck"] }
+glam = { version = "0.33.12", features = ["bytemuck", "serde"] }
+gltf = { version = "1.4.1", default-features = false, features = ["import", "names", "utils"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
+notify = "9.0.1"
 pollster = "0.4"
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
 winit = "0.30.13"
+
+# Loading models in fully unoptimised code is painfully slow.
+[profile.dev]
+opt-level = 1
 
 # Our code stays debuggable, but dependencies are optimised so debug builds run at a usable speed.
 [profile.dev.package."*"]

@@ -1,87 +1,87 @@
 //! Draws solid objects into the colour and depth targets.
 
-use anyhow::{Context, Result};
-use glam::{Mat4, Vec3};
-use wgpu::util::{DeviceExt, TextureDataOrder};
+use anyhow::Result;
+use glam::Mat4;
 
 use super::{
     DEPTH_FORMAT,
-    gpu::Gpu,
-    mesh::{self, Instance, Mesh},
+    mesh::vertex_layouts,
+    scene::{GpuScene, material_layout},
     shader,
 };
 use crate::{sim::Snapshot, style::Style};
 
+const SHADER: &str = "basic.wgsl";
+
 pub struct OpaquePass {
     pipeline: wgpu::RenderPipeline,
+    // Layouts are fixed, so bind groups stay valid when the shader is reloaded.
+    pipeline_layout: wgpu::PipelineLayout,
+    pub material_layout: wgpu::BindGroupLayout,
+    output_format: wgpu::TextureFormat,
     frame_uniform: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
-    instances: wgpu::Buffer,
-    cube: Mesh,
-    triangle: Mesh,
+    frame_group: wgpu::BindGroup,
 }
 
 impl OpaquePass {
-    pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat) -> Result<Self> {
-        let device = &gpu.device;
-        let pipeline = shader::load(device, "basic.wgsl", |module| {
-            create_pipeline(device, module, output_format)
-        })?;
-
-        let buffer = |label, size, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let frame_uniform = buffer(
-            "frame uniform",
-            size_of::<Mat4>() as u64,
-            wgpu::BufferUsages::UNIFORM,
-        );
-        let instances = buffer(
-            "instances",
-            2 * size_of::<Instance>() as u64,
-            wgpu::BufferUsages::VERTEX,
-        );
-
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("linear repeat"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
+    pub fn new(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Result<Self> {
+        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("frame"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let material_layout = material_layout(device);
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("opaque"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&load_texture(gpu, "test.png")?),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
+            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
+            immediate_size: 0,
         });
-
+        let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame"),
+            size: size_of::<Mat4>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("frame"),
+            layout: &frame_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_uniform.as_entire_binding(),
+            }],
+        });
+        let pipeline = create_pipeline(
+            device,
+            &pipeline_layout,
+            output_format,
+            &shader::read(SHADER)?,
+        )?;
         Ok(Self {
             pipeline,
+            pipeline_layout,
+            material_layout,
+            output_format,
             frame_uniform,
-            bind_group,
-            instances,
-            cube: Mesh::new(device, "cube", &mesh::cube()),
-            triangle: Mesh::new(device, "triangle", &mesh::triangle()),
+            frame_group,
         })
+    }
+
+    pub fn reload_shader(&mut self, device: &wgpu::Device) -> Result<()> {
+        self.set_shader(device, &shader::read(SHADER)?)
+    }
+
+    /// Swaps in a new shader. If it doesn't compile, the old one stays.
+    fn set_shader(&mut self, device: &wgpu::Device, source: &str) -> Result<()> {
+        self.pipeline = create_pipeline(device, &self.pipeline_layout, self.output_format, source)?;
+        Ok(())
     }
 
     #[expect(clippy::too_many_arguments, reason = "one caller, all needed")]
@@ -94,26 +94,12 @@ impl OpaquePass {
         aspect: f32,
         style: &Style,
         snapshot: &Snapshot,
+        scene: Option<&GpuScene>,
     ) {
         let view_proj = snapshot.camera.view_proj(aspect);
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&view_proj));
-        // The triangle stands still and cuts through the cube, which shows the depth test working.
-        let instances = [
-            Instance {
-                model: Mat4::from_rotation_y(snapshot.cube_angle),
-            },
-            Instance {
-                model: Mat4::from_translation(Vec3::new(0.35, 0.1, 0.0)),
-            },
-        ];
-        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
 
-        let background = wgpu::Color {
-            r: style.background.r.into(),
-            g: style.background.g.into(),
-            b: style.background.b.into(),
-            a: 1.0,
-        };
+        let [r, g, b] = style.background.0.map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("opaque"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -121,7 +107,7 @@ impl OpaquePass {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(background),
+                    load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -136,77 +122,79 @@ impl OpaquePass {
             }),
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.set_vertex_buffer(1, self.instances.slice(..));
-        self.cube.draw(&mut pass, 0);
-        self.triangle.draw(&mut pass, 1);
+        if let Some(scene) = scene {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            scene.draw(&mut pass);
+        }
     }
 }
 
 fn create_pipeline(
     device: &wgpu::Device,
-    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
     output_format: wgpu::TextureFormat,
-) -> wgpu::RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("opaque"),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("vs_main"),
-            compilation_options: Default::default(),
-            buffers: &mesh::vertex_layouts(),
-        },
-        primitive: wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Back),
-            ..Default::default()
-        },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
-            // Reversed depth: nearer means greater.
-            depth_compare: Some(wgpu::CompareFunction::Greater),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &[Some(output_format.into())],
-        }),
-        multiview_mask: None,
-        cache: None,
+    source: &str,
+) -> Result<wgpu::RenderPipeline> {
+    shader::build(device, SHADER, source, |module| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("opaque"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &vertex_layouts(),
+            },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                // Reversed depth: nearer means greater.
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(output_format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
     })
 }
 
-/// Loads a colour texture from `assets/textures`. The sRGB format makes the GPU convert it to
-/// linear light when a shader samples it.
-fn load_texture(gpu: &Gpu, file: &str) -> Result<wgpu::TextureView> {
-    let path = crate::asset_path("textures").join(file);
-    let pixels = image::open(&path)
-        .with_context(|| format!("could not load {}", path.display()))?
-        .to_rgba8();
-    let texture = gpu.device.create_texture_with_data(
-        &gpu.queue,
-        &wgpu::TextureDescriptor {
-            label: Some(file),
-            size: wgpu::Extent3d {
-                width: pixels.width(),
-                height: pixels.height(),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        TextureDataOrder::LayerMajor,
-        &pixels,
-    );
-    Ok(texture.create_view(&Default::default()))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::gpu::{Gpu, create_instance};
+
+    #[test]
+    fn broken_shader_keeps_the_old_pipeline() {
+        let gpu = pollster::block_on(Gpu::new(create_instance(), None)).unwrap();
+        let mut pass = OpaquePass::new(&gpu.device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+        let good = shader::read(SHADER).unwrap();
+        let before = pass.pipeline.clone();
+
+        // One that doesn't parse, and one that parses but doesn't fit the pipeline.
+        for broken in [
+            good.replace("return out;", "return oops;"),
+            good.replace("fn vs_main", "fn other_name"),
+        ] {
+            assert_ne!(broken, good);
+            assert!(pass.set_shader(&gpu.device, &broken).is_err());
+            assert!(pass.pipeline == before);
+        }
+        assert_eq!(gpu.error_count(), 0, "errors must be caught, not leaked");
+
+        pass.set_shader(&gpu.device, &good).unwrap();
+        assert!(pass.pipeline != before);
+    }
 }

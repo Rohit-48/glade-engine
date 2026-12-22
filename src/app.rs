@@ -6,30 +6,36 @@ use anyhow::{Result, bail};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
 
 use crate::{
-    asset_path, input::Input, render::WindowRenderer, sim::Sim, style::Style, time::FixedStep,
+    asset_path, input::Input, reload::Watcher, render::WindowRenderer, scene::Scene, sim::Sim,
+    style::Style, time::FixedStep,
 };
 
 /// Opens the window and runs until it is closed. Fails if anything went wrong on the way,
 /// including wgpu errors that did not stop the program.
-pub fn run() -> Result<()> {
+pub fn run(scene_name: &str) -> Result<()> {
     let style = Style::load(&asset_path("style.ron"))?;
+    let scene = Scene::load(scene_name)?;
+    let watcher = Watcher::new(asset_path(""))?;
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut app = App {
+        scene_name: scene_name.to_owned(),
         style,
-        sim: Sim::default(),
+        sim: Sim::new(scene.camera),
+        scene,
+        watcher,
         input: Input::default(),
         clock: FixedStep::default(),
         last_frame: Instant::now(),
-        renderer: None,
-        window: None,
+        running: None,
         failure: None,
     };
     event_loop.run_app(&mut app)?;
@@ -37,7 +43,9 @@ pub fn run() -> Result<()> {
     if let Some(error) = app.failure {
         return Err(error);
     }
-    let errors = app.renderer.map_or(0, |renderer| renderer.error_count());
+    let errors = app
+        .running
+        .map_or(0, |running| running.renderer.error_count());
     if errors > 0 {
         bail!("finished with {errors} wgpu error(s), see the log above");
     }
@@ -46,15 +54,22 @@ pub fn run() -> Result<()> {
 }
 
 struct App {
+    scene_name: String,
     style: Style,
+    scene: Scene,
     sim: Sim,
+    watcher: Watcher,
     input: Input,
     clock: FixedStep,
     last_frame: Instant,
-    // Both are None until the event loop starts, because winit only allows windows after that.
-    renderer: Option<WindowRenderer>,
-    window: Option<Arc<Window>>,
+    // None until the event loop starts, because winit only allows windows after that.
+    running: Option<Running>,
     failure: Option<anyhow::Error>,
+}
+
+struct Running {
+    window: Arc<Window>,
+    renderer: WindowRenderer,
 }
 
 impl App {
@@ -63,11 +78,63 @@ impl App {
             .with_title("Glade")
             .with_inner_size(LogicalSize::new(1280, 720));
         let window = Arc::new(event_loop.create_window(attributes)?);
-        self.renderer = Some(WindowRenderer::new(window.clone())?);
+        let mut renderer = WindowRenderer::new(window.clone())?;
+        renderer.renderer.set_scene(&self.scene);
         // Loading does not count as simulated time.
         self.last_frame = Instant::now();
         window.request_redraw();
-        self.window = Some(window);
+        self.running = Some(Running { window, renderer });
+        Ok(())
+    }
+
+    /// Reloads changed files. Anything that fails to load is logged and keeps its old version.
+    fn reload_changes(&mut self) {
+        let Some(changes) = self.watcher.poll() else {
+            return;
+        };
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let renderer = &mut running.renderer.renderer;
+        if changes.shaders {
+            report("shaders", renderer.reload_shaders());
+        }
+        if changes.style {
+            let loaded = Style::load(&asset_path("style.ron"));
+            report("style", loaded.map(|style| self.style = style));
+        }
+        if changes.scene {
+            // The camera stays where you flew it.
+            let loaded = Scene::load(&self.scene_name);
+            report(
+                "scene",
+                loaded.map(|scene| {
+                    renderer.set_scene(&scene);
+                    self.scene = scene;
+                }),
+            );
+        }
+    }
+
+    fn frame(&mut self) -> Result<()> {
+        self.reload_changes();
+        let Some(running) = &mut self.running else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let elapsed = now - self.last_frame;
+        self.last_frame = now;
+        for _ in 0..self.clock.advance(elapsed.as_secs_f64()) {
+            self.sim.step(&mut self.input);
+        }
+        let snapshot = self.sim.snapshot(self.clock.alpha());
+        let actions = running.renderer.render(&mut self.style, &snapshot)?;
+        if actions.save_style {
+            match self.style.save(&asset_path("style.ron")) {
+                Ok(()) => log::info!("saved style.ron"),
+                Err(error) => log::error!("{error:#}"),
+            }
+        }
         Ok(())
     }
 
@@ -79,44 +146,61 @@ impl App {
     }
 }
 
+fn report(what: &str, result: Result<()>) {
+    match result {
+        Ok(()) => log::info!("reloaded {what}"),
+        Err(error) => log::error!("kept the old {what}: {error:#}"),
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none() {
+        if self.running.is_none() {
             let result = self.open(event_loop);
             self.stop_on_error(event_loop, result);
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) else {
+        let Some(running) = &mut self.running else {
             return;
         };
+        let used_by_panel = running.renderer.on_event(&event);
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                renderer.resize(size);
-                window.request_redraw();
+                running.renderer.resize(size);
+                running.window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
                 // While minimised, stop asking for frames. Restoring sends a Resized event.
-                if window.is_minimized() != Some(true) {
-                    window.request_redraw();
+                if running.window.is_minimized() != Some(true) {
+                    running.window.request_redraw();
                 }
-                let now = Instant::now();
-                let elapsed = now - self.last_frame;
-                self.last_frame = now;
-                for _ in 0..self.clock.advance(elapsed.as_secs_f64()) {
-                    self.sim.step(&mut self.input);
-                }
-                let result = renderer.render(&self.style, &self.sim.snapshot(self.clock.alpha()));
+                let result = self.frame();
                 self.stop_on_error(event_loop, result);
             }
-            WindowEvent::KeyboardInput { event, .. } => self.input.key(&event),
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(KeyCode::F1),
+                        state: ElementState::Pressed,
+                        repeat: false,
+                        ..
+                    },
+                ..
+            } => running.renderer.toggle_panel(),
+            // Releases always get through, so nothing stays held down.
+            WindowEvent::KeyboardInput { event, .. }
+                if !used_by_panel || event.state == ElementState::Released =>
+            {
+                self.input.key(&event);
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Right,
                 ..
-            } => self.input.looking = state == ElementState::Pressed,
+            } => self.input.looking = state == ElementState::Pressed && !used_by_panel,
             WindowEvent::Focused(false) => self.input.clear(),
             _ => {}
         }

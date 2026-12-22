@@ -1,7 +1,7 @@
 use std::{path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result, bail, ensure};
-use glade::{asset_path, headless, style::Style};
+use glade::{asset_path, headless, scene::Scene, style::Style};
 
 const USAGE: &str = "usage: glade [--scene demo] [--shot out.png [--frame 120]]";
 const SHOT_SIZE: (u32, u32) = (1920, 1080);
@@ -38,19 +38,18 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
         parsed.shot.is_some() || !frame_given,
         "--frame only works together with --shot"
     );
-    // Scene files arrive in milestone 2.
-    ensure!(parsed.scene == "demo", "unknown scene {}", parsed.scene);
     Ok(parsed)
 }
 
 fn run() -> Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
     let Some(path) = args.shot else {
-        return glade::app::run();
+        return glade::app::run(&args.scene);
     };
     let style = Style::load(&asset_path("style.ron"))?;
+    let scene = Scene::load(&args.scene)?;
     let (width, height) = SHOT_SIZE;
-    headless::render(&style, args.frame, width, height)?
+    headless::render(&style, &scene, args.frame, width, height)?
         .save(&path)
         .with_context(|| format!("could not write {}", path.display()))?;
     log::info!("wrote frame {} to {}", args.frame, path.display());
@@ -96,7 +95,7 @@ mod tests {
             "--frame x --shot a.png",
             "--frame 5",
             "--nope",
-            "--scene x",
+            "--scene",
         ] {
             assert!(parse(line).is_err(), "{line}");
         }

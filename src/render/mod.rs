@@ -3,14 +3,17 @@
 mod gpu;
 mod mesh;
 mod opaque;
+mod scene;
 mod shader;
+mod ui;
 mod window;
 
 use anyhow::Result;
 
-use crate::{sim::Snapshot, style::Style};
+use crate::{scene::Scene, sim::Snapshot, style::Style};
 use gpu::Gpu;
 use opaque::OpaquePass;
+use scene::GpuScene;
 
 pub use gpu::create_instance;
 pub use window::WindowRenderer;
@@ -20,6 +23,7 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub struct Renderer {
     pub gpu: Gpu,
     opaque: OpaquePass,
+    scene: Option<GpuScene>,
     depth: Option<Depth>,
 }
 
@@ -35,12 +39,27 @@ impl Renderer {
         output_format: wgpu::TextureFormat,
     ) -> Result<Self> {
         let gpu = pollster::block_on(Gpu::new(instance, surface))?;
-        let opaque = OpaquePass::new(&gpu, output_format)?;
+        let opaque = OpaquePass::new(&gpu.device, output_format)?;
         Ok(Self {
             gpu,
             opaque,
+            scene: None,
             depth: None,
         })
+    }
+
+    /// Replaces everything that is drawn.
+    pub fn set_scene(&mut self, scene: &Scene) {
+        self.scene = Some(GpuScene::new(
+            &self.gpu,
+            &self.opaque.material_layout,
+            scene,
+        ));
+    }
+
+    /// Recompiles all shaders from disk. A shader that fails keeps its previous version.
+    pub fn reload_shaders(&mut self) -> Result<()> {
+        self.opaque.reload_shader(&self.gpu.device)
     }
 
     /// Records every pass needed to draw one frame into `target`.
@@ -65,6 +84,7 @@ impl Renderer {
             aspect,
             style,
             snapshot,
+            self.scene.as_ref(),
         );
         self.depth = Some(depth);
     }

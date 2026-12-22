@@ -3,19 +3,26 @@
 use anyhow::{Context, Result, ensure};
 use image::RgbaImage;
 
-use crate::{input::Input, render::Renderer, sim::Sim, style::Style};
+use crate::{input::Input, render::Renderer, scene::Scene, sim::Sim, style::Style};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const BYTES_PER_PIXEL: u32 = 4;
 
 /// Runs `frame` simulation steps with no input, then renders the result.
-pub fn render(style: &Style, frame: u32, width: u32, height: u32) -> Result<RgbaImage> {
-    let (mut sim, mut input) = (Sim::default(), Input::default());
+pub fn render(
+    style: &Style,
+    scene: &Scene,
+    frame: u32,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage> {
+    let (mut sim, mut input) = (Sim::new(scene.camera), Input::default());
     for _ in 0..frame {
         sim.step(&mut input);
     }
 
     let mut renderer = Renderer::new(crate::render::create_instance(), None, FORMAT)?;
+    renderer.set_scene(scene);
     let device = renderer.gpu.device.clone();
     let size = wgpu::Extent3d {
         width,
