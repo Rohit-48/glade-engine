@@ -7,9 +7,10 @@ use engine::prelude::*;
 
 use crate::{
     PlantShop,
-    customers::{Customer, Doing},
+    customers::{Customer, Doing, Match},
     day::Phase,
     hands::{Hands, Usable, What},
+    panels::time,
     people::Person,
     pots::{Pot, Spot},
 };
@@ -23,6 +24,7 @@ impl PlantShop {
     pub fn draw(&mut self, ui: &Ui, world: &World, ctx: &mut Context) {
         let style = ctx.style.get::<PanelStyle>().clone();
         self.status(ui, world, &style);
+        self.slips(ui, world, &style);
         if ctx.is_menu_open() {
             return;
         }
@@ -62,7 +64,8 @@ impl PlantShop {
                 match self.books.phase {
                     Phase::Open if let Some(all) = self.data.rules.mode.customers => {
                         let mut here = world.query::<&Customer>();
-                        let here = here.iter().filter(|c| c.doing != Doing::Leaving);
+                        let is_new = |c: &&Customer| c.doing != Doing::Leaving && c.slip.is_none();
+                        let here = here.iter().filter(is_new);
                         let done = self.books.door.came - here.count() as u32;
                         for n in 0..all {
                             dot(ui, style, n < done);
@@ -92,6 +95,56 @@ impl PlantShop {
         });
     }
 
+    /// The open promises, below the money.
+    fn slips(&self, ui: &Ui, world: &World, style: &PanelStyle) {
+        if self.books.slips.is_empty() {
+            return;
+        }
+        let place = (Align2::LEFT_TOP, [20.0, 84.0]);
+        style.board(ui, "slips", place, false, |ui| {
+            ui.set_width(196.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(style.text("Promised", 15.0).color(style.faint));
+            for (slip, left) in self.books.slips.iter().zip(self.slip_times(world)) {
+                let name = self.data.plant(&slip.plant).map_or("", |plant| &plant.name);
+                ui.add_space(4.0);
+                ui.label(style.title(name, 18.0));
+                let (state, color) = match left {
+                    _ if slip.is_here => ("is here for it".into(), style.good),
+                    Some(..=0.0) => ("ready".into(), style.good),
+                    Some(left) => (format!("ready in {}", time(left)), style.text),
+                    None => ("nothing grows for it".into(), style.bad),
+                };
+                ui.label(
+                    style
+                        .text(format!("{}: {state}", slip.kind), 15.0)
+                        .color(color),
+                );
+                if let Some(last) = slip.until {
+                    let day = match last.saturating_sub(self.books.day) {
+                        0 => "until this evening",
+                        _ => "until tomorrow evening",
+                    };
+                    ui.label(style.text(day, 14.0).color(style.faint));
+                }
+            }
+        });
+    }
+
+    /// What helps somebody the quickest, in a few words.
+    fn help(&self, world: &World, customer: &Customer) -> String {
+        let shop = self.in_shop_for(world, &customer.want);
+        let roof = self.on_roof_for(&customer.want).into_iter().next();
+        match (shop, roof) {
+            (Some((Match::Good, _)), _) => "ready in the shop".into(),
+            (_, Some((Match::Good, _))) => "ready on the roof".into(),
+            (Some((_, plant)), _) => format!("or a {}, in the shop", plant.name),
+            (_, Some((_, plant))) => format!("or a {}, on the roof", plant.name),
+            _ if self.has_free_slip() || customer.slip.is_some() => "promise to keep one".into(),
+            _ => String::new(),
+        }
+    }
+
     /// What the keeper holds and what the player could do next, or a message for a moment.
     fn hint(&self, ui: &Ui, world: &World, style: &PanelStyle) {
         let place = (Align2::CENTER_BOTTOM, [0.0, -24.0]);
@@ -116,6 +169,9 @@ impl PlantShop {
             (_, Hands::Seed(id, _)) => {
                 let name = self.data.plant(id).map_or(id, |plant| &plant.name);
                 format!("{name} seed: plant it in a pot with soil. Q puts it away")
+            }
+            (_, Hands::Pot(_)) if self.just_fetched(world).is_some() => {
+                "Take it to a customer or a free place, or send it back with the lift".into()
             }
             (_, Hands::Pot(_)) => "Put the pot on a free place, or take it to the counter".into(),
         };
@@ -143,6 +199,7 @@ impl PlantShop {
             What::Customer => 2.25,
             What::Seeds => 1.6,
             What::Can => 0.35,
+            What::Lift => 2.0,
             _ => 0.95,
         };
         let bounce = 0.07 * (self.books.time * 5.0).sin();
@@ -163,6 +220,8 @@ impl PlantShop {
         let first = self.line.first(world);
         let mut all = world.query::<(Entity, &Customer, &Transform, &Person)>();
         let mut all: Vec<_> = all.iter().collect();
+        // The smaller the window, the larger the words are next to the people.
+        let small = (1080.0 / ui.ctx().content_rect().height() - 1.0).clamp(0.0, 2.0);
         // Large bubbles go on top of the small ones.
         all.sort_by_key(|(entity, ..)| first == Some(*entity) || self.hovered == Some(*entity));
         for (entity, customer, place, _) in all {
@@ -173,7 +232,11 @@ impl PlantShop {
             if !is_queuing && customer.says.is_none() {
                 continue;
             }
-            let over = place.position + Vec3::Y * OVERHEAD * place.scale.y;
+            let mut over = place.position + Vec3::Y * OVERHEAD * place.scale.y;
+            if let (Doing::Queuing(place @ 1..), false, false) = (&customer.doing, asks, waits) {
+                // Everybody's wish is above the one of the person in front of them.
+                over.y += 0.25 + 0.5 * small + 0.18 * *place as f32;
+            }
             ctx.label(ui, entity, over, |ui| {
                 style.frame().show(ui, |ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -182,9 +245,15 @@ impl PlantShop {
                             ui.label(style.text(words, 18.0));
                         } else if asks {
                             ui.label(style.title(customer.want.text(&self.data), 19.0));
+                            let help = self.help(world, customer);
+                            if !help.is_empty() {
+                                ui.label(style.text(help, 15.0).color(style.good));
+                            }
                         } else if !waits {
-                            // Pointing at them shows what they want.
-                            ui.label(style.title("...", 15.0));
+                            // They stand close together, so the words are small and in several rows.
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                            ui.set_max_width(104.0);
+                            ui.label(style.text(customer.want.text(&self.data), 14.0));
                         }
                         if waits {
                             let share = customer.patience / customer.longest;
@@ -222,6 +291,7 @@ impl PlantShop {
             What::Can => ("Watering can", 0.4),
             What::Compost => ("Compost", 0.8),
             What::Counter => ("Counter", 1.4),
+            What::Lift => ("Roof lift", 1.6),
             // The bubble is there already.
             What::Customer => return,
         };

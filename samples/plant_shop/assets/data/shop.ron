@@ -21,6 +21,10 @@
             can_drown: false,
             // This seed is free for somebody who has nothing left to go on with.
             gift: "moon_fern",
+            // The share of the stars that a plant from the roof farm brings. It takes no work.
+            farm_stars: 1.0,
+            // How many evenings an order slip lasts after the one of its day. With None it never runs out.
+            slip_days: None,
             // Pictures per second, unless the player chooses something else.
             frames: 30,
         ),
@@ -34,6 +38,8 @@
             most_wilt: 1.0,
             can_drown: true,
             gift: None,
+            farm_stars: 0.5,
+            slip_days: 1,
             frames: 60,
         ),
     },
@@ -60,13 +66,16 @@
         declined: -0.04,
         // Somebody who had to wait too long.
         left: -0.2,
+        // Somebody who was promised a plant and didn't get it.
+        broken_promise: -0.1,
     ),
 
     // What the player can ask for a plant, as a share of the usual price.
     prices: [("A bargain", 0.8), ("Usual price", 1.0), ("A bit more", 1.25), ("A lot", 1.6)],
     // Happy customers add this share.
     tip: 0.1,
-    // They pay this much less for a plant that is not quite what they asked for.
+    // They pay this much less for a plant that is not quite what they asked for. But the lowest price is
+    // always fine, so that a plant that fits a little can help everybody.
     poor_match_pays: 0.75,
     // Asking too much costs this share of their patience.
     refusal: 0.25,
@@ -94,6 +103,7 @@
     // How long they look around before they queue.
     looks_around: (2.5, 5.0),
     most_customers: 5,
-    // How much more often they ask for a plant that grows in the shop.
-    favour_growing: 4.0,
+    // How much more often they ask for a plant that is ready, in the shop or on the roof, and that nobody
+    // else in the shop needs.
+    favour_ready: 4.0,
 )

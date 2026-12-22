@@ -125,7 +125,7 @@ the user replaces placeholders with finished models.
 ## The plant shop
 - `docs/shop_reference.webp` is its target: match mood and style, never copy the character or layout.
 - `src/play.rs` plays the game with the mouse and keys, without a window. Extend it with every stage.
-- `assets/data`: `plants.ron`, `customers.ron` (kinds and hints), `upgrades.ron`, and `shop.ron` with the rules and the balance. After a change
+- `assets/data`: `plants.ron`, `customers.ron` (kinds and hints), `upgrades.ron`, `farm.ron` (roof farm, lift, promises, liked plants), and `shop.ron` with the rules and the balance. After a change
   there, `a_careful_shopkeeper_wins` and `a_lazy_shopkeeper_goes_bankrupt...` show whether the game can still be won and lost.
 - Upgrades are markers in the layout. `for_sale` in the scene file says which prefab appears there once it is bought.
 - `Books` (`day.rs`) holds everything about the business. The keeper carries a copy, which is what gets saved. New values that must survive a
@@ -134,6 +134,11 @@ the user replaces placeholders with finished models.
   mode's name. Each mode has its own saved game: `cosy.ron`, and `shop.ron` for classic, as before there were modes.
 - Whatever a customer or the keeper is in the middle of must survive a save. `load_many_moments` in `play.rs` checks that at many moments, and
   `a_hundred_focus_changes_change_nothing` that leaving changes nothing.
+- **Everybody can be helped.** `farm.rs` counts what is ready (`Supply`) and takes away what those in the shop and those with a promise need. Only if
+  something is left does a new customer come in, and they only wish for that. A new way to use up a finished plant must keep this true:
+  `play/farm.rs` checks it over 20 days for each case, and over 200 with `cargo test -p plant_shop many_days -- --ignored` (about a minute).
+- A pot must earn more than a bed, per plant and per minute. `a_pot_earns_more_than_a_bed` compares all plants.
+- A plant from the lift belongs to the roof until it is put down or sold: `Unsaved` in the hands, back in its bed in the saved game.
 - `lessons.rs` is the tutorial: it looks at the hands and says what comes next. `the_tutorial_leads_to_the_first_sale` only does what it says.
 - 1 unit = 1 metre. The brief, its rules and stages are in `docs/ENGINE_PLAN.md`.
 

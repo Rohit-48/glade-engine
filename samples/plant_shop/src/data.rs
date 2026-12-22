@@ -6,6 +6,11 @@ use std::collections::BTreeMap;
 use anyhow::Context as _;
 use engine::{prelude::*, read_asset};
 
+use crate::{
+    customers::{Match, Want},
+    farm::Bed,
+};
+
 /// The two ways to play.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Mode {
@@ -126,6 +131,7 @@ pub struct Reputation {
     pub poor_match: f32,
     pub declined: f32,
     pub left: f32,
+    pub broken_promise: f32,
 }
 
 /// What is different between the modes. Explained in `shop.ron`.
@@ -141,6 +147,8 @@ pub struct ModeRules {
     pub most_wilt: f32,
     pub can_drown: bool,
     pub gift: Option<String>,
+    pub farm_stars: f32,
+    pub slip_days: Option<u32>,
     pub frames: u32,
 }
 
@@ -176,12 +184,17 @@ pub struct Rules {
     pub rush: f32,
     pub looks_around: (f32, f32),
     pub most_customers: usize,
-    pub favour_growing: f32,
+    pub favour_ready: f32,
 }
 
 impl Rules {
     pub fn rent_on(&self, day: u32) -> i32 {
         self.mode.rent + self.mode.rent_rise * (day as i32 - 1)
+    }
+
+    /// The lowest price that can be asked for, as a share of the usual one.
+    pub fn lowest_price(&self) -> f32 {
+        self.prices.iter().map(|p| p.1).fold(f32::MAX, f32::min)
     }
 
     /// The stars that a sale brings. `share` is the price compared to the usual one.
@@ -194,12 +207,30 @@ impl Rules {
     }
 }
 
+/// Explained in `farm.ron`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FarmRules {
+    pub beds: Vec<Bed>,
+    pub bed_prices: Vec<i32>,
+    pub most_ready: usize,
+    pub slower: f32,
+    pub price: f32,
+    pub lift: f32,
+    pub slips: usize,
+    pub promise_pays: f32,
+    pub back_every: f32,
+    pub liked: usize,
+    pub liked_more: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Data {
     pub plants: Vec<Plant>,
     pub customers: Customers,
     pub upgrades: Vec<Upgrade>,
     pub rules: Rules,
+    pub farm: FarmRules,
 }
 
 impl Data {
@@ -212,6 +243,7 @@ impl Data {
             customers: read_asset("data/customers.ron")?,
             upgrades: read_asset("data/upgrades.ron")?,
             rules,
+            farm: read_asset("data/farm.ron")?,
         })
     }
 
@@ -224,6 +256,29 @@ impl Data {
         self.plants.iter().filter(move |p| p.from_day <= day)
     }
 
+    /// How well a plant would please somebody. Whoever names a plant also takes one that has something in
+    /// common with it, but that is not a good match.
+    pub fn suits(&self, want: &Want, plant: &Plant) -> Match {
+        let is_similar = |id: &str| {
+            let named = self.plant(id).map(|named| &named.traits);
+            named.is_some_and(|named| named.iter().any(|t| plant.traits.contains(t)))
+        };
+        match (want.fits(plant), want) {
+            (Match::No, Want::Plant(id)) if is_similar(id) => Match::Poor,
+            (fits, _) => fits,
+        }
+    }
+
+    /// Seconds that a plant needs in a bed on the roof.
+    pub fn bed_seconds(&self, plant: &Plant) -> f32 {
+        plant.seconds * self.farm.slower
+    }
+
+    /// The usual price of a plant from the roof.
+    pub fn farm_price(&self, plant: &Plant) -> f32 {
+        plant.price as f32 * self.farm.price
+    }
+
     /// What a seed costs in the middle of the day.
     pub fn express_price(&self, plant: &Plant) -> i32 {
         (plant.seed_price as f32 * self.rules.express).ceil() as i32
@@ -233,7 +288,6 @@ impl Data {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::customers::{Match, Want};
 
     #[test]
     fn every_plant_in_the_data_makes_sense() {
@@ -267,6 +321,41 @@ mod tests {
             let lowest = data.rules.prices.iter().map(|p| p.1).fold(9.0, f32::min);
             assert!(kind.pays.0 >= lowest, "{}", kind.name);
         }
+    }
+
+    /// The farm is there for emergencies. Growing by hand has to stay worth it for every plant.
+    #[test]
+    fn a_pot_earns_more_than_a_bed() {
+        let data = Data::load(Mode::Cosy).unwrap();
+        for plant in &data.plants {
+            let by_hand = (plant.price - plant.seed_price) as f32;
+            let from_farm = data.farm_price(plant).round();
+            assert!(by_hand >= 1.15 * from_farm, "{}", plant.id);
+            let minutes = (plant.seconds / 60.0, data.bed_seconds(plant) / 60.0);
+            let (hand, farm) = (by_hand / minutes.0, from_farm / minutes.1);
+            println!(
+                "{}: {hand:.1} a minute by hand, {farm:.1} in a bed",
+                plant.name
+            );
+            assert!(hand >= 2.0 * farm, "{}", plant.id);
+        }
+    }
+
+    /// Whoever names a plant can be helped with one of the two that grow on the roof from the start.
+    #[test]
+    fn the_first_beds_have_something_for_every_named_plant() {
+        let data = Data::load(Mode::Cosy).unwrap();
+        for plant in &data.plants {
+            let want = Want::Plant(plant.id.clone());
+            let helps = |bed: &Bed| data.suits(&want, data.plant(&bed.plant).unwrap()) != Match::No;
+            assert!(data.farm.beds.iter().any(helps), "{}", plant.id);
+            assert_eq!(data.suits(&want, plant), Match::Good);
+        }
+        let (fern, lily) = (
+            data.plant("moon_fern").unwrap(),
+            Want::Plant("comet_lily".into()),
+        );
+        assert_eq!(data.suits(&lily, fern), Match::No);
     }
 
     #[test]

@@ -55,7 +55,10 @@ def layout():
     put("door", DOOR_X, door)
     for side in (-1, 1):
         put("door_panel", DOOR_X + side * 0.305, door + 0.03)
-    put("console", 0.72, wall(0.72, 0.9) + 0.02)
+    # The lift stands free of the wall, which leans inwards at the top.
+    lift = min(wall(0.72, z) for z in (0.1, 1.0, 1.9)) - 0.3
+    put("farm_lift", 0.72, lift)
+    put("farm_lift_platform", 0.72, lift, 0.7)
     put("pipes", 1.95, wall(1.95, 1.4) - 0.0, 1.45, 0, 0.8)
     for x in (-2.18, -0.72):
         y = wall(x, 1.1)
@@ -63,7 +66,7 @@ def layout():
         for i in range(5):
             plant = SHADE_PLANTS[(i + (x > -1)) % 2] if i % 2 else "star_cactus"
             potted("pot_small", plant, 2 + (i * 2 + 1) % 3, x - 0.5 + 0.25 * i, y - 0.15, 1.085, rng)
-    for x, z in ((-2.18, 1.72), (-0.72, 1.72), (0.72, 1.72), (-0.72, 0.42), (-3.65, 1.78)):
+    for x, z in ((-2.18, 1.72), (-0.72, 1.72), (-0.72, 0.42), (-3.65, 1.78)):
         put("strip_light", x, wall(x, z) - 0.01, z)
 
     put("mat", 3.05, wall(3.05, 0.3) - 0.95)
@@ -148,10 +151,14 @@ def layout():
         return p
     back = WINDOW_TO + 1.05
     roof("roof_unit", -2.5, back + 0.3, 2, 0.95, 0.2)
-    roof("antenna", -0.3, back + 0.1)
-    for x, plant, scale in ((1.2, "cloud_leaf_4", 1.7), (2.3, "moon_fern_4", 1.9), (3.3, "ribbon_palm_4", 1.3)):
-        p = roof("pot_large", x, back, 0, 1.25, 0.12)
-        put(plant, x, p.y, p.z - 0.12 + 0.35 * 1.25, rng.uniform(0, 360), scale)
+    roof("antenna", -0.3, back + 0.6)
+    # Keeps the turns of everything below as they were.
+    for _ in range(3):
+        rng.uniform(0, 360)
+    # The farm. The scene file numbers the beds.
+    front = WINDOW_TO + 0.5
+    for x, t in ((-0.62, front), (0.5, front), (1.62, front), (2.74, front), (3.8, front), (1.06, front + 0.75)):
+        roof("farm_bed", x, t, 0, 1.0, -0.1)
     for x, y, turn in ((4.4, -5.0, 8), (-7.6, -2.6, 75), (-0.6, -5.7, -3), (7.8, 1.4, 80), (4.6, 5.0, -5), (1.0, 5.6, 4), (8.4, -3.0, 60)):
         put("planter", x, y, GROUND, turn, 1.25)
         c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))

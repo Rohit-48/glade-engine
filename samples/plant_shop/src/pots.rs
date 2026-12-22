@@ -6,7 +6,7 @@ use crate::data::{Data, Light, Plant, Rules};
 
 pub const STAGES: u32 = 4;
 /// Height of the soil in a pot.
-const SOIL: Vec3 = Vec3::new(0.0, 0.215, 0.0);
+pub const SOIL: Vec3 = Vec3::new(0.0, 0.215, 0.0);
 const DRY: Vec3 = Vec3::new(1.45, 1.35, 1.25);
 const WET: Vec3 = Vec3::new(0.72, 0.68, 0.7);
 /// A pot that is closer to a spot than this stands on it.
@@ -26,6 +26,8 @@ pub struct Pot {
     pub water: f32,
     /// From 0, healthy, to 1, dead.
     pub wilt: f32,
+    /// It comes from the farm on the roof, with its pot.
+    pub is_farmed: bool,
     /// Where it stands now.
     #[serde(skip)]
     pub light: Light,

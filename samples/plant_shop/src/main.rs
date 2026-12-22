@@ -7,6 +7,7 @@ mod camera;
 mod customers;
 mod data;
 mod day;
+mod farm;
 mod hands;
 mod lessons;
 mod panels;
@@ -25,6 +26,7 @@ use camera::{ShopCamera, View};
 use customers::{Browse, Customer, Entrance, Inside, Line, Queue, Today};
 use data::{Adds, Data, Mode};
 use day::{Books, ForSale, Phase};
+use farm::{BedPlace, Platform};
 use hands::{Hands, Plan, Usable, What};
 use panels::Open;
 use people::{BODY, Person, Slide};
@@ -73,6 +75,10 @@ struct PlantShop {
     hands: Hands,
     /// What the keeper is on the way to.
     plan: Option<Plan>,
+    /// The plant that they will ask for at the lift.
+    order: Option<String>,
+    /// The last plant that came out of the lift. In the step in which it does, it is nowhere else.
+    arriving: Option<String>,
     line: Line,
     /// Who the open list is about, if they don't have to be first in the queue.
     served: Option<Entity>,
@@ -110,7 +116,11 @@ impl PlantShop {
         let is_new = books.day == 0;
         let data = Data::load(if is_new { mode } else { books.mode })?;
         if is_new {
-            books = Books::new(mode, &data.rules);
+            books = Books::new(mode, &data);
+        }
+        // It was saved before there was a farm.
+        if books.beds.is_empty() {
+            books.beds = data.farm.beds.clone();
         }
         // Whatever was in the hands when the game was saved is back in its place. Pots follow in `tidy`.
         for (usable, place, Start(start)) in world.query_mut::<(&Usable, &mut Transform, &Start)>()
@@ -132,6 +142,8 @@ impl PlantShop {
             keeper,
             hands: Hands::Empty,
             plan: None,
+            order: None,
+            arriving: None,
             hovered: None,
             open: None,
             selected: 0,
@@ -177,8 +189,12 @@ impl PlantShop {
             }
         }
         people::step(world, ctx);
+        if self.books.phase == Phase::Open {
+            self.change_minds(world, &mut ctx.random);
+        }
         people::open_doors(world, ctx);
         pots::show(world, ctx);
+        self.show_farm(world, ctx);
         self.mark(world);
         if let Some((_, left)) = &mut self.notice {
             *left -= ctx.dt();
@@ -194,6 +210,20 @@ impl PlantShop {
             if let Hands::Seed(id, _) = &self.hands {
                 *copy.seeds.entry(id.clone()).or_default() += 1;
             }
+            if let Some(plant) = self.just_fetched(world) {
+                farm::give_back(&mut copy.beds, plant);
+            }
+        }
+    }
+
+    fn today(&self) -> Today {
+        Today {
+            day: self.books.day,
+            is_open: self.is_open(),
+            is_closing: self.left() == 0.0,
+            fame: self.books.stars / self.data.rules.goal,
+            liked: self.books.liked.clone(),
+            is_help_coming: self.is_lift_moving(),
         }
     }
 
@@ -202,14 +232,10 @@ impl PlantShop {
         self.step_lessons(ctx);
         self.control(world, ctx);
         self.work(world, ctx);
-        let today = Today {
-            day: self.books.day,
-            is_open: self.is_open(),
-            is_closing: self.left() == 0.0,
-            fame: self.books.stars / self.data.rules.goal,
-        };
-        let (paths, door) = (&self.paths, &mut self.books.door);
-        let gone = self.line.step(world, ctx, &self.data, paths, &today, door);
+        self.run_farm(ctx);
+        let today = self.today();
+        let gone = self.line.step(world, ctx, &self.data, &self.paths, &today);
+        self.open_door(world, ctx);
         if gone > 0 {
             self.books.ledger.lost += gone;
             self.add_stars(self.data.rules.reputation.left * gone as f32);
@@ -248,7 +274,10 @@ impl PlantShop {
         if let Some(target) = target.filter(|_| click || use_key) {
             self.close();
             match self.action(world, target) {
-                Ok(_) => self.go_and_use(world, target),
+                Ok(_) => {
+                    self.order = None;
+                    self.go_and_use(world, target);
+                }
                 Err(reason) => self.say(reason),
             }
         } else if let Some(floor) = ray.and_then(|ray| ray.at_height(0.0))
@@ -269,7 +298,7 @@ impl PlantShop {
     }
 
     fn stop(&mut self) {
-        self.plan = None;
+        (self.plan, self.order) = (None, None);
         self.close();
     }
 
@@ -362,6 +391,13 @@ impl PlantShop {
             hidden.0 = !free.contains(&entity);
         }
     }
+}
+
+/// The first thing of a kind.
+fn find(world: &World, what: What) -> Option<Entity> {
+    let mut all = world.query::<(Entity, &Usable)>();
+    let found = all.iter().find(|(_, usable)| usable.what == what);
+    found.map(|(entity, _)| entity)
 }
 
 /// Where people can walk. It has to be found again when something new stands in the way.
@@ -458,6 +494,7 @@ impl Game for Shop {
             shop.books.door.next = 0.0;
             // More people than on any cosy day, so the clock closes the shop.
             shop.data.rules.mode.customers = None;
+            shop.data.farm.slips = usize::MAX;
             shop.skip_lessons();
             for upgrade in shop.data.upgrades.clone() {
                 if upgrade.adds == Adds::Things {
@@ -540,6 +577,8 @@ fn app() -> App {
         .component::<Sprinkler>("sprinkler")
         .component::<Customer>("customer")
         .component::<Held>("held")
+        .component::<BedPlace>("bed_place")
+        .component::<Platform>("platform")
         .saves::<Transform>()
         .saves::<Books>()
         .saves::<Pot>()

@@ -127,7 +127,28 @@
         "mat": (model: "mat.glb"),
         "rug": (model: "rug.glb"),
         "crate": (model: "crate.glb"),
-        "console": (model: "console.glb"),
+        // Brings plants from the roof. `up` is how far the platform goes, in metres.
+        "farm_lift": (
+            model: "farm_lift.glb",
+            components: {
+                "usable": (what: Lift, stand: Some((0.0, 0.0, 0.75))),
+                "glow": (strength: 2.2),
+                "lamp": (color: "#9dff7a", strength: 0.32, range: 1.6, offset: (0.0, 1.4, 0.45)),
+            },
+        ),
+        "farm_lift_platform": (
+            model: "farm_lift_platform.glb",
+            moves: true,
+            components: {"platform": (up: 1.5)},
+        ),
+        // What the platform shows until the keeper takes the real one.
+        "lift_pot": (model: "grow_pot.glb", moves: true),
+        // Beds on the roof. Those that the shop doesn't have yet are hidden.
+        "farm_bed": (
+            model: "farm_bed.glb",
+            moves: true,
+            components: {"bed_place": (number: 0), "hidden": (true)},
+        ),
         "wall_parts": (model: "wall_parts.glb"),
         "pipes": (model: "pipes.glb"),
         "shelf": (model: "shelf.glb"),
@@ -182,6 +203,11 @@
         // The two places on the counter.
         "spot.005": {"spot": (counter: true)},
         "spot.006": {"spot": (counter: true)},
+        "farm_bed.001": {"bed_place": (number: 1)},
+        "farm_bed.002": {"bed_place": (number: 2)},
+        "farm_bed.003": {"bed_place": (number: 3)},
+        "farm_bed.004": {"bed_place": (number: 4)},
+        "farm_bed.005": {"bed_place": (number: 5)},
         "queue.001": {"queue": (place: 1)},
         "queue.002": {"queue": (place: 2)},
         "queue.003": {"queue": (place: 3)},

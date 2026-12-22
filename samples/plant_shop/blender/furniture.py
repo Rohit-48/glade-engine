@@ -174,20 +174,48 @@ def crate():
     m.build("crate")
 
 
-def console():
-    """A panel with screens and switches for the wall."""
+def farm_lift():
+    """A shaft in the back wall. A plant from the roof comes down in it and stops at 0.7. The front is open."""
     m = Model()
-    m.rounded((0, 0, 0.6), (1.1, 0.8, 0.1), 0.1, m.mat("console", "#4a5968"), 0.02, (90, 0, 0))
-    m.box((0, -0.26, 0.62), (1.15, 0.36, 0.06), m.mat("console_top", "#6b7c8c"), 0.02, (-14, 0, 0))
-    m.box((-0.25, -0.11, 0.78), (0.46, 0.02, 0.28), m.mat("screen_dark", "#24414a"), 0.01)
-    m.box((0.28, -0.11, 0.8), (0.34, 0.02, 0.2), m.mat("screen_dark", "#24414a"), 0.01)
-    m.box((-0.25, -0.125, 0.84), (0.36, 0.01, 0.025), m.mat(*GREEN_LIGHT), 0)
-    m.box((-0.32, -0.125, 0.9), (0.22, 0.01, 0.025), m.mat(*GREEN_LIGHT), 0)
-    m.box((0.28, -0.125, 0.88), (0.05, 0.01, 0.05), m.mat("glow.orange", "#ffb060"), 0)
-    for i in range(7):
-        color = ORANGE if i % 3 == 0 else CREAM
-        m.box((-0.42 + 0.14 * i, -0.28, 0.68), (0.05, 0.05, 0.03), m.mat(*color), 0.008, (-14, 0, 0))
-    m.build("console")
+    frame, dark, orange = m.mat("console_top", "#6b7c8c"), m.mat("screen_dark", "#24414a"), m.mat(*ORANGE)
+    m.box((0, 0, 0), (0.8, 0.5, 0.62), m.mat("console", "#4a5968"), 0.02)
+    m.box((0, 0.22, 0.6), (0.74, 0.05, 1.25), dark, 0.0)
+    for x in (-0.37, 0.37):
+        m.box((x, 0, 0.6), (0.07, 0.5, 1.3), frame, 0.015)
+        m.box((x * 0.86, -0.12, 0.66), (0.025, 0.025, 1.2), m.mat(*METAL), 0)
+        m.box((x * 1.0, -0.256, 0.7), (0.035, 0.012, 1.05), m.mat(*GREEN_LIGHT), 0)
+    m.box((0, 0, 1.82), (0.86, 0.54, 0.16), orange, 0.03)
+    # An arrow that points down, and the button.
+    for i in range(4):
+        m.box((0, -0.275, 1.94 - 0.022 * i), (0.16 - 0.04 * i, 0.012, 0.018), m.mat(*CREAM), 0)
+    m.box((0, -0.255, 0.3), (0.5, 0.02, 0.2), m.mat(*CREAM), 0.01)
+    for i in range(3):
+        m.ball((-0.14 + 0.14 * i, -0.27, 0.4), (0.035, 0.02, 0.035), orange if i == 1 else dark, 10, 6)
+    m.build("farm_lift")
+
+
+def farm_lift_platform():
+    """The part that moves. A pot stands on its origin."""
+    m = Model()
+    m.box((0, 0, -0.05), (0.62, 0.4, 0.05), m.mat(*CREAM), 0.012)
+    m.box((0, -0.2, -0.045), (0.62, 0.015, 0.04), m.mat(*ORANGE), 0)
+    m.build("farm_lift_platform")
+
+
+def farm_bed():
+    """A garden bed for the roof, with room for three plants in a row. The soil is at 0.26."""
+    m = Model()
+    wood, dark = m.mat(*WOOD), m.mat("wood_dark", "#8a5f3b")
+    for y in (-0.21, 0.21):
+        for z in (0.0, 0.15):
+            m.box((0, y, z), (0.98, 0.035, 0.14), wood, 0.01)
+    for x in (-0.475, 0.475):
+        for z in (0.0, 0.15):
+            m.box((x, 0, z), (0.035, 0.42, 0.14), wood, 0.01)
+        for y in (-0.2, 0.2):
+            m.box((x, y, -0.25), (0.06, 0.06, 0.57), dark, 0.008)
+    m.box((0, 0, 0.1), (0.94, 0.4, 0.16), m.mat("soil", "#4b3527"), 0.02)
+    m.build("farm_bed")
 
 
 def pipes():
@@ -409,7 +437,7 @@ def shrub():
 FURNITURE = {
     f.__name__: f
     for f in (workbench, counter, register, shelf, wall_shelf, window_bench, seed_cabinet, water_tank, watering_can, soil_bin,
-              mat, rug, compost_bin, crate, console, pipes, wall_parts, strip_light, grow_lamp, plant_stand, sprinkler, pot_hanging, roof_unit, antenna, planter,
+              mat, rug, compost_bin, crate, farm_lift, farm_lift_platform, farm_bed, pipes, wall_parts, strip_light, grow_lamp, plant_stand, sprinkler, pot_hanging, roof_unit, antenna, planter,
               ground, shrub)
 }
 FURNITURE.update({name: lambda name=name: pot(name) for name in POTS})

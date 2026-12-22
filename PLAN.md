@@ -720,3 +720,40 @@ What makes the look, most important first:
   - Resolution: 75% in both directions is 0.75 * 0.75 = 56% of the pixels, and 50% is only a quarter.
   - Why a game must not catch up after a pause: steps have a fixed length, so 10 minutes away would be 36,000 steps at once. The clock starts anew instead.
   - Screenshot: `docs/shots/shop_c1.png`.
+- 22 Dec 2026: **Cosy mode of the plant shop, C0 done: always able to help.** Beds on the roof grow plants by themselves, and a lift brings them down in 2 s.
+  Customers also take a similar plant, or leave with a promise and come back. Nobody comes in for something that there is no way to help with. The evening
+  shop says what people will like tomorrow. The engine did not change. What the shop had to work around is in `docs/ENGINE_PLAN.md`.
+  - Checked: fmt, clippy, 181 tests (98 engine, 30 glade, 53 shop), no wgpu errors. The old tests of both modes kept their assertions. The glade's frames 0,
+    120 and 400 (awake) and the template's picture are pixel for pixel the same as before.
+  - Played by script, 200 days for each case. Everybody who asked could be helped, and nobody gave up. "Longest" is from turning to somebody until they had what
+    they wanted, with every failed attempt:
+
+    | Case | Asked | Longest | From a pot | From the roof | Promise | Similar | Income per day | Per minute |
+    |---|---|---|---|---|---|---|---|---|
+    | cosy, pots and farm | 1424 | 9.8 s | 823 | 227 | 234 | 138 | 188 | 116 |
+    | cosy, farm alone | 1385 | 8.1 s | 5 | 807 | 200 | 373 | 89 | 17 |
+    | classic, pots and farm | 3900 | 6.3 s | 2036 | 653 | 805 | 405 | 489 | 119 |
+    | classic, farm alone | 755 | 4.2 s | 24 | 479 | 433 | 85 | 38 | 9 |
+
+    From the far end of the shop it takes 2.4 s with a pot or a promise, and 5.3 s with the lift.
+  - Pots are worth it: a plant from a pot brings 2.5 to 2.7 times as much per minute as one from a bed, for all 6 plants.
+  - Saving: two days with 213 focus changes end in the same world as two days without. At 172 random moments (21 with a plant in the lift, 24 with a pot in the
+    hands, 63 with an open promise) nothing was missing after loading. In a window the program was killed with a plant in the hands and with the lift on
+    its way, and the plant was there again each time.
+  - **Found by the 200 days:** (1) somebody can take the plant that another person's wish was counting on. Up to 1 in 200 customers then had no way to be helped, so
+    they now ask for something else. (2) In the step in which a plant came out of the lift, it was counted nowhere.
+  - **Wrong in the plan:** a poor match never cost stars at the usual price. What stood in the way was that some people refused even the lowest price.
+  - Resting took 0.6 to 2.7% of one processor in a longer measurement, more than the 1% that C1 aimed for. Very likely that is the open sound device.
+  - GPU time at 1920x1080 on the RTX 3050, median of 200 frames, and CPU time per step (600) and per save (40). The shop has every upgrade and 8 customers:
+
+    | Game | Shadow | Shapes | Opaque | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest | Save |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop | 0.41 | 0.56 | 2.23 | 0.42 | | 0.48 | 0.26 | | 0.19 | 0.12 | 4.73 ms | 0.02 ms | 0.10 ms | 0.99 ms |
+    | glade | 0.24 | | 0.55 | 0.93 | 0.86 | | 0.33 | 1.18 | 0.20 | 0.12 | 4.47 ms | 0.13 ms | 0.35 ms | 0.85 ms |
+    | template | 0.03 | | 0.39 | | | | | 1.10 | 0.18 | 0.11 | 1.84 ms | under 0.01 ms | 0.01 ms | 0.03 ms |
+
+  - Counting on something: `left = ready plants + free slips - what everybody here needs`. A new customer comes in only while `left` is above 0, so there are
+    always at least as many ways to help as people. It is the same idea as not selling more tickets than seats.
+  - Liked plants: with weights 3, 3, 1, 1, 1, 1 the sum is 10, so each liked plant is asked for in 3 of 10 cases.
+  - The lift starts and stops softly: its height follows `3t^2 - 2t^3` instead of `t`. At both ends the slope of that curve is 0, which means no speed.
+  - Screenshots: `docs/shots/shop_c0_lift.png`, `docs/shots/shop_c0_slip.png`.

@@ -11,6 +11,15 @@ Cosy       nobody is in a hurry, plants get sleepy but never die, and there is n
 Classic    customers lose their patience, plants can die, and if you can't pay the rent, the shop
            closes. A shop that you saved before there were modes is here.
 
+Somebody wants a plant that isn't ready? There is always a way to help:
+Roof lift  two beds on the roof grow plants by themselves. Click the lift behind the counter and
+           choose one. Plants from the roof cost less than those you raise in a pot. More beds are
+           for sale in the evening.
+Similar    many people also take a plant that is a bit like the one they want, for a lower price.
+Promise    say that you will keep one. They come back when it is ready and pay a fifth more. You
+           can have three promises at a time. In classic you have until the next evening.
+The evening shop says what people will like tomorrow.
+
 Click or E    use what you point at: soil, seeds, pots, the watering can, customers
 Q             put away what you hold
 WASD          walk (or click the floor)
@@ -25,5 +34,5 @@ without sound and nearly without using the computer. The first click when you co
 While you play, it is saved every few seconds. The saved games, your settings and a log file are in
 %APPDATA%\Plant shop.
 
-Plants, customers, prices and the length of a day are in assets\data. You can change them with any
+Plants, customers, prices, the farm and the length of a day are in assets\data. You can change them with any
 text editor.

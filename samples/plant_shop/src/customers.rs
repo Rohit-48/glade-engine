@@ -3,9 +3,9 @@
 use engine::{Start, Unsaved, paths::Paths, prelude::*, random::Random};
 
 use crate::{
-    data::{Data, Hint, Plant},
+    data::{Data, Hint, Kind, Plant},
+    farm::{Slip, Supply},
     people::Person,
-    pots::Pot,
 };
 
 /// How long somebody's words stay above their head, in seconds.
@@ -91,7 +91,11 @@ pub enum Doing {
 pub struct Customer {
     /// `Kind::name`.
     pub kind: String,
+    /// Their prefab.
+    pub look: String,
     pub want: Want,
+    /// The `Slip::id` of somebody who was promised a plant and comes for it.
+    pub slip: Option<u32>,
     /// The most that they pay, as a share of the usual price.
     pub pays: f32,
     /// Seconds that they still wait, and how many it were at first.
@@ -108,7 +112,9 @@ impl Default for Customer {
     fn default() -> Self {
         Self {
             kind: String::new(),
+            look: String::new(),
             want: Want::Plant(String::new()),
+            slip: None,
             pays: 1.0,
             patience: 0.0,
             longest: 0.0,
@@ -141,6 +147,10 @@ pub struct Today {
     pub is_closing: bool,
     /// From 0 to 1, where 1 is the goal.
     pub fame: f32,
+    /// Plants that people ask for more often, by `Plant::id`.
+    pub liked: Vec<String>,
+    /// Something is on its way for one of them, so nobody loses their patience.
+    pub is_help_coming: bool,
 }
 
 /// Who comes next. A part of the books, so it is saved.
@@ -149,8 +159,10 @@ pub struct Today {
 pub struct Door {
     /// Seconds until the next customer.
     pub next: f32,
-    /// How many have come today.
+    /// How many have come today, without those who had a promise.
     pub came: u32,
+    /// Seconds until somebody with a promise can come in.
+    pub back: f32,
 }
 
 /// The queue.
@@ -195,6 +207,11 @@ impl Line {
         })
     }
 
+    /// How many people have a place.
+    pub fn len(&self) -> usize {
+        self.places.len()
+    }
+
     /// Whoever stands at the counter.
     pub fn first(&self, world: &World) -> Option<Entity> {
         let place = self.places.first()?;
@@ -225,24 +242,12 @@ impl Line {
         data: &Data,
         paths: &Paths,
         today: &Today,
-        door: &mut Door,
     ) -> u32 {
         self.greet(world, ctx, paths);
         self.look_around(world, ctx.dt(), paths, today);
         self.move_up(world, paths);
-        let gone = self.wait(world, ctx.dt(), paths, data.rules.mode.customers_leave);
-        door.next -= ctx.dt();
-        let customers = world.query_mut::<&Customer>().into_iter();
-        let here = customers.filter(|c| c.doing != Doing::Leaving).count();
-        let most = data.rules.most_customers.min(self.places.len());
-        if today.is_open && door.next <= 0.0 && here < most {
-            let (least, longest) = data.rules.customer_every;
-            let rush = 1.0 + (data.rules.rush - 1.0) * today.fame;
-            door.next = ctx.random.range(least..longest) * rush;
-            let is_first = today.day == 1 && door.came == 0;
-            self.come_in(world, ctx, data, today, is_first);
-            door.came += 1;
-        }
+        let is_limited = data.rules.mode.customers_leave && !today.is_help_coming;
+        let gone = self.wait(world, ctx.dt(), paths, is_limited);
         for (entity, customer, person) in world.query::<(Entity, &Customer, &Person)>().iter() {
             if customer.doing == Doing::Leaving && person.is_idle() {
                 ctx.despawn(entity);
@@ -251,40 +256,34 @@ impl Line {
         gone
     }
 
-    fn come_in(
+    /// A new customer, who wants something that they can be helped with. False if nobody came.
+    pub fn come_in(
         &self,
         world: &World,
         ctx: &mut Context,
         data: &Data,
         today: &Today,
+        supply: &Supply,
         is_first: bool,
-    ) {
+    ) -> bool {
         let random = &mut ctx.random;
-        let often = |kind: &crate::data::Kind| match kind.from_day <= today.day {
+        let often = |kind: &Kind| match kind.from_day <= today.day {
             true => kind.often,
             false => 0.0,
         };
         let Some(kind) = random.weighted(&data.customers.kinds, often) else {
-            return;
+            return false;
         };
-        let growing: Vec<_> = world
-            .query::<&Pot>()
-            .iter()
-            .filter_map(|pot| pot.plant.clone())
-            .collect();
-        let Some(want) = wish(data, today.day, &growing, kind.hints, random) else {
-            return;
-        };
-        let Some(prefab) = random.choose(&kind.looks) else {
-            return;
+        let gives_hint = random.unit() < kind.hints;
+        let want = wish(data, today, supply, gives_hint, random)
+            .or_else(|| wish(data, today, supply, !gives_hint, random));
+        let (Some(want), Some(look)) = (want, random.choose(&kind.looks)) else {
+            return false;
         };
         let mut taken = Vec::new();
-        let mut queue = 0;
         for customer in world.query::<&Customer>().iter() {
-            match customer.doing {
-                Doing::Looking(place, _) => taken.push(place),
-                Doing::Queuing(_) => queue += 1,
-                Doing::Leaving => {}
+            if let Doing::Looking(place, _) = customer.doing {
+                taken.push(place);
             }
         }
         let free: Vec<_> = (0..self.browse.len())
@@ -293,18 +292,18 @@ impl Line {
         let (least, longest) = data.rules.looks_around;
         let doing = match random.choose(&free) {
             Some(place) if longest > 0.0 => Doing::Looking(*place, random.range(least..longest)),
-            _ => Doing::Queuing(queue),
+            _ => Doing::Queuing(queuing(world)),
         };
         let patience = random.range(kind.patience.0..kind.patience.1);
         let mut customer = Customer {
             kind: kind.name.clone(),
+            look: look.clone(),
             want,
             pays: random.range(kind.pays.0..kind.pays.1),
             patience,
             longest: patience,
             doing,
-            refused: None,
-            says: None,
+            ..Default::default()
         };
         if is_first {
             customer.want = Want::Plant(data.rules.first_wish.clone());
@@ -312,12 +311,43 @@ impl Line {
             let patience = data.rules.first_patience;
             (customer.patience, customer.longest) = (patience, patience);
         }
+        self.enter(world, ctx, customer, kind);
+        true
+    }
+
+    /// Somebody who was promised a plant. They know what they want, so they queue at once.
+    pub fn come_back(&self, world: &World, ctx: &mut Context, data: &Data, slip: &Slip) {
+        let kinds = &data.customers.kinds;
+        let kind = kinds.iter().find(|kind| kind.name == slip.kind);
+        let Some(kind) = kind.or(kinds.first()) else {
+            return;
+        };
+        let customer = Customer {
+            kind: slip.kind.clone(),
+            look: slip.look.clone(),
+            want: Want::Plant(slip.plant.clone()),
+            slip: Some(slip.id),
+            pays: slip.pays,
+            patience: kind.patience.1,
+            longest: kind.patience.1,
+            doing: Doing::Queuing(queuing(world)),
+            ..Default::default()
+        };
+        self.enter(world, ctx, customer, kind);
+    }
+
+    fn enter(&self, world: &World, ctx: &mut Context, customer: Customer, kind: &Kind) {
+        // Somebody who was saved before looks were has none.
+        let look = match kind.looks.first() {
+            Some(first) if customer.look.is_empty() => first.clone(),
+            _ => customer.look.clone(),
+        };
         let mut start = Transform::at(self.entrance);
         start.scale = Vec3::splat(kind.size);
         // Into the room.
         let ahead = self.inside - self.entrance;
         start.rotate_y(ahead.x.atan2(ahead.z));
-        ctx.spawn(world, prefab, (start, customer));
+        ctx.spawn(world, &look, (start, customer));
     }
 
     /// Sends everybody on who has just appeared: from outside, or from a saved game, where they can be
@@ -452,31 +482,53 @@ impl Line {
     }
 }
 
-/// What somebody asks for. Plants that grow in the shop are asked for more often, so that a day is
-/// not only luck.
+/// How many are in the queue.
+fn queuing(world: &World) -> usize {
+    let mut all = world.query::<&Customer>();
+    all.iter().filter(|c| c.place().is_some()).count()
+}
+
+/// The wish of somebody who can't get what they wanted at first.
+pub fn new_wish(data: &Data, today: &Today, supply: &Supply, random: &mut Random) -> Option<Want> {
+    wish(data, today, supply, false, random)
+}
+
+/// What somebody asks for: only what there is a way to help with. They ask more often for plants that are
+/// ready, so that a day is not only luck, and for those that are liked today.
 fn wish(
     data: &Data,
-    day: u32,
-    growing: &[String],
-    hints: f32,
+    today: &Today,
+    supply: &Supply,
+    gives_hint: bool,
     random: &mut Random,
 ) -> Option<Want> {
-    let known: Vec<_> = data.plants_on(day).collect();
+    let known: Vec<_> = data.plants_on(today.day).collect();
     let favour = |want: &Want| {
         let mut favour = 0.0;
+        if !supply.can_help(data, want) {
+            return favour;
+        }
         for plant in known.iter().filter(|p| want.fits(p) == Match::Good) {
-            let here = growing.contains(&plant.id);
-            favour = f32::max(favour, if here { data.rules.favour_growing } else { 1.0 });
+            let is_ready = supply.plants.get(&plant.id).is_some_and(|left| *left > 0);
+            let ready = if is_ready {
+                data.rules.favour_ready
+            } else {
+                1.0
+            };
+            let is_liked = today.liked.contains(&plant.id);
+            let liked = if is_liked { data.farm.liked_more } else { 1.0 };
+            favour = f32::max(favour, ready * liked);
         }
         favour
     };
-    let wants: Vec<_> = match random.unit() < hints {
+    let mut wants: Vec<_> = match gives_hint {
         true => {
             let hints = data.customers.hints.iter().cloned();
             hints.map(Want::Hint).collect()
         }
         false => known.iter().map(|p| Want::Plant(p.id.clone())).collect(),
     };
+    wants.retain(|want| favour(want) > 0.0);
     random.weighted(&wants, favour).cloned()
 }
 
@@ -502,20 +554,69 @@ mod tests {
         assert_eq!(Want::Plant("star_cactus".into()).fits(fern), Match::No);
     }
 
+    fn supply(plants: &[(&str, u32)], slips: usize) -> Supply {
+        let plants = plants.iter().map(|(id, count)| (id.to_string(), *count));
+        Supply {
+            plants: plants.collect(),
+            slips,
+        }
+    }
+
+    fn on_day(day: u32) -> Today {
+        Today {
+            day,
+            is_open: true,
+            is_closing: false,
+            fame: 0.0,
+            liked: Vec::new(),
+            is_help_coming: false,
+        }
+    }
+
     #[test]
     fn people_ask_for_known_plants_and_mostly_for_those_in_the_shop() {
         let data = Data::load(Mode::Classic).unwrap();
         let mut random = Random::new(5);
-        let growing = ["star_cactus".to_owned()];
+        let ready = supply(&[("star_cactus", 1)], 3);
         let mut cactus = 0;
         for n in 0..600 {
-            let hints = if n % 2 == 0 { 0.0 } else { 1.0 };
-            let want = wish(&data, 1, &growing, hints, &mut random).unwrap();
+            let want = wish(&data, &on_day(1), &ready, n % 2 == 1, &mut random).unwrap();
             let mut known = data.plants_on(1);
             assert!(known.any(|p| want.fits(p) == Match::Good), "{want:?}");
             let plant = data.plant("star_cactus").unwrap();
             cactus += u32::from(want.fits(plant) == Match::Good);
         }
         assert!((400..560).contains(&cactus), "{cactus}");
+    }
+
+    #[test]
+    fn nobody_asks_for_something_that_there_is_no_way_to_help_with() {
+        let data = Data::load(Mode::Cosy).unwrap();
+        let mut random = Random::new(5);
+        let ready = supply(&[("moon_fern", 1), ("comet_lily", 0)], 0);
+        for n in 0..600 {
+            let want = wish(&data, &on_day(9), &ready, n % 2 == 1, &mut random).unwrap();
+            let fern = data.plant("moon_fern").unwrap();
+            assert_ne!(data.suits(&want, fern), Match::No, "{want:?}");
+        }
+        let nothing = supply(&[("moon_fern", 0)], 0);
+        assert_eq!(wish(&data, &on_day(9), &nothing, false, &mut random), None);
+    }
+
+    #[test]
+    fn liked_plants_are_asked_for_more_often() {
+        let data = Data::load(Mode::Cosy).unwrap();
+        let mut random = Random::new(5);
+        let mut lilies = |liked: &[&str]| {
+            let liked = liked.iter().map(|id| id.to_string()).collect();
+            let today = Today { liked, ..on_day(9) };
+            let mut wish = || wish(&data, &today, &supply(&[], 3), false, &mut random);
+            let lily = Some(Want::Plant("comet_lily".into()));
+            (0..1000).filter(|_| wish() == lily).count()
+        };
+        // One of six, and then three of eight.
+        let (before, after) = (lilies(&[]), lilies(&["comet_lily"]));
+        assert!((120..210).contains(&before), "{before}");
+        assert!((320..430).contains(&after), "{after}");
     }
 }

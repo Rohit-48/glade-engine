@@ -7,7 +7,7 @@ The glade stays as the first sample game and as a visual regression test.
 This file replaces the "what comes next" part of `PLAN.md` after milestone 10.
 
 **Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. All 4 stages of the plant shop
-are finished. Of the shop's cosy mode, C1 is finished and waits for review. C2 is approved, and what follows depends on a test with people.**
+are finished. Of the shop's cosy mode, C1 is finished and approved, and C0 is finished and waits for review. What follows C0 is in the user's `samples/plant_shop/docs/LIFE_PLAN.md`.**
 
 ## Instructions for Claude
 
@@ -319,19 +319,23 @@ Timers were planned here but not built: a number that counts down was enough eve
 - **Maths of stage 2:** places inside places, a ray against a turned box, A*. See the log in `PLAN.md`.
 - **Maths of stage 1:** finding lines in a picture of normals and distances, lamp falloff. See the log in `PLAN.md`.
 
-### Cosy mode of the plant shop: C1 finished, C2 next
+### Cosy mode of the plant shop: C1 and C0 finished
+**Changed by the user on 22 Dec 2026, while C0 was being built:** `LIFE_PLAN.md` (days by a clock, a walk-in farm, a house, first person) comes after C0 and wins
+over `COSY_PLAN.md`. It drops C2 except for its welcome card, moves decoration from C5 to its stage D3, and makes leaving at any second a setting instead of
+the goal. Its stages D1 to D7 are not compared with the engine yet: that is the first thing to do in D1.
+
 For the 1 to 5 minutes in which people queue for a match in another game. The promise: **leave at any second, never lose anything.** The idea,
 the loops and the lines not to cross are in `samples/plant_shop/docs/COSY_PLAN.md`. This section says what the engine gets, and wins where the two
 disagree. Each stage ends with the usual checks, a commit and a stop for review.
 
 | Stage | The game gets | The engine gets | Pulled forward from |
 |---|---|---|---|
-| **C0** Always able to help (proposed by the user after C1 was planned, not approved yet) | Roof farm, order slips, offers that fit, demand that follows what is ripe | Probably nothing: beds are more `Spot`s | |
+| **C0** Always able to help - finished | Roof farm with a lift, order slips, offers that fit, fair demand | Nothing was needed. See "C0" below | |
 | **C1** Safe to leave - finished | Cosy and classic rules, customers who stay, plants that never die, saving in the middle of a day | A game can ask to stop without focus: no steps, no frames, sound faded out, and a hook to save | new |
 | | | Frame limit, resolution scale | 14 |
 | | | Settings beyond volumes: on/off, a choice, a number, registered by the game | 13 and 14 |
 | | | The window remembers its size and place, and can stay on top | new |
-| **C2** Glad to return | Growing while away, welcome card, one glowing next step, shop level | `ctx.away()`: real seconds since the last save, given from outside in tests | new |
+| **C2** Glad to return - dropped by `LIFE_PLAN.md` | Growing while away, welcome card, one glowing next step, shop level | `ctx.away()`: real seconds since the last save, given from outside in tests | new |
 | **C3** Small goals | Three wishes, plant book, rare colours | Probably nothing: rare colours are prefabs with other `colors` | |
 | **C4** Sound of calm | Radio, song line, credits, streamer mode, larger text | Playlist, crossfade, stop and fade a sound, long files streamed from disk, `ogg` | shop 4's gap |
 | | | `package.ps1` stops if a listed track has no licence file | 20 |
@@ -385,9 +389,73 @@ What C1 was missing or had to work around:
 | A game reads its choices in every `ui` call. There is no event when one changes | when it bothers someone |
 | `ctx.screen` can only be followed in `ui`, because the menu stops the steps | stays |
 | A saved child loses its parent. The shop notes where a held pot came from and puts it back itself | 16, if a second game needs it |
-| The sound device stays open while resting. That is probably most of the 0.6% of a processor | when it bothers someone |
+| The sound device stays open while resting. In C1 it rested at 0.6% of a processor. Measured longer in C0, with other programs playing sound, one thread that is very likely the sound device took 0.6 to 2.7%, and the main thread nothing. So "under 1%" does not always hold | when it bothers someone |
 | In cosy mode only the first wish is written above the queue. The others show one when the mouse points at them | C0, with the offers |
 | Customers who are leaving are gone after loading, together with the plant they bought | stays: the sale is done |
+
+#### C0 Always able to help - finished
+**The problem:** a customer wants a plant that isn't ready, and the player can only stand there. **The promise:** at the moment somebody asks, there is
+always a way to help them within 20 seconds. The idea is in `COSY_PLAN.md`, "The roof farm". This section wins where the two disagree.
+
+**What no longer fits, or never did**
+
+| The design says | In the game after C1 | So |
+|---|---|---|
+| 2 beds and 3 slips are enough to help everybody | In a rough model of 200 days they help 96 to 99% of the customers of a busy player, and only 32 to 42% if nobody grows anything in pots. Two beds make a plant about every 2 minutes, but somebody comes every 24 s | **The bell only rings if you can help:** nobody comes in, and nobody wishes for anything, unless a finished plant that nobody else is counting on or a free slip is there for them. The model then gives 100% in all cases (**approved**) |
+| Farm plants sell at the usual price, plants from pots for 25% more | A bed needs no seed. So a farm plant would earn as much as one from a pot (fern 14 against 13.5, palm 105 against 111), without any work | Today's price stays the price of a plant from a pot. A farm plant sells for 60% of it (**approved**) |
+| People wait 55 to 130 s | True in classic only. Cosy customers wait for ever, so there the shop fills up with 5 people whom nobody can help | The same three answers help in both |
+| The farm also grows while you are away | `ctx.away()` is part of C2 | In C0 the farm grows while the game runs. C2 adds the time away for beds and pots together |
+| Plants raised by hand can have rare colours and count for the plant book | Both are C3 | C0 only notes on each pot whether it came from the farm |
+| The bubble shows what else would please | Somebody who names a plant takes only that one. Only hints can be met in part | Any plant that shares a trait with the named one will do. It pays 25% less, as for hints today |
+| | ~~In classic a poor match costs more stars than sending somebody away~~ **This was wrong.** At the usual price it brings +0.10 - 0.08 = +0.02. The real obstacle: some people refused a similar plant even at the lowest price (1.05 * 0.75 = 0.79, below 0.8) | No stars were changed. The lowest price is always accepted |
+| | Every customer brings back an old pot. With farm plants that would be a free pot each time (they cost 8) | Only customers who take a plant from a pot bring one back |
+| `favour_growing` counts only finished plants | It counts every seed in the ground | It counts finished plants that nobody in the queue is counting on yet |
+| A slip runs for one day in classic | A day there is 240 s, and a palm takes 460 s | It runs until the end of the next day. A broken promise costs 0.1 stars |
+| Saved like everything else | Books, pots and customers are saved. An old saved game has no farm | Beds and slips are part of `Books`. An old game gets the 2 full beds |
+
+**Numbers** (all in `data/farm.ron`, times for the right light)
+
+| Plant | Pot | Farm bed | Classic patience | Profit from a pot | From the farm |
+|---|---|---|---|---|---|
+| Moon fern | 90 s | 180 s | 55 to 130 s | 10 | 8 |
+| Star ivy | 130 s | 260 s | | 16 | 13 |
+| Star cactus | 170 s | 340 s | | 18 | 15 |
+| Comet lily | 240 s | 480 s | | 32 | 25 |
+| Cloud leaf | 320 s | 640 s | | 48 | 37 |
+| Ribbon palm | 460 s | 920 s | | 85 | 63 |
+
+- 2 beds at the start with 3 moon ferns and 2 star cacti, 3 finished plants per bed, up to 6 beds. New beds cost 40, 60, 80 and 100.
+- Lift 2 s. 3 slips. A kept promise pays 20% more.
+- Two plants are liked each day and are asked for 3 times as often. The evening shop says which ones for tomorrow.
+
+**In the shop:** new `farm.rs` and `data/farm.ron`; `Pot` notes that it came from the farm; `What::Lift`; lists for the lift and the beds; slips at the edge of the
+picture; bubbles for everybody in the queue in cosy mode, which closes the gap from C1. New placeholders `farm_bed.glb` and `farm_lift.glb`. The lift takes
+the place of the console on the back wall, two steps from the counter.
+
+**In the engine:** nothing planned. The lift moves by its position, slips are egui, and saving works as it is. If something turns out to be missing, it goes into the table of gaps first.
+
+**Added while building it**
+- **Changing their mind.** The bell alone did not reach 100%: somebody can take the plant that another person's wish was counting on (a hint fits several
+  plants). Whoever then has no way to be helped asks for something else that there is, with the words "Or rather something else".
+- Farm plants bring half the stars in classic and all of them in cosy (approved).
+
+**C0 is done when**
+- Scripted play over 200 days in the real game, in cosy and in classic mode, once with pots and once with the farm alone: whenever somebody asks, a way to help exists,
+  and the keeper really gets there in 20 s, starting from the far end of the shop. In cosy mode "asks" is when they join the queue, in classic when they reach the counter.
+- Every plant earns more from a pot than from the farm, per plant and per minute. A test compares all plants, so that a new one can't break it.
+- Focus changes and saved games at random moments lose no bed, no slip, and no plant in the lift or in the hands. A killed program costs at most 5 s.
+- Pictures show the lift with its list, and a slip.
+- The old tests of both modes still pass. If the farm makes classic too easy (won before day 4), the numbers change, not the test.
+
+**Result of C0:** all of it holds. Numbers are in the log in `PLAN.md`.
+
+What C0 had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| Labels above things don't know of each other. The shop raises each wish in the queue by hand so that they don't cover one another. With 8 people in a small window (only `--busy`) some still do | when a second game needs it |
+| Something spawned has no components until the end of the step. For that one step the shop has to remember by itself which plant came out of the lift, or it would count as gone | stays: the rule keeps a step simple |
+| The lift's platform and the plant on it are moved by the shop's own code. There is no small tool for "go from here to there in 2 s" | 17, if a second game needs it |
 
 ### 12. Entities, components and prefabs - done by the shop
 Registering components came with 11. The shop's stage 2 built the rest: prefab patches, changes for single objects, `Ready`, parents
@@ -473,7 +541,7 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
-- C1 of the cosy mode is done. Next is C2, or C0 before it if the user approves it. Then a test with people decides between C3 to C5 and 13.
+- C1 and C0 of the cosy mode are done. Next is D1 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person), once the user has reviewed C0.
 - The order is 11, 10b and the plant shop (all done), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.
@@ -483,5 +551,5 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Prompt for the next session
 
-Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do C2 of the cosy mode only, and stop for review.`
+Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Read samples/plant_shop/docs/LIFE_PLAN.md too. Compare its stage D1 with the code, show me the plan, wait for my approval, then do D1 only and stop for review.`
 For each later one: `Read docs/ENGINE_PLAN.md and do the next stage or milestone.`

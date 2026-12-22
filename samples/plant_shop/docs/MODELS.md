@@ -25,6 +25,7 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `ground` | 120 x 0.3 x 120 | Slabs and landing pad |
 | `roof_unit` | 2.5 x 0.7 x 1.3 | On the roof |
 | `antenna` | 0.7 x 1.2 x 0.7 | On the roof |
+| `farm_bed` | 1.0 x 0.57 x 0.46 | A box of soil on the roof, up to six in a row. Origin in the middle, on the soil: up to three plants grow there |
 | `planter` | 2.6 x 0.45 x 0.9 | Outside |
 | `shrub` | 1.1 x 0.8 x 1.1 | Outside, 30 copies: keep it light |
 
@@ -43,7 +44,9 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `watering_can` | 0.47 x 0.25 x 0.23 | Carried: origin at the bottom, spout towards -X |
 | `soil_bin`, `compost_bin` | 0.73 x 0.81 x 0.58, 0.52 x 0.65 x 0.52 | |
 | `crate` | 0.56 x 0.32 x 0.40 | Can be stacked |
-| `console`, `wall_parts`, `pipes` | 1.15 x 0.86, 1.2 x 0.78, 1.33 x 1.19 | Wall decoration, about 0.1 to 0.4 deep, back at the wall |
+| `wall_parts`, `pipes` | 1.2 x 0.78, 1.33 x 1.19 | Wall decoration, about 0.1 to 0.4 deep, back at the wall |
+| `farm_lift` | 0.86 x 1.98 x 0.56 | At the back wall, open at the front. The platform moves inside it, from 0.7 upwards, so keep the shaft free |
+| `farm_lift_platform` | 0.62 x 0.05 x 0.41 | A plate, origin on top in the middle. The pot stands on it |
 | `strip_light` | 0.98 x 0.10 x 0.07 | Material `glow` |
 | `mat`, `rug` | 1.5 x 0.8, 2.1 x 1.7 | Flat, under 0.05 high |
 | `soil_scoop` | 0.31 x 0.12 x 0.18 | Carried, full of soil |
@@ -125,7 +128,7 @@ Clips, 24 frames a second. All stay on the spot, the game moves the person:
 - `layout.glb` holds only empties. Each is named after its prefab, plus a number: `pot_small.012`. Move them in Blender to
   change the shop. `entrance`, `inside`, `browse` and `queue` are places without a model: where customers
   appear, enter, look around and wait. `sunny_stand_a`, `sunny_stand_b`, `shady_shelf`, their `..._spot`, `grow_lamp`, `sprinkler_bench` and
-  `sprinkler_window` are places where something appears once it is bought.
+  `sprinkler_window` are places where something appears once it is bought. `farm_bed` to `farm_bed.005` are the beds in the order in which they are bought.
 - `leaf_mask.png`, 4096 x 4096: white lets the sun through, black is a leaf shadow.
 
 ## Sounds

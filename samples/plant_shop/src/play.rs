@@ -1,8 +1,10 @@
 //! Plays the game without a window, only with the mouse and keys.
 
+mod farm;
+
 use std::collections::BTreeSet;
 
-use engine::{Runner, SavedGame, Start, prelude::*, random::Random};
+use engine::{Runner, SavedGame, Start, Unsaved, prelude::*, random::Random};
 
 use crate::{
     PlantShop, Shop, app,
@@ -16,8 +18,8 @@ use crate::{
     pots::{Held, Pot, Spot, free_spots},
 };
 
-/// The game, the names of all sounds so far, and what may happen in between.
-struct Player(Runner<Shop>, BTreeSet<String>, Interruptions);
+/// The game, the names of all sounds so far, what may happen in between, and what the player likes to do.
+struct Player(Runner<Shop>, BTreeSet<String>, Interruptions, farm::Habits);
 
 /// Something that happens after some steps, chosen by chance.
 #[derive(Default)]
@@ -58,12 +60,22 @@ impl Player {
 
     fn with(flag: &'static str) -> Self {
         let game = app().headless(Shop::default(), &[flag, "classic"]);
-        Self(game.unwrap(), BTreeSet::new(), Interruptions::default())
+        Self(
+            game.unwrap(),
+            BTreeSet::new(),
+            Interruptions::default(),
+            farm::Habits::default(),
+        )
     }
 
     fn cosy() -> Self {
         let game = app().headless(Shop::default(), &["play"]).unwrap();
-        let mut player = Self(game, BTreeSet::new(), Interruptions::default());
+        let mut player = Self(
+            game,
+            BTreeSet::new(),
+            Interruptions::default(),
+            farm::Habits::default(),
+        );
         player.wait(0.1);
         player
     }
@@ -77,8 +89,10 @@ impl Player {
             self.0.step().unwrap();
             let played = self.0.ctx.played().iter();
             self.1.extend(played.map(|(name, _)| name.clone()));
+            self.watch();
             // Full hands are rare, and the most likely moment to lose something.
-            let is_holding = matches!(self.shop().hands, Hands::Pot(_));
+            let shop = self.shop();
+            let is_holding = matches!(shop.hands, Hands::Pot(_)) || shop.books.lift.is_some();
             let often = self.2.often * if is_holding { 6.0 } else { 1.0 };
             let random = self.2.random.as_mut();
             if random.is_some_and(|random| random.unit() < often) {
@@ -109,9 +123,13 @@ impl Player {
         if let Hands::Seed(id, _) = &self.shop().hands {
             *books.seeds.entry(id.clone()).or_default() += 1;
         }
+        if let Some(plant) = self.shop().just_fetched(&self.0.world) {
+            crate::farm::give_back(&mut books.beds, plant);
+        }
         let customers = self.customers();
-        // A pot that somebody carries out is sold.
-        let mut pots = self.0.world.query::<(&Pot, Option<&ChildOf>)>();
+        // A pot that somebody carries out is sold, and what has just come from the roof is back there.
+        let pots = self.0.world.query::<(&Pot, Option<&ChildOf>)>();
+        let mut pots = pots.without::<&Unsaved>();
         let is_here =
             |child: Option<&ChildOf>| child.is_none_or(|child| child.parent == self.shop().keeper);
         let pots = pots.iter().filter(|(_, child)| is_here(*child));
@@ -218,6 +236,7 @@ impl Player {
             What::Spot => 0.005,
             What::Can => 0.08,
             What::Customer => 1.4,
+            What::Lift => 1.9,
             _ => 0.6,
         };
         self.point_at(self.place(thing) + Vec3::Y * height + offset);
@@ -466,7 +485,10 @@ fn customers_queue_and_move_up() {
 impl Player {
     fn play_day(&mut self) {
         while self.shop().books.phase == Phase::Open {
-            self.turn();
+            match self.3.uses_farm {
+                true => self.turn_with_farm(),
+                false => self.turn(),
+            }
             let (shop, time) = (self.shop(), self.shop().books.time);
             assert!(
                 time < 1500.0,
@@ -616,6 +638,11 @@ impl Player {
     fn spend_evening(&mut self) {
         self.pick(&Pick::KeepPlaying);
         assert!(self.pick(&Pick::GoShopping));
+        self.shop_and_open();
+    }
+
+    /// Buys upgrades and seeds, and starts the next day.
+    fn shop_and_open(&mut self) {
         let reserve = self.shop().data.rules.rent_on(self.shop().books.day + 1) + 15;
         for upgrade in self.shop().data.upgrades.clone() {
             let id = upgrade.id;
@@ -1031,9 +1058,13 @@ fn load_many_moments(mut player: Player) {
     player.wait(30.0);
     println!("{} moments", player.2.moments.len());
     let (mut count, mut hands) = (0, 0);
+    let uses_farm = player.3.uses_farm;
+    let (mut lifts, mut slips) = (0, 0);
     for moment in std::mem::take(&mut player.2.moments) {
         count += 1;
         player.2.often = 0.0;
+        lifts += usize::from(moment.books.lift.is_some());
+        slips += usize::from(!moment.books.slips.is_empty());
         player.0.load_game(moment.game).unwrap();
         let shop = player.shop();
         assert_eq!((&shop.books, &shop.hands), (&moment.books, &Hands::Empty));
@@ -1071,7 +1102,11 @@ fn load_many_moments(mut player: Player) {
         player.wait(1.0);
     }
     assert!(count >= 50, "only {count} moments");
+    println!(
+        "{hands} with a pot in the hands, {lifts} with one in the lift, {slips} with a promise"
+    );
     assert!(hands > 3, "only {hands} times with a pot in the hands");
+    assert!(!uses_farm || lifts > 3 && slips > 3, "{lifts} {slips}");
 }
 
 #[test]

@@ -7,7 +7,8 @@ use engine::{Start, prelude::*};
 use crate::{
     PlantShop,
     customers::Door,
-    data::{Adds, Mode, Rules, Upgrade},
+    data::{Adds, Data, Mode, Rules, Upgrade},
+    farm::{Bed, Lift, Slip},
     hands::Hands,
     lessons::Lesson,
     people::Person,
@@ -38,6 +39,8 @@ pub struct Ledger {
     pub rent: i32,
     /// Customers who had to wait too long.
     pub lost: u32,
+    /// Promises that ran out.
+    pub broken: u32,
     pub stars_before: f32,
 }
 
@@ -62,6 +65,14 @@ pub struct Books {
     pub has_won: bool,
     /// Seeds in the cabinet, by `Plant::id`.
     pub seeds: BTreeMap<String, u32>,
+    /// On the roof. Always some, unless the shop was saved before there was a farm.
+    pub beds: Vec<Bed>,
+    pub lift: Option<Lift>,
+    /// Open promises.
+    pub slips: Vec<Slip>,
+    /// What people ask for more often, by `Plant::id`.
+    pub liked: Vec<String>,
+    pub liked_tomorrow: Vec<String>,
     /// Upgrades that were bought, by their id.
     pub owned: BTreeSet<String>,
     /// What the tutorial doesn't have to explain any more.
@@ -69,7 +80,8 @@ pub struct Books {
 }
 
 impl Books {
-    pub fn new(mode: Mode, rules: &Rules) -> Self {
+    pub fn new(mode: Mode, data: &Data) -> Self {
+        let rules = &data.rules;
         Self {
             mode,
             day: 1,
@@ -81,6 +93,7 @@ impl Books {
             money: rules.start_money,
             stars: rules.start_reputation,
             seeds: rules.start_seeds.clone(),
+            beds: data.farm.beds.clone(),
             ..Default::default()
         }
     }
@@ -91,6 +104,7 @@ fn opening(rules: &Rules) -> Door {
     Door {
         next: rules.first_customer,
         came: 0,
+        back: 0.0,
     }
 }
 
@@ -134,6 +148,7 @@ impl PlantShop {
         self.plan = None;
         // Nobody holds a pot all night.
         match self.hands {
+            Hands::Pot(_) if self.just_fetched(world).is_some() => self.send_back(world, ctx),
             Hands::Pot(pot) => {
                 if let Some(spot) = pots::place_for_new(world) {
                     self.put_down(world, pot, Transform::at(spot));
@@ -141,6 +156,10 @@ impl PlantShop {
             }
             _ => self.put_away(world, ctx),
         }
+        self.books.ledger.broken = self.end_promises();
+        let broken = self.books.ledger.broken as f32;
+        self.add_stars(self.data.rules.reputation.broken_promise * broken);
+        self.choose_liked(ctx);
         self.books.ledger.rent = self.data.rules.rent_on(self.books.day);
         self.books.money -= self.books.ledger.rent;
         let phase = match (
@@ -171,6 +190,8 @@ impl PlantShop {
     }
 
     pub fn next_day(&mut self, world: &mut World) {
+        self.close();
+        self.books.liked = std::mem::take(&mut self.books.liked_tomorrow);
         self.books.day += 1;
         self.books.time = 0.0;
         self.books.ledger = Ledger {
@@ -198,7 +219,7 @@ impl PlantShop {
         }
     }
 
-    fn pay(&mut self, ctx: &mut Context, price: i32) {
+    pub fn pay(&mut self, ctx: &mut Context, price: i32) {
         self.books.money -= price;
         self.changed = true;
         ctx.play("coins", None);

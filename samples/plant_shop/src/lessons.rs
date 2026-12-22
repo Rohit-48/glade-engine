@@ -6,7 +6,8 @@ use engine::prelude::*;
 use crate::{
     PlantShop,
     customers::{Customer, Match},
-    hands::{Hands, Usable, What},
+    find,
+    hands::{Hands, What},
     panels::Open,
     pots::Pot,
 };
@@ -79,12 +80,12 @@ impl PlantShop {
             Lesson::Goodbye => {
                 let text = match self.data.rules.mode.rent {
                     0 => {
-                        "Point at a plant to see what it needs. Nobody here is in a hurry, and you can leave at \
-                         any time: the shop waits for you."
+                        "Nothing that fits? The lift behind the counter brings plants from the roof, or you \
+                         promise to keep one. Nobody is in a hurry, and you can leave at any time."
                     }
                     _ => {
-                        "Point at a plant to see what it needs. Keep growing and selling until the shop \
-                         closes. The rent is due every evening."
+                        "Nothing that fits? The lift behind the counter brings plants from the roof, or you \
+                         promise to keep one. The rent is due every evening."
                     }
                 };
                 return Some(Advice {
@@ -150,7 +151,10 @@ impl PlantShop {
 
     fn how_to_sell(&self, world: &World) -> (&'static str, Option<Entity>) {
         if self.open == Some(Open::Talk) {
-            return ("Send them away, or close this and let them wait.", None);
+            return (
+                "Fetch a plant from the roof, promise to keep one, or let them wait.",
+                None,
+            );
         }
         let Some(first) = self.line.first(world) else {
             return (
@@ -171,7 +175,8 @@ impl PlantShop {
             let customer = world.get::<&Customer>(first);
             pot.is_ready()
                 && plant.is_some_and(|plant| {
-                    customer.is_ok_and(|customer| customer.want.fits(plant) != Match::No)
+                    customer
+                        .is_ok_and(|customer| self.data.suits(&customer.want, plant) != Match::No)
                 })
         };
         let is_held = |held: Entity| world.get::<&Pot>(held).is_ok_and(|pot| fits(&pot));
@@ -179,7 +184,7 @@ impl PlantShop {
             (Hands::Pot(held), _) if is_held(*held) => ("Click the customer.", Some(first)),
             (Hands::Pot(_), _) => PUT_DOWN,
             (_, None) => (
-                "You have nothing for this customer yet. Click them to say so, or let them wait while it grows.",
+                "Nothing for this customer is ready in the shop. Click them: the roof farm may help.",
                 Some(first),
             ),
             (Hands::Empty, wanted) => (
@@ -192,12 +197,6 @@ impl PlantShop {
 }
 
 const PUT_DOWN: (&str, Option<Entity>) = ("Put the pot down on a free place first.", None);
-
-fn find(world: &World, what: What) -> Option<Entity> {
-    let mut all = world.query::<(Entity, &Usable)>();
-    let found = all.iter().find(|(_, usable)| usable.what == what);
-    found.map(|(entity, _)| entity)
-}
 
 /// The first one from the left.
 fn find_pot(world: &World, fits: impl Fn(&Pot) -> bool) -> Option<Entity> {
