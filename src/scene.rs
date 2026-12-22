@@ -27,6 +27,8 @@ struct SceneFile {
     growth: Growth,
     /// The character stays inside this circle.
     walk_area: Area,
+    /// How far the character gets in one cycle of its walk clip.
+    stride: f32,
     lantern: LanternLevels,
     /// File in `assets/models` with one empty per object.
     layout: String,
@@ -97,6 +99,7 @@ pub struct Scene {
     pub lighting: Lighting,
     pub growth: Growth,
     pub walk_area: Area,
+    pub stride: f32,
     pub lantern_levels: LanternLevels,
     /// Whether the lantern starts awake.
     pub awake: bool,
@@ -188,6 +191,7 @@ impl Scene {
             },
             growth: file.growth,
             walk_area: file.walk_area,
+            stride: file.stride,
             lantern_levels: file.lantern,
             awake: false,
             leaf_mask: Mask::load(&asset_path("textures").join(&file.leaf_mask))?,

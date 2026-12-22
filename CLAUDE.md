@@ -36,6 +36,9 @@ overwrites a file, because the user replaces placeholders with finished models.
   plain ramp. A suffix after a dot is ignored.
 - Models are solid as drawn, unless they contain meshes named `col_...`, which are never drawn. Prefabs with a
   `role` in the scene file are the character and the lantern.
+- `MAX_JOINTS` in `src/animation.rs` and `Influence` in `src/assets/gltf.rs` must match `common.wgsl`. The
+  character's model needs clips `idle`, `walk` and `interact` if it has a skeleton.
+- WGSL entry points can't call each other. Put shared code in a plain function.
 - A new pass also goes into `PASSES` in `src/render/timing.rs`.
 - Lighting is linear HDR. Tonemap once, at the end, in `composite.wgsl`. `Post` in `post.wgsl` must
   match `PostUniform` in `src/render/post.rs`.

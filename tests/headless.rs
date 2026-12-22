@@ -202,6 +202,28 @@ fn grass_makes_room_for_the_character() {
 }
 
 #[test]
+fn skeleton_moves_the_creature_and_its_shadow() {
+    let mut style = Style::load(&asset_path("style.ron")).unwrap();
+    // Without wind and ripples, nothing else moves.
+    style.wind.strength = 0.0;
+    style.liquid.ripple = 0.0;
+    let scene = Scene::load("demo").unwrap();
+    let render = |frame| headless::render(&style, &scene, frame, 960, 540).unwrap();
+    // A quarter of the idle clip apart.
+    let (inhale, exhale) = (render(37), render(112));
+    let creature = 250..340;
+    let changed = |rows: std::ops::Range<u32>| {
+        let differs = |x, y| inhale.get_pixel(x, y) != exhale.get_pixel(x, y);
+        rows.flat_map(|y| creature.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| differs(x, y))
+            .count()
+    };
+    assert!(changed(120..220) > 100);
+    // The shadow falls on the moss in front of the feet.
+    assert!(changed(226..260) > 20);
+}
+
+#[test]
 fn tiny_and_odd_sizes_work() {
     let style = Style::load(&asset_path("style.ron")).unwrap();
     let scene = Scene::load("demo").unwrap();

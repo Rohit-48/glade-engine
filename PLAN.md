@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 8 done, waiting for review. Next: milestone 9.**
+**Status: milestone 9 done, waiting for review. Next: milestone 10.**
 
 ## 1. Decisions
 
@@ -20,7 +20,8 @@ warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
 1. **Vulkan only.** One backend means one set of bugs, and WGSL reaches it without a DirectX
    shader compiler.
-2. **The player is a small creature**, seen close up. It is a capsule in milestone 8 and your model in milestone 9.
+2. **The player is a small creature**, seen close up. A placeholder with a skeleton and three
+   clips stands in until your model is ready.
 3. **The one interaction:** walk up to the lantern and press E. The liquid rises, the markings
    light up and a sound plays. Save/load stores this state and the player position.
 4. **The light pool is sunlight through a gap in the leaves.** The spotlight points the same way
@@ -265,7 +266,7 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 | M5 | `flower_a`, `flower_b`, `flower_c` | One tall, one low cluster, one tiny white. Up to 300 tris each. Vertex colour R = sway (0 at root), G = brightness. Material names start with `foliage`. |
 | M5 | `leaf_card_a`, `leaf_card_b`, `leaf_mask.png` | Broad pointed leaves. One 1024² leaf texture with alpha, plus a greyscale mask for the light |
 | M7 | `lantern.glb` | Materials named `glass`, `liquid`, `glow`, the rest solid. Glass and liquid are separate closed, convex shapes; the liquid fills the whole inside and the engine cuts it at its level. Markings are a patch just outside the glass, with UVs and a texture with alpha. |
-| M9 | `creature.glb` | Faces Blender's +Y, about 0.8 tall and 0.75 wide without ears or leaves, feet at the origin. Up to 8k tris, 40 bones, 4 weights per vertex. Clips `idle`, `walk`, `interact`. |
+| M9 | `creature.glb` | Faces Blender's +Y, about 0.8 tall and 0.75 wide without ears or leaves, feet at the origin. Up to 8k tris, 40 bones (the engine allows 64), 4 weights per vertex, plain materials only. One NLA track per clip: `idle` and `walk` loop, so their first and last frame must be the same pose; `interact` touches the lantern in the middle. Export with animation mode "NLA Tracks". No root motion: the walk stays in place. Set `stride` in `demo.ron` to the distance one walk cycle covers. |
 | M10 | Audio | Ambience, footsteps, lantern. Synthesised placeholders until you choose. |
 
 Export rules: glTF binary, active vertex colour layer included, +Y up, scale and rotation applied, modifiers applied, 1 Blender metre = 1 unit (one creature length),
@@ -494,3 +495,30 @@ What makes the look, most important first:
     animation (milestone 9 and your model); the leaf wall is an even dark green, where the
     reference has readable leaves and lit grass in the top left; flowers and moss are simpler and
     less varied (your models).
+- 22 Dec 2026: **Milestone 9 done.**
+  - Checked: fmt, clippy, 73 tests. Filmed in a window with scripted key messages: idle, walking
+    from the front and the side, crouching and stretching at the lantern, which wakes at the moment
+    of touch. Edited files and broke a shader and the style while playing (old versions kept),
+    resized, closed with no wgpu errors.
+  - GPU time at 1920x1080 on the RTX 3050, median of 250 frames:
+
+    | View | Shadow | Opaque | Foliage | Grass | Glass | DoF | Bloom | Composite | Total |
+    |---|---|---|---|---|---|---|---|---|---|
+    | Demo camera | 0.23 | 0.53 | 0.89 | 0.85 | 0.35 | 1.16 | 0.20 | 0.10 | 4.35 ms |
+
+  - How it works: `src/animation.rs` samples clips into poses (translation, rotation and scale per
+    joint), blends poses, and turns the result into one matrix per joint. The vertex shader averages
+    up to four of those matrices per vertex, in the opaque and in the shadow pass.
+  - Idle and walk are blended by the speed really covered, so pushing against a rock looks like
+    standing. The walk clip advances with distance instead of time, which keeps feet from sliding.
+    Interact fades in and out over both, and the character stands still and turns to the lantern.
+  - The loader names the problem for: vertices without weights, more than 64 bones, more than one
+    skeleton, curve keyframes that were not sampled, missing clips (it lists the ones it found).
+  - Known: one skeleton per scene. Feet don't adapt to slopes. The walk was only seen in still
+    pictures taken while it played, so its rhythm needs your eye.
+  - Screenshot: `docs/shots/m09.png`. Brightness: median 52 (reference 48), 95th percentile 169
+    (166), 99th percentile 198 (199).
+  - Biggest gaps to the reference: the leaf wall is an even dark green, where the reference has
+    large readable leaves and lit grass in the top left; the front and sides need more and more
+    varied flowers (your models); the creature is plain, without texture or a strong silhouette
+    (your model).

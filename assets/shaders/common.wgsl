@@ -77,6 +77,12 @@ const RAMP_SIZE = 64;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
+// Must match MAX_JOINTS in src/animation.rs.
+const MAX_JOINTS = 64;
+// Each one moves vertices from where they were modelled to where that joint is now. There is one
+// set, because only the character has a skeleton.
+@group(0) @binding(1) var<uniform> joints: array<mat4x4f, MAX_JOINTS>;
+
 struct VertexIn {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
@@ -92,6 +98,25 @@ struct VertexIn {
     // Vertex colour. On terrain, red is grass density and green is moss. On foliage, red is how
     // much it sways and green is brightness.
     @location(10) paint: vec3f,
+}
+
+// Which joints move a vertex, and how much each one counts.
+struct Influence {
+    @location(11) joints: vec4u,
+    @location(12) weights: vec4f,
+}
+
+// Skinning: the weighted average of where each joint would put the vertex.
+fn skinned(in: VertexIn, by: Influence) -> VertexIn {
+    let m = joints[by.joints.x] * by.weights.x + joints[by.joints.y] * by.weights.y
+        + joints[by.joints.z] * by.weights.z + joints[by.joints.w] * by.weights.w;
+    var out = in;
+    out.position = (m * vec4f(in.position, 1.0)).xyz;
+    // The columns of the inverse transpose, up to a factor. It keeps normals at right angles to the
+    // surface when a joint squashes it.
+    let normals = mat3x3f(cross(m[1].xyz, m[2].xyz), cross(m[2].xyz, m[0].xyz), cross(m[0].xyz, m[1].xyz));
+    out.normal = normalize(normals * in.normal);
+    return out;
 }
 
 fn world_position(in: VertexIn) -> vec3f {

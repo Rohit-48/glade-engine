@@ -227,32 +227,173 @@ def lantern():
     cap.scale = (0.38, 0.38, 0.4)
 
 
+# Every bone points straight up, so that turning it around X, Y and Z always means pitch, twist and
+# roll. Name: (parent, position of its joint).
+CREATURE_BONES = {
+    "root": (None, (0, 0, 0)),
+    "hips": ("root", (0, 0, 0.08)),
+    "chest": ("hips", (0, 0, 0.38)),
+    "sprout": ("chest", (0, 0, 0.77)),
+    "leaf_left": ("sprout", (-0.03, 0, 0.90)),
+    "leaf_right": ("sprout", (0.03, 0, 0.90)),
+    "foot_left": ("root", (-0.17, 0.05, 0.05)),
+    "foot_right": ("root", (0.17, 0.05, 0.05)),
+}
+
+
+def smooth(x):
+    x = min(1.0, max(0.0, x))
+    return x * x * (3 - 2 * x)
+
+
 def creature():
-    """A round seed sprite with a sprout on its head. It faces Blender's +Y. Milestone 9 gives the
-    finished one a skeleton."""
+    """A round seed sprite with a sprout on its head. It faces Blender's +Y."""
+    armature = bpy.data.armatures.new("skeleton")
+    rig = bpy.data.objects.new("skeleton", armature)
+    bpy.context.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name, (parent, place) in CREATURE_BONES.items():
+        bone = armature.edit_bones.new(name)
+        bone.head, bone.tail = place, Vector(place) + Vector((0, 0, 0.12))
+        bone.parent = armature.edit_bones[parent] if parent else None
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    def attach(obj, weights):
+        """`weights` maps a point to {bone: share}."""
+        bpy.context.view_layer.update()
+        obj.data.transform(obj.matrix_world)
+        obj.matrix_world = Matrix()
+        for vertex in obj.data.vertices:
+            for bone, share in weights(vertex.co).items():
+                group = obj.vertex_groups.get(bone) or obj.vertex_groups.new(name=bone)
+                group.add([vertex.index], share, "REPLACE")
+        obj.modifiers.new("skeleton", "ARMATURE").object = rig
+        obj.parent = rig
+
+    def ball(name, mat, place, size, angle=0.0, taper=0.0):
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=1)
+        for vertex in bm.verts:
+            vertex.co.x *= 1 - taper * max(0.0, vertex.co.z)
+        obj = mesh_object(name, bm, mat)
+        obj.location, obj.scale, obj.rotation_euler = place, size, (0, angle, 0)
+        return obj
+
+    def belly_to_head(co):
+        share = smooth((co.z - 0.12) / 0.45)
+        return {"hips": 1 - share, "chest": share}
+
     skin = material("skin", color=(0.80, 0.56, 0.30))
-    body = mesh_object("body", lathe([(0.05, 0.0), (0.24, 0.02), (0.36, 0.14), (0.40, 0.30),
-                                      (0.37, 0.46), (0.28, 0.62), (0.16, 0.74), (0.04, 0.79)], 32), skin)
     dark = material("eyes", color=(0.02, 0.015, 0.02))
     leaf = material("sprout", color=(0.42, 0.62, 0.14))
-    for side in (-1, 1):
-        eye = bmesh.new()
-        bmesh.ops.create_uvsphere(eye, u_segments=12, v_segments=8, radius=1)
-        eye = mesh_object("eye", eye, dark, body)
-        eye.location, eye.scale = (side * 0.13, 0.27, 0.55), (0.045, 0.035, 0.065)
-        foot = bmesh.new()
-        bmesh.ops.create_uvsphere(foot, u_segments=12, v_segments=8, radius=1)
-        foot = mesh_object("foot", foot, skin, body)
-        foot.location, foot.scale = (side * 0.17, 0.10, 0.05), (0.12, 0.19, 0.07)
-        # Two plump leaves on a short stem.
-        blade = bmesh.new()
-        bmesh.ops.create_uvsphere(blade, u_segments=16, v_segments=10, radius=1)
-        for vertex in blade.verts:
-            vertex.co.x *= 1 - 0.55 * max(0.0, vertex.co.z)
-        blade = mesh_object("leaf", blade, leaf, body)
-        blade.location, blade.scale = (side * 0.17, 0, 1.02), (0.11, 0.035, 0.22)
-        blade.rotation_euler = (0, side * math.radians(48), 0)
-    mesh_object("stem", lathe([(0.035, 0.74), (0.03, 0.92)], 10), leaf, body)
+    profile = [(0.05, 0.0), (0.24, 0.02), (0.36, 0.14), (0.395, 0.22), (0.40, 0.30), (0.39, 0.38),
+               (0.37, 0.46), (0.33, 0.54), (0.28, 0.62), (0.16, 0.74), (0.04, 0.79)]
+    attach(mesh_object("body", lathe(profile, 32), skin), belly_to_head)
+    attach(mesh_object("stem", lathe([(0.035, 0.74), (0.03, 0.92)], 10), leaf), lambda co: {"sprout": 1})
+    for side, end in ((-1, "left"), (1, "right")):
+        attach(ball("eye", dark, (side * 0.13, 0.27, 0.55), (0.045, 0.035, 0.065)), belly_to_head)
+        attach(ball("foot", skin, (side * 0.17, 0.10, 0.05), (0.12, 0.19, 0.07)),
+               lambda co, end=end: {"foot_" + end: 1})
+        attach(ball("leaf", leaf, (side * 0.17, 0, 1.02), (0.11, 0.035, 0.22), side * math.radians(48), 0.55),
+               lambda co, end=end: {"leaf_" + end: 1})
+
+    for name, (frames, pose) in CREATURE_CLIPS.items():
+        animate(rig, name, frames, pose)
+
+
+def animate(rig, name, frames, pose):
+    """Bakes one clip. `pose` maps time from 0 to 1 to {bone: (offset, degrees, scale)}."""
+    rig.animation_data_create()
+    action = bpy.data.actions.new(name)
+    rig.animation_data.action = action
+    for frame in range(frames + 1):
+        moves = pose(frame / frames)
+        for bone in rig.pose.bones:
+            bone.rotation_mode = "XYZ"
+            offset, degrees, scale = moves.get(bone.name, ((0, 0, 0), (0, 0, 0), (1, 1, 1)))
+            # Offsets are given in Blender's world axes. An upright bone has Y up and Z backwards.
+            bone.location = (offset[0], offset[2], -offset[1])
+            bone.rotation_euler = [math.radians(d) for d in degrees]
+            bone.scale = (scale[0], scale[2], scale[1])
+            for channel in ("location", "rotation_euler", "scale"):
+                bone.keyframe_insert(channel, frame=frame)
+    # The exporter turns every NLA track into a clip.
+    slot = rig.animation_data.action_slot
+    rig.animation_data.action = None
+    strip = rig.animation_data.nla_tracks.new()
+    strip.name = name
+    strip = strip.strips.new(name, 0, action)
+    strip.action_slot = slot
+
+
+def squash(amount):
+    """Positive is flatter. What is lost in height is gained in width, so the volume stays."""
+    height = 1 - amount
+    width = 1 / math.sqrt(height)
+    return (width, width, height)
+
+
+def idle_pose(t):
+    breath = math.sin(math.tau * t)
+    late = math.sin(math.tau * t - 0.9)
+    return {
+        "hips": ((0, 0, 0), (0, 0, 0), squash(0.025 * breath)),
+        "chest": ((0, 0, 0), (0, 0, 1.5 * math.sin(math.tau * t + 1.0)), (1, 1, 1)),
+        "sprout": ((0, 0, 0), (3 * late, 0, 0), (1, 1, 1)),
+        "leaf_left": ((0, 0, 0), (0, 0, 5 * late), (1, 1, 1)),
+        "leaf_right": ((0, 0, 0), (0, 0, -5 * late), (1, 1, 1)),
+    }
+
+
+# One cycle carries the creature four times this far: `stride` in the scene file.
+STEP_REACH = 0.2
+
+
+def foot_step(t):
+    """Half a cycle on the ground, moving back evenly, then half a cycle through the air."""
+    t %= 1.0
+    if t < 0.5:
+        return ((0, STEP_REACH * (1 - 4 * t), 0), (0, 0, 0), (1, 1, 1))
+    swing = (t - 0.5) * 2
+    lift = math.sin(math.pi * swing)
+    return ((0, STEP_REACH * (2 * smooth(swing) - 1), 0.13 * lift), (-25 * lift, 0, 0), (1, 1, 1))
+
+
+def walk_pose(t):
+    side = math.sin(math.tau * t)
+    bounce = math.cos(2 * math.tau * t)
+    late = math.cos(2 * math.tau * t - 1.2)
+    return {
+        "hips": ((0, 0, 0.03 - 0.025 * bounce), (-7, 6 * side, -7 * side), squash(0.045 * bounce)),
+        "chest": ((0, 0, 0), (0, -4 * side, 4 * side), (1, 1, 1)),
+        "sprout": ((0, 0, 0), (8 + 7 * late, 0, 5 * side), (1, 1, 1)),
+        "leaf_left": ((0, 0, 0), (0, 0, 14 * late), (1, 1, 1)),
+        "leaf_right": ((0, 0, 0), (0, 0, -14 * late), (1, 1, 1)),
+        "foot_left": foot_step(t),
+        "foot_right": foot_step(t + 0.5),
+    }
+
+
+def interact_pose(t):
+    """Crouches, stretches up to the lantern with raised leaves, and settles. It touches the
+    lantern in the middle of the clip."""
+    crouch = smooth(t / 0.2) - smooth((t - 0.22) / 0.16)
+    reach = smooth((t - 0.25) / 0.2) - smooth((t - 0.6) / 0.3)
+    return {
+        "hips": ((0, 0, 0.12 * reach), (6 * crouch - 3 * reach, 0, 0),
+                 squash(0.22 * crouch - 0.16 * reach)),
+        "chest": ((0, 0, 0), (4 * crouch + 5 * reach, 0, 0), (1, 1, 1)),
+        "sprout": ((0, 0, 0), (14 * crouch + 4 * reach, 0, 0), (1, 1, 1)),
+        "leaf_left": ((0, 0, 0), (0, 0, 22 * crouch - 28 * reach), (1, 1, 1)),
+        "leaf_right": ((0, 0, 0), (0, 0, -22 * crouch + 28 * reach), (1, 1, 1)),
+        "foot_left": ((0, 0, 0), (-12 * reach, 0, 0), (1, 1, 1)),
+        "foot_right": ((0, 0, 0), (-12 * reach, 0, 0), (1, 1, 1)),
+    }
+
+
+# Length in frames at 24 per second. The first and last frame of a loop are the same pose.
+CREATURE_CLIPS = {"idle": (60, idle_pose), "walk": (16, walk_pose), "interact": (30, interact_pose)}
 
 
 def leaf_image(name, dark, light, size=512):
@@ -528,7 +669,8 @@ for name, build in MODELS.items():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     build()
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_yup=True, export_apply=True,
-                              export_vertex_color="ACTIVE", export_all_vertex_colors=False)
+                              export_vertex_color="ACTIVE", export_all_vertex_colors=False,
+                              export_animation_mode="NLA_TRACKS")
     print("WROTE", path)
 
 mask_path = os.path.normpath(os.path.join(ASSETS, "textures", "leaf_mask.png"))

@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use super::{
     DEPTH_FORMAT, MULTISAMPLE, Targets,
-    mesh::vertex_layouts,
+    mesh::{skinned_layouts, vertex_layouts},
     scene::{GpuScene, light_layout, material_layout},
     shader,
 };
@@ -16,6 +16,8 @@ const SHADER: &str = "ramp.wgsl";
 #[derive(Clone, PartialEq)]
 struct Pipelines {
     ramp: wgpu::RenderPipeline,
+    /// The ramp material on something that follows a skeleton.
+    skinned: wgpu::RenderPipeline,
     terrain: wgpu::RenderPipeline,
     moss_rock: wgpu::RenderPipeline,
 }
@@ -108,7 +110,8 @@ impl OpaquePass {
         if let Some(scene) = scene {
             pass.set_bind_group(0, frame, &[]);
             pass.set_bind_group(1, &scene.light_group, &[]);
-            scene.draw(&mut pass, |kind| match kind {
+            scene.draw(&mut pass, |kind, skinned| match kind {
+                MaterialKind::Ramp if skinned => &self.pipelines.skinned,
                 MaterialKind::Ramp => &self.pipelines.ramp,
                 MaterialKind::Terrain => &self.pipelines.terrain,
                 MaterialKind::MossRock => &self.pipelines.moss_rock,
@@ -125,15 +128,15 @@ fn create_pipelines(
     source: &str,
 ) -> Result<Pipelines> {
     shader::build(device, SHADER, source, |module| {
-        let pipeline = |fragment| {
+        let pipeline = |vertex, buffers: &[_], fragment| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("opaque"),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(vertex),
                     compilation_options: Default::default(),
-                    buffers: &vertex_layouts(),
+                    buffers,
                 },
                 primitive: wgpu::PrimitiveState {
                     cull_mode: Some(wgpu::Face::Back),
@@ -159,9 +162,10 @@ fn create_pipelines(
             })
         };
         Pipelines {
-            ramp: pipeline("fs_ramp"),
-            terrain: pipeline("fs_terrain"),
-            moss_rock: pipeline("fs_moss_rock"),
+            ramp: pipeline("vs_main", &vertex_layouts(), "fs_ramp"),
+            skinned: pipeline("vs_skinned", &skinned_layouts(), "fs_ramp"),
+            terrain: pipeline("vs_main", &vertex_layouts(), "fs_terrain"),
+            moss_rock: pipeline("vs_main", &vertex_layouts(), "fs_moss_rock"),
         }
     })
 }

@@ -17,6 +17,15 @@ struct VertexOut {
 
 @vertex
 fn vs_main(in: VertexIn) -> VertexOut {
+    return vertex_out(in);
+}
+
+@vertex
+fn vs_skinned(in: VertexIn, by: Influence) -> VertexOut {
+    return vertex_out(skinned(in, by));
+}
+
+fn vertex_out(in: VertexIn) -> VertexOut {
     var out: VertexOut;
     out.world = world_position(in);
     out.clip = frame.view_proj * vec4f(out.world, 1.0);

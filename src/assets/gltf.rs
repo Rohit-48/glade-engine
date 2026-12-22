@@ -1,11 +1,13 @@
 //! Loads `.glb` files: models with meshes and materials, and layouts made of named empties.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use anyhow::{Context, Result, bail, ensure};
+use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 
 use super::texture::Image;
+use crate::animation::Skeleton;
 
 #[derive(Debug)]
 pub struct Model {
@@ -14,6 +16,7 @@ pub struct Model {
     pub images: Vec<Image>,
     /// Simple shapes that stand in for the meshes when something walks into them.
     colliders: Vec<Triangles>,
+    pub skeleton: Option<Arc<Skeleton>>,
 }
 
 /// Corner points, and three indices per triangle.
@@ -31,6 +34,33 @@ pub struct MeshData {
     pub indices: Vec<u32>,
     /// Index into `Model::materials`.
     pub material: usize,
+    /// Which joints move each vertex, for meshes that follow a skeleton.
+    pub influences: Option<Vec<Influence>>,
+}
+
+/// Up to four joints and their shares, which add up to 1.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct Influence {
+    pub joints: [u8; 4],
+    pub weights: [f32; 4],
+}
+
+impl Influence {
+    /// `order` maps the file's joint numbers to ours.
+    fn new(joints: [u16; 4], weights: [f32; 4], order: &[u8]) -> Result<Self> {
+        let total: f32 = weights.iter().sum();
+        ensure!(total > 0.01, "a vertex follows no bone");
+        let mut ours = [0; 4];
+        for (ours, joint) in ours.iter_mut().zip(joints) {
+            let found = order.get(usize::from(joint));
+            *ours = *found.context("a vertex follows a bone that does not exist")?;
+        }
+        Ok(Self {
+            joints: ours,
+            weights: weights.map(|weight| weight / total),
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -146,7 +176,16 @@ fn read_model(path: &Path) -> Result<Model> {
 
     let mut meshes = Vec::new();
     let mut colliders = Vec::new();
-    for (node, transform) in nodes(&document)? {
+    let nodes = nodes(&document)?;
+    let (skeleton, order) = Skeleton::read(&document, &buffers, &nodes)?.unzip();
+    for (node, transform) in nodes {
+        // The joints alone place a skinned mesh. glTF says to ignore its node's transform.
+        let order = order.as_ref().filter(|_| node.skin().is_some());
+        let transform = if order.is_some() {
+            Mat4::IDENTITY
+        } else {
+            transform
+        };
         let Some(mesh) = node.mesh() else { continue };
         let name = node.name().unwrap_or("unnamed");
         for primitive in mesh.primitives() {
@@ -175,6 +214,21 @@ fn read_model(path: &Path) -> Result<Model> {
                 Some(colors) => colors.into_rgb_f32().map(Vec3::from).collect(),
                 None => vec![materials[material].kind.default_paint(); positions.len()],
             };
+            let influences = order
+                .map(|order| {
+                    ensure!(
+                        materials[material].kind == MaterialKind::Ramp,
+                        "object {name}: only plain materials can follow a skeleton"
+                    );
+                    let joints = reader.read_joints(0).context("missing bone numbers")?;
+                    let weights = reader.read_weights(0).context("missing bone weights")?;
+                    let pairs = joints.into_u16().zip(weights.into_f32());
+                    pairs
+                        .map(|(joints, weights)| Influence::new(joints, weights, order))
+                        .collect::<Result<Vec<_>>>()
+                        .with_context(|| format!("object {name}"))
+                })
+                .transpose()?;
             let mut indices: Vec<u32> = match reader.read_indices() {
                 Some(indices) => indices.into_u32().collect(),
                 None => (0..positions.len() as u32).collect(),
@@ -196,6 +250,7 @@ fn read_model(path: &Path) -> Result<Model> {
                 colors,
                 indices,
                 material,
+                influences,
             });
         }
     }
@@ -209,6 +264,7 @@ fn read_model(path: &Path) -> Result<Model> {
             .map(convert_image)
             .collect::<Result<_>>()?,
         colliders,
+        skeleton: skeleton.map(Arc::new),
     })
 }
 
@@ -284,6 +340,16 @@ mod tests {
         assert_eq!(model.solid_parts().len(), 3);
         model.colliders.push((vec![Vec3::ZERO; 3], vec![0, 1, 2]));
         assert_eq!(model.solid_parts().len(), 1);
+    }
+
+    #[test]
+    fn weights_are_checked_and_add_up_to_one() {
+        let order = [2, 0, 1];
+        let good = Influence::new([0, 2, 0, 0], [0.5, 1.5, 0.0, 0.0], &order).unwrap();
+        assert_eq!(good.joints[..2], [2, 1]);
+        assert_eq!(good.weights, [0.25, 0.75, 0.0, 0.0]);
+        assert!(Influence::new([0; 4], [0.0; 4], &order).is_err());
+        assert!(Influence::new([3, 0, 0, 0], [1.0, 0.0, 0.0, 0.0], &order).is_err());
     }
 
     #[test]

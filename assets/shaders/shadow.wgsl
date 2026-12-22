@@ -9,6 +9,11 @@ fn vs_main(in: VertexIn) -> @builtin(position) vec4f {
     return frame.shadow_proj * vec4f(world_position(in), 1.0);
 }
 
+@vertex
+fn vs_skinned(in: VertexIn, by: Influence) -> @builtin(position) vec4f {
+    return frame.shadow_proj * vec4f(world_position(skinned(in, by)), 1.0);
+}
+
 struct FoliageOut {
     @builtin(position) clip: vec4f,
     @location(0) uv: vec2f,

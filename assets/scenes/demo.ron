@@ -24,6 +24,8 @@
     growth: (grass_per_unit: 70.0, moss_per_unit: 350.0),
     // The character cannot leave this circle.
     walk_area: (center: (0.2, 0.0, -0.6), radius: 5.0),
+    // How far the creature gets in one cycle of its walk clip. If its feet slide, change this.
+    stride: 0.8,
     // How full the lantern is, from 0 to 1.
     lantern: (asleep: 0.2, awake: 0.62),
     layout: "layout.glb",

@@ -7,6 +7,7 @@ use glam::{
 };
 
 use crate::{
+    animation::MAX_JOINTS,
     scene::{Area, Lighting},
     sim::Snapshot,
     style::{Style, bake_ramp},
@@ -193,44 +194,61 @@ impl PoolCone {
     }
 }
 
-/// The uniform buffer and its bind group, used as group 0 by every scene shader.
+/// The uniform buffers and their bind group, used as group 0 by every scene shader.
 pub struct Frame {
     buffer: wgpu::Buffer,
+    /// One matrix per joint of the character's skeleton.
+    joints: wgpu::Buffer,
     pub layout: wgpu::BindGroupLayout,
     pub group: wgpu::BindGroup,
 }
 
 impl Frame {
     pub fn new(device: &wgpu::Device) -> Self {
+        let entry = |binding, visibility| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("frame"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+            entries: &[
+                entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                entry(1, wgpu::ShaderStages::VERTEX),
+            ],
         });
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("frame"),
-            size: size_of::<FrameUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let buffer = |label, size| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let joints = buffer("joints", MAX_JOINTS * size_of::<Mat4>());
+        let buffer = buffer("frame", size_of::<FrameUniform>());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("frame"),
             layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: joints.as_entire_binding(),
+                },
+            ],
         });
         Self {
             buffer,
+            joints,
             layout,
             group,
         }
@@ -246,6 +264,7 @@ impl Frame {
     ) {
         let uniform = FrameUniform::new(aspect, style, snapshot, lighting);
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
+        queue.write_buffer(&self.joints, 0, bytemuck::cast_slice(&snapshot.joints));
     }
 }
 

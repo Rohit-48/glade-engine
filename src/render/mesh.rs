@@ -4,7 +4,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
-use crate::assets::gltf::{MeshData, normal_matrix};
+use crate::assets::gltf::{Influence, MeshData, normal_matrix};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -54,8 +54,22 @@ pub fn vertex_layouts() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
     ]
 }
 
+/// For meshes that follow a skeleton. Must match `Influence` in `common.wgsl`.
+pub fn skinned_layouts() -> [Option<wgpu::VertexBufferLayout<'static>>; 3] {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+        wgpu::vertex_attr_array![11 => Uint8x4, 12 => Float32x4];
+    let [vertex, instance] = vertex_layouts();
+    let influence = wgpu::VertexBufferLayout {
+        array_stride: size_of::<Influence>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRIBUTES,
+    };
+    [vertex, instance, Some(influence)]
+}
+
 pub struct Mesh {
     vertices: wgpu::Buffer,
+    influences: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
     index_count: u32,
 }
@@ -88,6 +102,13 @@ impl Mesh {
                 bytemuck::cast_slice(&vertices),
                 wgpu::BufferUsages::VERTEX,
             ),
+            influences: data.influences.as_ref().map(|influences| {
+                buffer(
+                    "influences",
+                    bytemuck::cast_slice(influences),
+                    wgpu::BufferUsages::VERTEX,
+                )
+            }),
             indices: buffer(
                 "indices",
                 bytemuck::cast_slice(&data.indices),
@@ -97,9 +118,16 @@ impl Mesh {
         }
     }
 
+    pub fn is_skinned(&self) -> bool {
+        self.influences.is_some()
+    }
+
     /// Draws a range of instances. The instance buffer must already be bound to slot 1.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, instances: std::ops::Range<u32>) {
         pass.set_vertex_buffer(0, self.vertices.slice(..));
+        if let Some(influences) = &self.influences {
+            pass.set_vertex_buffer(2, influences.slice(..));
+        }
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..self.index_count, 0, instances);
     }

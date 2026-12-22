@@ -126,45 +126,51 @@ impl GpuScene {
         }
     }
 
-    /// Draws all solid things. Materials are bound to group 2.
+    /// Draws all solid things. Materials are bound to group 2. `pipeline` gets the kind of material
+    /// and whether the mesh follows a skeleton.
     pub fn draw<'a>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        pipeline: impl Fn(MaterialKind) -> &'a wgpu::RenderPipeline,
+        pipeline: impl Fn(MaterialKind, bool) -> &'a wgpu::RenderPipeline,
     ) {
-        self.draw_items(pass, MaterialKind::is_solid, |pass, item| {
-            pass.set_pipeline(pipeline(item.kind));
-            pass.set_bind_group(2, &item.material, &[]);
-        });
+        self.draw_items(
+            pass,
+            |item| item.kind.is_solid(),
+            |pass, item| {
+                pass.set_pipeline(pipeline(item.kind, item.mesh.is_skinned()));
+                pass.set_bind_group(2, &item.material, &[]);
+            },
+        );
     }
 
     /// Draws everything of one kind with the current pipeline. Materials are bound to group 2.
     pub fn draw_kind(&self, pass: &mut wgpu::RenderPass<'_>, kind: MaterialKind) {
         self.draw_items(
             pass,
-            |k| k == kind,
+            |item| item.kind == kind,
             |pass, item| {
                 pass.set_bind_group(2, &item.material, &[]);
             },
         );
     }
 
-    /// Draws all solid things without materials.
-    pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_items(pass, MaterialKind::is_solid, |_, _| {});
+    /// Draws solid things without materials: either those that follow a skeleton or the others.
+    pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>, skinned: bool) {
+        let wanted = |item: &DrawItem| item.kind.is_solid() && item.mesh.is_skinned() == skinned;
+        self.draw_items(pass, wanted, |_, _| {});
     }
 
     fn draw_items(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        wanted: impl Fn(MaterialKind) -> bool,
+        wanted: impl Fn(&DrawItem) -> bool,
         prepare: impl Fn(&mut wgpu::RenderPass<'_>, &DrawItem),
     ) {
         if self.items.is_empty() {
             return;
         }
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        for item in self.items.iter().filter(|item| wanted(item.kind)) {
+        for item in self.items.iter().filter(|item| wanted(item)) {
             prepare(pass, item);
             item.mesh.draw(pass, item.instances.clone());
         }

@@ -1,11 +1,14 @@
 //! The simulated world: the character, the lantern, the camera and time.
 
-use anyhow::Result;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use hecs::World;
 use winit::keyboard::KeyCode;
 
 use crate::{
+    animation::{Skeleton, blend},
     camera::{Camera, FollowCamera},
     input::Input,
     physics::Physics,
@@ -22,6 +25,10 @@ const GRAVITY: f32 = 14.0;
 /// The lantern reacts to E within this distance from its middle.
 const REACH: f32 = 2.4;
 const WAKE_SECONDS: f32 = 2.5;
+/// The lantern reacts after this share of the interact clip.
+const TOUCH: f32 = 0.5;
+/// Seconds in which the interact clip takes over from the others, and gives way again.
+const CROSSFADE: f32 = 0.15;
 /// The focus never comes closer than this.
 const NEAREST_FOCUS: f32 = 1.0;
 
@@ -49,6 +56,59 @@ struct Walker {
     falling: f32,
 }
 
+struct Animator {
+    skeleton: Arc<Skeleton>,
+    idle: usize,
+    walk: usize,
+    interact: usize,
+    now: Moves,
+    before: Moves,
+}
+
+/// How far each clip has played.
+#[derive(Clone, Copy, Default)]
+struct Moves {
+    /// Seconds.
+    idle: f32,
+    /// Cycles. It advances with the distance covered instead of with time, so feet don't slide.
+    walk: f32,
+    /// 0 is standing, 1 is full walking speed.
+    walking: f32,
+    /// Seconds, while the character is touching the lantern.
+    interact: Option<f32>,
+}
+
+impl Animator {
+    fn new(skeleton: Arc<Skeleton>) -> Result<Self> {
+        Ok(Self {
+            idle: skeleton.clip("idle")?,
+            walk: skeleton.clip("walk")?,
+            interact: skeleton.clip("interact")?,
+            skeleton,
+            now: Moves::default(),
+            before: Moves::default(),
+        })
+    }
+
+    /// One matrix per joint, between the previous step (alpha 0) and the current one (alpha 1).
+    fn joints(&self, alpha: f32) -> Vec<Mat4> {
+        let mix = |a: f32, b: f32| a + (b - a) * alpha;
+        let (skeleton, before, now) = (&self.skeleton, &self.before, &self.now);
+        let cycle = skeleton.duration(self.idle);
+        let idle = skeleton.sample(self.idle, mix(before.idle, now.idle).rem_euclid(cycle));
+        let phase = mix(before.walk, now.walk).rem_euclid(1.0);
+        let walk = skeleton.sample(self.walk, phase * skeleton.duration(self.walk));
+        let mut pose = blend(&idle, &walk, mix(before.walking, now.walking));
+        if let Some(time) = now.interact {
+            let time = mix(before.interact.unwrap_or(time), time);
+            let left = skeleton.duration(self.interact) - time;
+            let share = (time.min(left) / CROSSFADE).clamp(0.0, 1.0);
+            pose = blend(&pose, &skeleton.sample(self.interact, time), share);
+        }
+        skeleton.matrices(&pose)
+    }
+}
+
 struct Lantern {
     shape: LanternShape,
     awake: bool,
@@ -64,6 +124,8 @@ pub struct Sim {
     physics: Physics,
     walk_area: Area,
     lantern_object: Option<usize>,
+    lantern_place: Option<Vec3>,
+    stride: f32,
     /// What the camera follows and keeps sharp: the character, if there is one.
     subject: Vec3,
     follow: FollowCamera,
@@ -90,6 +152,8 @@ pub struct Snapshot {
     pub moved: Vec<(usize, Mat4)>,
     /// Where the character stands. Grass makes room for it.
     pub player: Option<Vec3>,
+    /// How each joint of its skeleton moves the vertices attached to it.
+    pub joints: Vec<Mat4>,
     pub lantern: LanternState,
     /// What a key would do right now.
     pub hint: Option<&'static str>,
@@ -124,7 +188,12 @@ impl Sim {
                 velocity: Vec3::ZERO,
                 falling: 0.0,
             };
-            world.spawn((Drawn(object), place, Before(place), walker));
+            let entity = world.spawn((Drawn(object), place, Before(place), walker));
+            // A model without a skeleton just glides along.
+            if let Some(skeleton) = &scene.models[scene.objects[object].model].skeleton {
+                let animator = Animator::new(skeleton.clone()).context("the character's model")?;
+                world.insert_one(entity, animator)?;
+            }
         }
         if let Some(shape) = scene.lantern_shape() {
             let wake = f32::from(u8::from(scene.awake));
@@ -144,6 +213,8 @@ impl Sim {
             physics,
             walk_area: scene.walk_area,
             lantern_object: scene.find(Role::Lantern),
+            lantern_place: scene.lantern_shape().map(|shape| shape.bottom),
+            stride: scene.stride.max(0.01),
             subject,
             follow: FollowCamera::new(camera, scene.camera_rig, subject),
             flying: None,
@@ -165,6 +236,15 @@ impl Sim {
             new.0.feet = old.feet + Vec3::Y * 0.1;
             new.0.yaw = old.yaw;
             new.1.0 = *new.0;
+        }
+        let animators = new.world.query_mut::<&mut Animator>();
+        for (old, new) in self
+            .world
+            .query_mut::<&Animator>()
+            .into_iter()
+            .zip(animators)
+        {
+            (new.now, new.before) = (old.now, old.now);
         }
         let lanterns = new.world.query_mut::<&mut Lantern>();
         for (old, new) in self.world.query_mut::<&Lantern>().into_iter().zip(lanterns) {
@@ -195,8 +275,9 @@ impl Sim {
                 input.axis(KeyCode::KeyS, KeyCode::KeyW),
             ),
         };
+        let touched = self.interact(input.take_press(KeyCode::KeyE));
         let pushing = self.walk(wish);
-        self.update_lantern(input.take_press(KeyCode::KeyE), pushing, &style.liquid);
+        self.update_lantern(touched, pushing, &style.liquid);
 
         self.camera_before = self.camera;
         self.camera = match &mut self.flying {
@@ -216,17 +297,45 @@ impl Sim {
         self.steps += 1;
     }
 
+    /// Plays the interact clip when E is pressed near the lantern. Returns true in the step in which
+    /// the character touches it.
+    fn interact(&mut self, pressed: bool) -> bool {
+        let start = pressed && self.can_reach_lantern;
+        let Some(animator) = self.world.query_mut::<&mut Animator>().into_iter().next() else {
+            return start;
+        };
+        animator.before = animator.now;
+        let playing = &mut animator.now.interact;
+        let Some(time) = *playing else {
+            *playing = start.then_some(0.0);
+            return false;
+        };
+        let length = animator.skeleton.duration(animator.interact);
+        let next = time + STEP;
+        *playing = (next < length).then_some(next);
+        let touch = length * TOUCH;
+        time < touch && next >= touch
+    }
+
+    fn is_interacting(&self) -> bool {
+        let mut animators = self.world.query::<&Animator>();
+        animators.iter().any(|a| a.now.interact.is_some())
+    }
+
     /// Moves the character. `wish` is right and forward as seen by the camera. Returns the
     /// velocity with which it pushes against the lantern.
     fn walk(&mut self, wish: Vec2) -> Option<Vec3> {
         let mut pushing = None;
+        // It stands still and looks at the lantern while touching it.
+        let interacting = self.is_interacting();
+        let wish = if interacting { Vec2::ZERO } else { wish };
         let forward = Quat::from_rotation_y(self.camera.yaw) * Vec3::NEG_Z;
         let right = forward.cross(Vec3::Y);
         // Normalised, so walking diagonally is not faster.
         let wish = (right * wish.x + forward * wish.y).normalize_or_zero() * WALK_SPEED;
-        for (place, before, walker) in self
-            .world
-            .query_mut::<(&mut Place, &mut Before, &mut Walker)>()
+        for (place, before, walker, animator) in
+            self.world
+                .query_mut::<(&mut Place, &mut Before, &mut Walker, Option<&mut Animator>)>()
         {
             before.0 = *place;
             walker.velocity += (wish - walker.velocity) * approach(AGILITY);
@@ -252,19 +361,34 @@ impl Sim {
                     pushing = Some(walker.velocity);
                 }
             }
+            if interacting && let Some(lantern) = self.lantern_place {
+                let to = lantern - place.feet;
+                let wanted = (-to.x).atan2(-to.z);
+                place.yaw += shortest_turn(place.yaw, wanted) * approach(AGILITY);
+            }
+            if let Some(animator) = animator {
+                // The distance really covered: pushing against a rock is not walking.
+                let distance = (place.feet - before.0.feet).with_y(0.0).length();
+                let now = &mut animator.now;
+                now.idle += STEP;
+                now.walk += distance / self.stride;
+                let walking = (distance / (WALK_SPEED * STEP)).min(1.0);
+                now.walking += (walking - now.walking) * approach(AGILITY);
+            }
             self.subject = place.feet;
         }
         pushing
     }
 
-    fn update_lantern(&mut self, pressed: bool, pushing: Option<Vec3>, liquid: &Liquid) {
+    fn update_lantern(&mut self, touched: bool, pushing: Option<Vec3>, liquid: &Liquid) {
         self.can_reach_lantern = false;
+        let busy = self.flying.is_some() || self.is_interacting();
         for lantern in self.world.query_mut::<&mut Lantern>() {
             let away = (lantern.shape.bottom - self.subject).with_y(0.0);
-            self.can_reach_lantern = away.length() < REACH && self.flying.is_none();
+            self.can_reach_lantern = away.length() < REACH && !busy;
             lantern.wake_before = lantern.wake;
             lantern.tilt_before = lantern.slosh.tilt;
-            if pressed && self.can_reach_lantern {
+            if touched {
                 lantern.awake = !lantern.awake;
                 let nudge = away.normalize_or_zero();
                 lantern.slosh.speed += Vec2::new(nudge.x, nudge.z) * 1.2;
@@ -291,6 +415,10 @@ impl Sim {
                 Mat4::from_scale_rotation_translation(Vec3::splat(place.scale), turn, feet);
             moved.push((drawn.0, transform));
         }
+        let joints = match self.world.query::<&Animator>().iter().next() {
+            Some(animator) => animator.joints(alpha),
+            None => Vec::new(),
+        };
         let mut state = LanternState::default();
         let mut hint = None;
         for lantern in &mut self.world.query::<&Lantern>() {
@@ -313,6 +441,7 @@ impl Sim {
             time: (self.steps as f32 + alpha - 1.0) * STEP,
             moved,
             player,
+            joints,
             lantern: state,
             hint,
         }
@@ -481,9 +610,64 @@ mod tests {
 
         input.clear();
         input.press(KeyCode::KeyE);
-        let awake = run(&mut sim, &mut input, 180);
+        let touching = run(&mut sim, &mut input, 5);
+        assert_eq!((touching.hint, touching.lantern.wake), (None, 0.0));
+        let awake = run(&mut sim, &mut input, 240);
         assert_eq!(awake.lantern.wake, 1.0);
         assert!(awake.lantern.surface.y > asleep.lantern.surface.y + 0.3);
+    }
+
+    #[test]
+    fn walking_moves_the_legs_and_standing_stops_them() {
+        let mut sim = demo();
+        let mut input = Input::default();
+        let moves = |sim: &Sim| sim.world.query::<&Animator>().iter().next().unwrap().now;
+        run(&mut sim, &mut input, 30);
+        assert!(moves(&sim).walk < 0.05, "{}", moves(&sim).walk);
+
+        let start = sim.subject;
+        input.press(KeyCode::KeyS);
+        run(&mut sim, &mut input, 40);
+        let (covered, now) = (sim.subject.distance(start), moves(&sim));
+        assert!(now.walking > 0.6, "{}", now.walking);
+        let cycles = covered / sim.stride;
+        assert!(
+            (cycles * 0.7..cycles * 1.1).contains(&now.walk),
+            "{}",
+            now.walk
+        );
+
+        input.clear();
+        run(&mut sim, &mut input, 60);
+        assert!(moves(&sim).walking < 0.02);
+    }
+
+    #[test]
+    fn animation_never_jumps() {
+        let mut sim = demo();
+        let mut input = Input::default();
+        sim.can_reach_lantern = true;
+        input.press(KeyCode::KeyE);
+        let point = Vec3::new(0.1, 0.7, -0.2);
+        let places = |s: &Snapshot| -> Vec<Vec3> {
+            s.joints.iter().map(|j| j.transform_point3(point)).collect()
+        };
+        let mut last = places(&sim.snapshot(1.0));
+        for step in 0..200 {
+            if step == 100 {
+                input.press(KeyCode::KeyS);
+            }
+            let now = places(&run(&mut sim, &mut input, 1));
+            // Rendering starts each step where the last one ended.
+            for (a, b) in last.iter().zip(places(&sim.snapshot(0.0))) {
+                assert!(a.distance(b) < 1e-3, "step {step}: {a} {b}");
+            }
+            // A swinging foot is quick, but a clip that starts or stops without a crossfade is worse.
+            for (a, b) in last.iter().zip(&now) {
+                assert!(a.distance(*b) < 0.16, "step {step}: {a} {b}");
+            }
+            last = now;
+        }
     }
 
     #[test]

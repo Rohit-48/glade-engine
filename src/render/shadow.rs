@@ -5,12 +5,18 @@ use anyhow::Result;
 
 use crate::assets::gltf::MaterialKind;
 
-use super::{DEPTH_FORMAT, frame, mesh::vertex_layouts, scene::GpuScene, shader};
+use super::{
+    DEPTH_FORMAT, frame,
+    mesh::{skinned_layouts, vertex_layouts},
+    scene::GpuScene,
+    shader,
+};
 
 const SHADER: &str = "shadow.wgsl";
 
 struct Pipelines {
     solid: wgpu::RenderPipeline,
+    skinned: wgpu::RenderPipeline,
     /// Leaves need their texture, to cut the shadow to shape.
     foliage: wgpu::RenderPipeline,
 }
@@ -87,7 +93,9 @@ impl ShadowPass {
         });
         pass.set_pipeline(&self.pipelines.solid);
         pass.set_bind_group(0, frame, &[]);
-        scene.draw_depth(&mut pass);
+        scene.draw_depth(&mut pass, false);
+        pass.set_pipeline(&self.pipelines.skinned);
+        scene.draw_depth(&mut pass, true);
         pass.set_pipeline(&self.pipelines.foliage);
         scene.draw_kind(&mut pass, MaterialKind::Foliage);
     }
@@ -99,7 +107,7 @@ fn create_pipelines(
     foliage_layout: &wgpu::PipelineLayout,
 ) -> Result<Pipelines> {
     shader::build(device, SHADER, &shader::read(SHADER)?, |module| {
-        let pipeline = |layout, vertex, cull_mode, fragment| {
+        let pipeline = |layout, vertex, buffers: &[_], cull_mode, fragment| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("shadow"),
                 layout: Some(layout),
@@ -107,7 +115,7 @@ fn create_pipelines(
                     module,
                     entry_point: Some(vertex),
                     compilation_options: Default::default(),
-                    buffers: &vertex_layouts(),
+                    buffers,
                 },
                 primitive: wgpu::PrimitiveState {
                     cull_mode,
@@ -134,10 +142,24 @@ fn create_pipelines(
             })
         };
         Pipelines {
-            solid: pipeline(solid_layout, "vs_main", Some(wgpu::Face::Back), None),
+            solid: pipeline(
+                solid_layout,
+                "vs_main",
+                &vertex_layouts(),
+                Some(wgpu::Face::Back),
+                None,
+            ),
+            skinned: pipeline(
+                solid_layout,
+                "vs_skinned",
+                &skinned_layouts(),
+                Some(wgpu::Face::Back),
+                None,
+            ),
             foliage: pipeline(
                 foliage_layout,
                 "vs_foliage",
+                &vertex_layouts(),
                 None,
                 Some(wgpu::FragmentState {
                     module,
