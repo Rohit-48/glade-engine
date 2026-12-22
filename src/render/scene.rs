@@ -23,8 +23,7 @@ pub struct GpuScene {
     pub light_group: wgpu::BindGroup,
     pub grass: GrassField,
     instances: wgpu::Buffer,
-    solid: Vec<DrawItem>,
-    foliage: Vec<DrawItem>,
+    items: Vec<DrawItem>,
 }
 
 /// One mesh with one material, drawn once for every object that uses it.
@@ -97,9 +96,6 @@ impl GpuScene {
             }));
         }
 
-        let (foliage, solid) = items
-            .into_iter()
-            .partition(|item: &DrawItem| item.kind == MaterialKind::Foliage);
         Self {
             lighting: scene.lighting,
             light_group: create_light_group(gpu, light_layout, shadow_map, &scene.leaf_mask),
@@ -109,46 +105,49 @@ impl GpuScene {
                 contents: bytemuck::cast_slice(&instances),
                 usage: wgpu::BufferUsages::VERTEX,
             }),
-            solid,
-            foliage,
+            items,
         }
     }
 
-    /// Draws everything except foliage. Materials are bound to group 2.
+    /// Draws all solid things. Materials are bound to group 2.
     pub fn draw<'a>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipeline: impl Fn(MaterialKind) -> &'a wgpu::RenderPipeline,
     ) {
-        self.draw_items(pass, &self.solid, |pass, item| {
+        self.draw_items(pass, MaterialKind::is_solid, |pass, item| {
             pass.set_pipeline(pipeline(item.kind));
             pass.set_bind_group(2, &item.material, &[]);
         });
     }
 
-    /// Draws flowers and leaves with one pipeline. Materials are bound to group 2.
-    pub fn draw_foliage(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_items(pass, &self.foliage, |pass, item| {
-            pass.set_bind_group(2, &item.material, &[]);
-        });
+    /// Draws everything of one kind with the current pipeline. Materials are bound to group 2.
+    pub fn draw_kind(&self, pass: &mut wgpu::RenderPass<'_>, kind: MaterialKind) {
+        self.draw_items(
+            pass,
+            |k| k == kind,
+            |pass, item| {
+                pass.set_bind_group(2, &item.material, &[]);
+            },
+        );
     }
 
-    /// Draws everything except foliage, without materials.
+    /// Draws all solid things without materials.
     pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>) {
-        self.draw_items(pass, &self.solid, |_, _| {});
+        self.draw_items(pass, MaterialKind::is_solid, |_, _| {});
     }
 
     fn draw_items(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        items: &[DrawItem],
+        wanted: impl Fn(MaterialKind) -> bool,
         prepare: impl Fn(&mut wgpu::RenderPass<'_>, &DrawItem),
     ) {
-        if items.is_empty() {
+        if self.items.is_empty() {
             return;
         }
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        for item in items {
+        for item in self.items.iter().filter(|item| wanted(item.kind)) {
             prepare(pass, item);
             item.mesh.draw(pass, item.instances.clone());
         }

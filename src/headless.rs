@@ -102,7 +102,7 @@ impl Stage {
     fn new(style: &Style, scene: &Scene, frame: u32, width: u32, height: u32) -> Result<Self> {
         let (mut sim, mut input) = (Sim::new(scene.camera, scene.focus), Input::default());
         for _ in 0..frame {
-            sim.step(&mut input, style.focus.speed);
+            sim.step(&mut input, style);
         }
         let mut renderer = Renderer::new(crate::render::create_instance(), None, FORMAT)?;
         renderer.set_scene(scene);

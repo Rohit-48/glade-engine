@@ -1,0 +1,154 @@
+#include "common.wgsl"
+#include "light.wgsl"
+
+// The lantern. src/render/glass.rs draws its parts from back to front: the far side of the glass,
+// the liquid, the glowing markings, and last the near side of the glass.
+
+@group(2) @binding(0) var<uniform> material_color: vec4f;
+@group(2) @binding(1) var material_texture: texture_2d<f32>;
+@group(2) @binding(2) var material_sampler: sampler;
+// The finished picture without the lantern.
+@group(3) @binding(0) var behind: texture_2d<f32>;
+
+// Share of light that glass reflects when you look at it straight on.
+const STRAIGHT_REFLECTION = 0.04;
+
+struct VertexOut {
+    @builtin(position) clip: vec4f,
+    @location(0) world: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+}
+
+@vertex
+fn vs_main(in: VertexIn) -> VertexOut {
+    var out: VertexOut;
+    out.world = world_position(in);
+    out.clip = frame.view_proj * vec4f(out.world, 1.0);
+    out.normal = world_normal(in);
+    out.uv = in.uv;
+    return out;
+}
+
+// Schlick's approximation: glass reflects little head-on and nearly everything at a glancing angle.
+fn fresnel(facing: f32) -> f32 {
+    let glancing = pow(1.0 - saturate(facing), frame.glass_power);
+    return STRAIGHT_REFLECTION + (1.0 - STRAIGHT_REFLECTION) * glancing;
+}
+
+fn to_camera(world: vec3f) -> vec3f {
+    return normalize(frame.camera - world);
+}
+
+// Far side: repaints what is behind the lantern, shifted. Real glass bends each ray by Snell's
+// law. Reading the picture a bit further along the surface's sideways tilt looks close enough.
+@fragment
+fn fs_back(in: VertexOut) -> @location(0) vec4f {
+    let normal = normalize(in.normal);
+    // The first two rows of the matrix turn a world direction into a movement on the screen.
+    let across = vec3f(frame.view_proj[0].x, frame.view_proj[1].x, frame.view_proj[2].x);
+    let upward = vec3f(frame.view_proj[0].y, frame.view_proj[1].y, frame.view_proj[2].y);
+    // Things look smaller further away, and so does the shift.
+    let distance = dot(frame.view_proj * vec4f(in.world, 1.0), vec4f(0.0, 0.0, 0.0, 1.0));
+    let shift = vec2f(dot(normal, across), dot(normal, upward)) * frame.refraction / distance;
+    let uv = in.clip.xy / vec2f(textureDimensions(behind)) - shift * vec2f(0.5, -0.5);
+    let color = textureSampleLevel(behind, leaf_sampler, uv, 0.0).rgb * material_color.rgb;
+
+    let rim = fresnel(dot(-normal, to_camera(in.world))) * 0.5 * frame.glass_strength;
+    return vec4f(mix(color, edge_light(in.world, normal), saturate(rim)), 1.0);
+}
+
+// Near side: a pale edge and one soft highlight over everything inside.
+@fragment
+fn fs_front(in: VertexOut) -> @location(0) vec4f {
+    let normal = normalize(in.normal);
+    let view = to_camera(in.world);
+    let rim = saturate(fresnel(dot(normal, view)) * frame.glass_strength);
+    // Brightest where the surface mirrors the sun into the camera.
+    let mirrored = saturate(dot(reflect(-view, normal), frame.sun_direction));
+    let shine = smoothstep(0.90, 0.97, mirrored) * frame.glass_highlight;
+    let color = edge_light(in.world, normal);
+    return vec4f(color * (rim + shine), saturate(rim + shine));
+}
+
+fn edge_light(world: vec3f, normal: vec3f) -> vec3f {
+    return apply_fog(frame.glass_edge * ramp_light(world, normal), world);
+}
+
+// Height above the liquid's surface, measured along its tilted normal.
+fn above_liquid(world: vec3f) -> f32 {
+    let waves = sin(world.x * 5.0 + frame.time * 2.1) + sin(world.z * 6.0 - frame.time * 1.7);
+    return dot(world - frame.liquid_surface, frame.liquid_normal) - waves * 0.5 * frame.liquid_ripple;
+}
+
+// Beer's law: every bit of liquid swallows the same share of the light that gets to it, so what is
+// left shrinks exponentially with the distance.
+fn liquid_cover(distance: f32) -> f32 {
+    return 1.0 - exp(-frame.liquid_density * distance);
+}
+
+// Which of the pixel's four samples lie below the surface. Cutting whole pixels would leave stairs.
+fn samples_below(above: f32) -> u32 {
+    // Where the GPU places the samples, in pixels from the centre.
+    var places = array(
+        vec2f(-0.125, -0.375), vec2f(0.375, -0.125), vec2f(-0.375, 0.125), vec2f(0.125, 0.375),
+    );
+    let slope = vec2f(dpdx(above), dpdy(above));
+    var mask = 0u;
+    for (var i = 0u; i < 4u; i++) {
+        mask |= select(0u, 1u << i, above + dot(slope, places[i]) < 0.0);
+    }
+    return mask;
+}
+
+struct LiquidOut {
+    @location(0) color: vec4f,
+    @builtin(sample_mask) samples: u32,
+}
+
+// The liquid's model fills the whole lantern. Everything above the surface is cut away.
+@fragment
+fn fs_liquid(in: VertexOut) -> LiquidOut {
+    // Samples just below the surface may belong to a pixel whose centre is just above.
+    let height = above_liquid(in.world);
+    let above = min(height, 0.0);
+    let normal = normalize(in.normal);
+    let radius = length(in.world.xz - frame.liquid_surface.xz);
+    // How far a ray travels through a ball of this radius: the whole width in the middle, nothing
+    // at the outline.
+    let distance = 2.0 * radius * saturate(dot(normal, to_camera(in.world)));
+    // A bright line where the liquid climbs up the glass a little.
+    let line = smoothstep(-0.05, -0.015, above) * frame.liquid_line;
+    let cover = saturate(liquid_cover(distance) + line);
+    // Light also comes in through the surface, and Beer's law dims it on the way down.
+    let entry = in.world - frame.liquid_normal * above;
+    let from_above = ramp_light(entry, frame.liquid_normal) * exp(above * frame.liquid_density);
+    let light = ramp_light(in.world, normal) + from_above * frame.liquid_scatter;
+    let color = material_color.rgb * light * (1.0 + line);
+    return LiquidOut(vec4f(apply_fog(color, in.world) * cover, cover), samples_below(height));
+}
+
+// Where the near side is cut away, its inside becomes visible. Painting that as if it were the flat
+// surface closes the hole without any extra geometry.
+@fragment
+fn fs_surface(in: VertexOut) -> LiquidOut {
+    // Follow the view ray back from the far wall to where it entered the surface.
+    let ray = in.world - frame.camera;
+    let slope = dot(ray, frame.liquid_normal);
+    let share = dot(frame.liquid_surface - frame.camera, frame.liquid_normal) / min(slope, -0.0001);
+    let entry = frame.camera + ray * clamp(share, 0.0, 1.0);
+    let line = smoothstep(0.08, 0.02, distance(entry, in.world)) * frame.liquid_line;
+    // Even thin liquid shows its surface, because the surface reflects.
+    let cover = saturate(0.35 + liquid_cover(distance(entry, in.world)) + line);
+    let light = ramp_light(entry, frame.liquid_normal) * (1.0 + line);
+    let color = apply_fog(material_color.rgb * light, entry);
+    return LiquidOut(vec4f(color * cover, cover), samples_below(above_liquid(in.world)));
+}
+
+// Markings give off their own light, so nothing around them changes their colour. They are far
+// brighter than white, which is what makes the bloom glow.
+@fragment
+fn fs_glow(in: VertexOut) -> @location(0) vec4f {
+    let texel = textureSample(material_texture, material_sampler, in.uv);
+    return vec4f(texel.rgb * material_color.rgb * frame.glow * texel.a, texel.a);
+}

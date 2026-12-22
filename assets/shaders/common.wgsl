@@ -51,6 +51,20 @@ struct Frame {
     foliage_sway: f32,
     through_color: vec3f,
     through: f32,
+    // A point in the middle of the liquid's surface.
+    liquid_surface: vec3f,
+    liquid_density: f32,
+    // Points away from the liquid. Straight up when it is at rest.
+    liquid_normal: vec3f,
+    liquid_line: f32,
+    glass_edge: vec3f,
+    glass_power: f32,
+    glass_strength: f32,
+    glass_highlight: f32,
+    refraction: f32,
+    liquid_ripple: f32,
+    glow: f32,
+    liquid_scatter: f32,
     ramp: array<vec4f, RAMP_SIZE>,
 }
 

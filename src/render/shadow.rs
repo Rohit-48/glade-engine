@@ -3,6 +3,8 @@
 
 use anyhow::Result;
 
+use crate::assets::gltf::MaterialKind;
+
 use super::{DEPTH_FORMAT, frame, mesh::vertex_layouts, scene::GpuScene, shader};
 
 const SHADER: &str = "shadow.wgsl";
@@ -87,7 +89,7 @@ impl ShadowPass {
         pass.set_bind_group(0, frame, &[]);
         scene.draw_depth(&mut pass);
         pass.set_pipeline(&self.pipelines.foliage);
-        scene.draw_foliage(&mut pass);
+        scene.draw_kind(&mut pass, MaterialKind::Foliage);
     }
 }
 

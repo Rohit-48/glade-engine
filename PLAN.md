@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 6 done, waiting for review. Next: milestone 7.**
+**Status: milestone 7 done, waiting for review. Next: milestone 8.**
 
 ## 1. Decisions
 
@@ -264,7 +264,7 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 | M4 | `layout.glb` | Empties only, named after prefabs |
 | M5 | `flower_a`, `flower_b`, `flower_c` | One tall, one low cluster, one tiny white. Up to 300 tris each. Vertex colour R = sway (0 at root), G = brightness. Material names start with `foliage`. |
 | M5 | `leaf_card_a`, `leaf_card_b`, `leaf_mask.png` | Broad pointed leaves. One 1024² leaf texture with alpha, plus a greyscale mask for the light |
-| M7 | `lantern.glb` | Separate meshes `glass`, `liquid`, `marks`. Closed surfaces, UVs on `marks`. |
+| M7 | `lantern.glb` | Materials named `glass`, `liquid`, `glow`, the rest solid. Glass and liquid are separate closed, convex shapes; the liquid fills the whole inside and the engine cuts it at its level. Markings are a patch just outside the glass, with UVs and a texture with alpha. |
 | M9 | `creature.glb` | Up to 8k tris, 40 bones, 4 weights per vertex. Clips `idle`, `walk`, `interact`. |
 | M10 | Audio | Ambience, footsteps, lantern. Synthesised placeholders until you choose. |
 
@@ -436,3 +436,29 @@ What makes the look, most important first:
     markings (milestone 7); the leaf wall is an even dark green, where the reference has readable
     leaves and lit grass in the top left; the placeholder flowers and moss are simpler and less
     varied than the reference's (the user's models).
+- 22 Dec 2026: **Milestone 7 done.**
+  - Checked: fmt, clippy, 56 tests. While running: style, scene and mask edits showed up live, a
+    broken glass shader and a broken style were logged and the old versions kept, holding F tipped
+    the liquid, the window was resized, closed with no wgpu errors. The new sliders have not been
+    dragged with a real mouse.
+  - GPU time at 1920x1080 on the RTX 3050, median of 250 frames:
+
+    | View | Shadow | Opaque | Foliage | Grass | Glass | DoF | Bloom | Composite | Total |
+    |---|---|---|---|---|---|---|---|---|---|
+    | Demo camera | 0.22 | 0.51 | 0.89 | 0.86 | 0.35 | 1.15 | 0.20 | 0.10 | 4.34 ms |
+
+    With the lantern filling most of the picture, the glass pass takes 0.80 ms and the frame 4.18 ms.
+  - How it works: the grass pass resolves to a picture without the lantern. The `glass` pass draws
+    the far glass (which repaints that picture, shifted), the liquid's body, its surface, the
+    markings and the near glass. The surface is the inside of the liquid's far wall, shaded as if
+    it were flat, so the level can change without new geometry.
+  - F and G tip the liquid for now. Milestone 8 replaces them with the character.
+  - Known: only one lantern per scene has a correct liquid level. Glass and liquid cast no shadow,
+    only the wooden base and cap do. Refraction can pick up something that stands in front of the
+    lantern. Markings on the far side are hidden below the liquid's level.
+  - Screenshot: `docs/shots/m07.png`. Brightness: median 50 (reference 48), 95th percentile 173
+    (166), 99th percentile 199 (199). The markings' edges are smooth, which settles the question
+    from milestone 6.
+  - Biggest gaps to the reference: no creature on the rock (milestone 9); the leaf wall is an even
+    dark green, where the reference has readable leaves and lit grass in the top left; flowers and
+    moss are simpler and less varied (the user's models).

@@ -135,11 +135,90 @@ def lathe(profile, segments=40):
     return bm
 
 
+POD = [(0.35, 0.25), (0.85, 0.5), (1.1, 1.0), (1.05, 1.6), (0.75, 2.2), (0.4, 2.6), (0.3, 2.7)]
+
+
+def pod_radius(z):
+    """Radius of the lantern at a height, as a smooth curve through POD."""
+    k = next(i for i in range(len(POD) - 1) if z <= POD[i + 1][1] + 1e-6)
+    r = [POD[min(max(k + i, 0), len(POD) - 1)][0] for i in (-1, 0, 1, 2)]
+    t = (z - POD[k][1]) / (POD[k + 1][1] - POD[k][1])
+    # Catmull-Rom spline.
+    return 0.5 * (2 * r[1] + (r[2] - r[0]) * t + (2 * r[0] - 5 * r[1] + 4 * r[2] - r[3]) * t**2
+                  + (3 * r[1] - r[0] - 3 * r[2] + r[3]) * t**3)
+
+
+def marks_image(size=1024):
+    """A climbing vine drawn in thin lines: a stem, leaf outlines, buds and a curl at the top."""
+    v, u = np.mgrid[0:size, 0:size] / (size - 1)
+    nearest = np.full((size, size), 9.0)
+
+    def line(points):
+        nonlocal nearest
+        for (ax, ay), (bx, by) in zip(points, points[1:]):
+            dx, dy = bx - ax, by - ay
+            t = np.clip(((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy), 0, 1)
+            nearest = np.minimum(nearest, np.hypot(u - ax - t * dx, v - ay - t * dy))
+
+    def stem(t):
+        return 0.5 + 0.07 * math.sin(t * 7), 0.06 + 0.68 * t
+
+    line([stem(i / 40) for i in range(41)])
+    for i, t in enumerate((0.12, 0.3, 0.48, 0.66, 0.84)):
+        x, y = stem(t)
+        side, length = (1 if i % 2 else -1), 0.27 - 0.03 * i
+        angle = math.radians(38)
+        ax, ay = side * math.cos(angle), math.sin(angle)
+        for bulge in (1, -1):
+            edge = [(s / 14, bulge * 0.24 * math.sin(math.pi * (s / 14) ** 0.8)) for s in range(15)]
+            line([(x + length * (ax * a - side * ay * b), y + length * (ay * a + side * ax * b))
+                  for a, b in edge])
+        # A bud on the other side.
+        nearest = np.minimum(nearest, np.hypot(u - x + side * 0.1, v - y - 0.05) - 0.006)
+    x, y = stem(1)
+    curl = [(x + 0.085 * (1 - s / 44) * math.sin(s * 0.26) + 0.012 * s / 44,
+             y + 0.085 - 0.085 * (1 - s / 44) * math.cos(s * 0.26)) for s in range(40)]
+    line(curl)
+    pixels = np.ones((size, size, 4), dtype=np.float32)
+    pixels[..., :3] = (0.55, 0.92, 1.0)
+    pixels[..., 3] = np.clip((0.0055 - nearest) * size / 2.5 + 0.5, 0, 1)
+    image = bpy.data.images.new("marks", size, size, alpha=True)
+    image.alpha_mode = "STRAIGHT"
+    image.pixels.foreach_set(pixels.ravel())
+    image.pack()
+    return image
+
+
 def lantern():
-    """A seed pod shape. Solid for now: glass, liquid and marks come in milestone 7."""
-    pod = [(0.35, 0.25), (0.85, 0.5), (1.1, 1.0), (1.05, 1.6), (0.75, 2.2), (0.4, 2.6), (0.3, 2.7)]
-    glass = mesh_object("glass", lathe(pod), material("glass", color=(0.45, 0.72, 0.68)))
-    # A child with its own transform, so the loader's hierarchy code gets used.
+    """A seed pod of glass. Material names choose the shading: glass, liquid and glow."""
+    heights = [0.25 + 2.45 * i / 28 for i in range(29)]
+    glass = mesh_object("glass", lathe([(pod_radius(z), z) for z in heights], 64),
+                        material("glass", color=(0.86, 0.96, 0.93)))
+    # Fills the whole inside. The engine cuts it off at the liquid's level.
+    inside = [(pod_radius(z) * 0.93, z) for z in heights[1:-2]]
+    mesh_object("liquid", lathe(inside, 64), material("liquid", color=(0.95, 0.42, 0.13)), glass)
+
+    # A patch just outside the glass on the side that faces the camera.
+    bm = bmesh.new()
+    uv = bm.loops.layers.uv.new("UVMap")
+    columns, rows = 24, 24
+    grid = {}
+    for i in range(columns + 1):
+        for j in range(rows + 1):
+            z = 0.55 + 1.6 * j / rows
+            angle = math.radians(-150 + 85 * i / columns)
+            r = pod_radius(z) + 0.012
+            grid[i, j] = bm.verts.new((r * math.cos(angle), r * math.sin(angle), z))
+    for i in range(columns):
+        for j in range(rows):
+            corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+            face = bm.faces.new([grid[c] for c in corners])
+            for loop, (a, b) in zip(face.loops, corners):
+                loop[uv].uv = (a / columns, b / rows)
+    glow = material("glow", image=marks_image(), cutout=True)
+    mesh_object("marks", bm, glow, glass)
+
+    # Children with their own transforms, so the loader's hierarchy code gets used.
     wood = material("wood", color=(0.10, 0.06, 0.035))
     ring = mesh_object("base", lathe([(1.0, 0), (1.0, 0.6), (0.6, 1.0)]), wood, glass)
     ring.scale = (0.62, 0.62, 0.32)

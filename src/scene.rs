@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::{
     asset_path,
     assets::{
-        gltf::{self, Marker, Model},
+        gltf::{self, Marker, MaterialKind, Model},
         texture::Mask,
     },
     camera::Camera,
@@ -25,6 +25,8 @@ struct SceneFile {
     leaf_mask: String,
     shadow_area: Area,
     growth: Growth,
+    /// How full the lantern is, 0 to 1.
+    liquid_level: f32,
     /// File in `assets/models` with one empty per object.
     layout: String,
     prefabs: BTreeMap<String, Prefab>,
@@ -79,6 +81,8 @@ pub struct Scene {
 pub struct Lighting {
     pub pool: Area,
     pub shadow_area: Area,
+    /// A point in the middle of the surface of the lantern's liquid.
+    pub liquid: Vec3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,6 +127,7 @@ impl Scene {
             lighting: Lighting {
                 pool: file.light_pool,
                 shadow_area: file.shadow_area,
+                liquid: liquid_surface(&models, &objects, file.liquid_level),
             },
             growth: file.growth,
             leaf_mask: Mask::load(&asset_path("textures").join(&file.leaf_mask))?,
@@ -130,6 +135,28 @@ impl Scene {
             objects,
         })
     }
+}
+
+/// Middle of the liquid's surface when the first lantern in the scene is filled to `level`.
+fn liquid_surface(models: &[Model], objects: &[Object], level: f32) -> Vec3 {
+    objects
+        .iter()
+        .find_map(|object| {
+            let model = &models[object.model];
+            let liquid = model
+                .meshes
+                .iter()
+                .find(|mesh| model.materials[mesh.material].kind == MaterialKind::Liquid)?;
+            let points = || {
+                let place = |p: &Vec3| object.transform.transform_point3(*p);
+                liquid.positions.iter().map(place)
+            };
+            let low = points().reduce(Vec3::min)?;
+            let high = points().reduce(Vec3::max)?;
+            Some(low.midpoint(high).with_y(low.y + (high.y - low.y) * level))
+        })
+        // Without a lantern nothing reads this.
+        .unwrap_or_default()
 }
 
 /// Matches layout markers with prefab names. Object models are indices into `prefabs`.
@@ -167,6 +194,16 @@ fn prefab_name(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3Swizzles;
+
+    #[test]
+    fn liquid_rises_with_its_level() {
+        let scene = Scene::load("demo").unwrap();
+        let surface = |level| liquid_surface(&scene.models, &scene.objects, level);
+        assert!(surface(0.0).y > -1.0 && surface(1.0).y > surface(0.0).y + 1.0);
+        assert_eq!(surface(0.0).xz(), surface(1.0).xz());
+        assert_eq!(liquid_surface(&[], &[], 0.5), Vec3::ZERO);
+    }
 
     #[test]
     fn blender_suffixes_are_removed() {

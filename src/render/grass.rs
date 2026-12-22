@@ -97,10 +97,10 @@ impl GrassPass {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &targets.color,
                 depth_slice: None,
-                resolve_target: Some(&targets.resolved),
+                resolve_target: Some(&targets.opaque),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Discard,
+                    store: wgpu::StoreOp::Store,
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {

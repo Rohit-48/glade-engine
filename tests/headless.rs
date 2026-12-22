@@ -165,6 +165,30 @@ fn bloom_spills_light_into_the_dark() {
 }
 
 #[test]
+fn every_part_of_the_lantern_shows() {
+    let style = Style::load(&asset_path("style.ron")).unwrap();
+    let mut scene = Scene::load("demo").unwrap();
+    let render =
+        |style: &Style, scene: &Scene| headless::render(style, scene, 0, 480, 270).unwrap();
+    let normal = render(&style, &scene);
+    type Edit = fn(&mut Style);
+    let edits: [(&str, Edit); 5] = [
+        ("edge", |s| s.glass.strength = 0.0),
+        ("refraction", |s| s.glass.refraction = 0.0),
+        ("highlight", |s| s.glass.highlight = 0.0),
+        ("liquid", |s| s.liquid.density = 0.0),
+        ("markings", |s| s.glow = 0.0),
+    ];
+    for (part, edit) in edits {
+        let mut changed = style.clone();
+        edit(&mut changed);
+        assert!(render(&changed, &scene) != normal, "{part}");
+    }
+    scene.lighting.liquid.y += 0.5;
+    assert!(render(&style, &scene) != normal, "level");
+}
+
+#[test]
 fn tiny_and_odd_sizes_work() {
     let style = Style::load(&asset_path("style.ron")).unwrap();
     let scene = Scene::load("demo").unwrap();

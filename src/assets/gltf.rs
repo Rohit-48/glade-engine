@@ -44,6 +44,9 @@ pub enum MaterialKind {
     Terrain,
     MossRock,
     Foliage,
+    Glass,
+    Liquid,
+    Glow,
 }
 
 impl MaterialKind {
@@ -53,8 +56,16 @@ impl MaterialKind {
             Some("terrain") => Self::Terrain,
             Some("moss_rock") => Self::MossRock,
             Some("foliage") => Self::Foliage,
+            Some("glass") => Self::Glass,
+            Some("liquid") => Self::Liquid,
+            Some("glow") => Self::Glow,
             _ => Self::Ramp,
         }
+    }
+
+    /// Solid things hide what is behind them and cast plain shadows.
+    pub fn is_solid(self) -> bool {
+        matches!(self, Self::Ramp | Self::Terrain | Self::MossRock)
     }
 
     /// What unpainted models get: terrain is grass everywhere, foliage is bright and stands still.
@@ -248,6 +259,9 @@ mod tests {
             ("terrain", MaterialKind::Terrain),
             ("moss_rock.002", MaterialKind::MossRock),
             ("foliage.petal", MaterialKind::Foliage),
+            ("glass", MaterialKind::Glass),
+            ("liquid.001", MaterialKind::Liquid),
+            ("glow", MaterialKind::Glow),
             ("wood", MaterialKind::Ramp),
         ] {
             assert_eq!(MaterialKind::from_name(name), kind);
@@ -265,7 +279,8 @@ mod tests {
     #[test]
     fn lantern_parts_are_placed_by_their_parent() {
         let model = load_model(&crate::asset_path("models/lantern.glb")).unwrap();
-        assert_eq!(model.meshes.len(), 3);
+        // Glass, liquid, markings, base and cap.
+        assert_eq!(model.meshes.len(), 5);
         let top = |mesh: &MeshData| mesh.positions.iter().map(|p| p.y).fold(f32::MIN, f32::max);
         // The cap is modelled 1 unit tall at the origin, then scaled and moved to the top.
         let highest = model.meshes.iter().map(top).fold(f32::MIN, f32::max);

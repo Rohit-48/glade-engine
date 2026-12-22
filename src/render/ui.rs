@@ -182,6 +182,23 @@ fn sections(ui: &mut egui::Ui, style: &mut Style) {
         slider(ui, "Light through", &mut foliage.through, 0.0..=1.0);
         color(ui, "Tint of that light", &mut foliage.through_color);
     });
+    section(ui, "Lantern", |ui| {
+        let glass = &mut style.glass;
+        color(ui, "Glass edge", &mut glass.edge);
+        slider(ui, "Edge strength", &mut glass.strength, 0.0..=3.0);
+        slider(ui, "Edge thinness", &mut glass.power, 0.5..=8.0);
+        slider(ui, "Refraction", &mut glass.refraction, 0.0..=1.0);
+        slider(ui, "Highlight", &mut glass.highlight, 0.0..=2.0);
+        let liquid = &mut style.liquid;
+        slider(ui, "Liquid density", &mut liquid.density, 0.0..=4.0);
+        slider(ui, "Light inside", &mut liquid.scatter, 0.0..=2.0);
+        slider(ui, "Liquid line", &mut liquid.line, 0.0..=2.0);
+        slider(ui, "Ripples", &mut liquid.ripple, 0.0..=0.1);
+        slider(ui, "Slosh speed", &mut liquid.slosh_speed, 0.2..=4.0);
+        slider(ui, "Slosh fade", &mut liquid.slosh_fade, 0.0..=1.0);
+        slider(ui, "Markings", &mut style.glow, 0.0..=10.0);
+        ui.weak("Hold F or G to tip the liquid");
+    });
     section(ui, "Wind", |ui| {
         let wind = &mut style.wind;
         slider(ui, "Direction", &mut wind.direction, 0.0..=360.0);

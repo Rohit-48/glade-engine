@@ -30,6 +30,10 @@ pub struct Style {
     pub grass: Grass,
     pub moss: Moss,
     pub foliage: Foliage,
+    pub glass: Glass,
+    pub liquid: Liquid,
+    /// Brightness of glowing markings. Above 1 is brighter than white and feeds the bloom.
+    pub glow: f32,
     pub wind: Wind,
     pub focus: Focus,
     pub bloom: Bloom,
@@ -132,6 +136,40 @@ pub struct Foliage {
     pub through: f32,
     /// Tint of that light.
     pub through_color: Color,
+}
+
+/// The lantern's glass. Its tint comes from the model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Glass {
+    /// Colour of the outline.
+    pub edge: Color,
+    /// How strong the outline is.
+    pub strength: f32,
+    /// Higher makes the outline thinner. Real glass is about 5.
+    pub power: f32,
+    /// How far the glass shifts what is behind it, in world units.
+    pub refraction: f32,
+    /// Strength of the soft reflection of the sun.
+    pub highlight: f32,
+}
+
+/// The liquid in the lantern. Its colour comes from the model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Liquid {
+    /// How quickly it swallows light. 0 is invisible.
+    pub density: f32,
+    /// How much light from the surface spreads down into it.
+    pub scatter: f32,
+    /// Strength of the bright line where it touches the glass.
+    pub line: f32,
+    /// Height of small waves, in world units.
+    pub ripple: f32,
+    /// How many times per second it sloshes back and forth.
+    pub slosh_speed: f32,
+    /// How quickly sloshing dies down: 0 never, 1 without swinging back.
+    pub slosh_fade: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

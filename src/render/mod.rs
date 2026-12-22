@@ -2,6 +2,7 @@
 
 mod foliage;
 mod frame;
+mod glass;
 mod gpu;
 mod grass;
 mod mesh;
@@ -19,6 +20,7 @@ use anyhow::{Result, anyhow};
 use crate::{camera::Frustum, scene::Scene, sim::Snapshot, style::Style};
 use foliage::FoliagePass;
 use frame::Frame;
+use glass::GlassPass;
 use gpu::Gpu;
 use grass::{GrassPass, View};
 use opaque::OpaquePass;
@@ -47,6 +49,7 @@ pub struct Renderer {
     opaque: OpaquePass,
     foliage: FoliagePass,
     grass: GrassPass,
+    glass: GlassPass,
     post: PostPasses,
     scene: Option<GpuScene>,
     targets: Option<Targets>,
@@ -59,7 +62,10 @@ struct Targets {
     size: (u32, u32),
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
-    /// `color` with its samples averaged.
+    /// `color` with its samples averaged, before the lantern is drawn.
+    opaque: wgpu::TextureView,
+    behind_glass: wgpu::BindGroup,
+    /// The same with the lantern.
     resolved: wgpu::TextureView,
     post: PostTargets,
 }
@@ -87,6 +93,12 @@ impl Renderer {
             &opaque.light_layout,
             SCENE_FORMAT,
         )?;
+        let glass = GlassPass::new(
+            &gpu.device,
+            &frame.layout,
+            &opaque.light_layout,
+            &opaque.material_layout,
+        )?;
         let post = PostPasses::new(&gpu.device, output_format)?;
         Ok(Self {
             gpu,
@@ -95,6 +107,7 @@ impl Renderer {
             opaque,
             foliage,
             grass,
+            glass,
             post,
             scene: None,
             targets: None,
@@ -121,6 +134,7 @@ impl Renderer {
             self.opaque.reload_shader(device),
             self.foliage.reload_shader(device),
             self.grass.reload_shader(device),
+            self.glass.reload_shader(device),
             self.post.reload_shaders(device),
         ]
         .into_iter()
@@ -144,7 +158,7 @@ impl Renderer {
     ) {
         let targets = match self.targets.take() {
             Some(targets) if targets.size == size => targets,
-            _ => Targets::new(&self.gpu.device, size, &self.post),
+            _ => Targets::new(&self.gpu.device, size, &self.glass, &self.post),
         };
         let aspect = size.0 as f32 / size.1 as f32;
         let time = |pass| self.timer.as_ref().and_then(|timer| timer.writes(pass));
@@ -182,6 +196,8 @@ impl Renderer {
             &view,
             time("grass"),
         );
+        self.glass
+            .draw(encoder, &targets, frame, self.scene.as_ref(), time("glass"));
         self.post.draw(
             &self.gpu.queue,
             encoder,
@@ -199,7 +215,7 @@ impl Renderer {
 }
 
 impl Targets {
-    fn new(device: &wgpu::Device, size: (u32, u32), post: &PostPasses) -> Self {
+    fn new(device: &wgpu::Device, size: (u32, u32), glass: &GlassPass, post: &PostPasses) -> Self {
         let texture = |label, format, sample_count| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -220,11 +236,14 @@ impl Targets {
                 .create_view(&Default::default())
         };
         let depth = texture("scene depth", DEPTH_FORMAT, MULTISAMPLE.count);
+        let opaque = texture("scene without glass", SCENE_FORMAT, 1);
         let resolved = texture("scene", SCENE_FORMAT, 1);
         Self {
             size,
             color: texture("scene samples", SCENE_FORMAT, MULTISAMPLE.count),
             post: post.targets(device, size, &resolved, &depth),
+            behind_glass: glass.read_behind(device, &opaque),
+            opaque,
             depth,
             resolved,
         }

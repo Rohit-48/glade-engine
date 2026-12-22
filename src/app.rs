@@ -126,7 +126,7 @@ impl App {
         let elapsed = now - self.last_frame;
         self.last_frame = now;
         for _ in 0..self.clock.advance(elapsed.as_secs_f64()) {
-            self.sim.step(&mut self.input, self.style.focus.speed);
+            self.sim.step(&mut self.input, &self.style);
         }
         let snapshot = self.sim.snapshot(self.clock.alpha());
         let actions = running.renderer.render(&mut self.style, &snapshot)?;

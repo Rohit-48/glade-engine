@@ -63,6 +63,19 @@ struct FrameUniform {
     foliage_sway: f32,
     through_color: [f32; 3],
     through: f32,
+    liquid_surface: Vec3,
+    liquid_density: f32,
+    liquid_normal: Vec3,
+    liquid_line: f32,
+    glass_edge: [f32; 3],
+    glass_power: f32,
+    glass_strength: f32,
+    glass_highlight: f32,
+    refraction: f32,
+    liquid_ripple: f32,
+    glow: f32,
+    liquid_scatter: f32,
+    padding: [f32; 2],
     ramp: [[f32; 4]; RAMP_SIZE],
 }
 
@@ -73,7 +86,7 @@ impl FrameUniform {
         let shadow_width = shadow.radius * 2.0;
         let pool = PoolCone::new(&lighting.pool, sun);
         let (grass, moss, wind) = (&style.grass, &style.moss, &style.wind);
-        let foliage = &style.foliage;
+        let (foliage, glass, liquid) = (&style.foliage, &style.glass, &style.liquid);
         let (wind_x, wind_z) = wind.direction.to_radians().sin_cos();
         Self {
             view_proj: snapshot.camera.view_proj(aspect).to_cols_array_2d(),
@@ -121,6 +134,19 @@ impl FrameUniform {
             foliage_sway: foliage.sway,
             through_color: foliage.through_color.0,
             through: foliage.through,
+            liquid_surface: lighting.liquid,
+            liquid_density: liquid.density,
+            liquid_normal: Vec3::new(-snapshot.slosh.x, 1.0, -snapshot.slosh.y).normalize(),
+            liquid_line: liquid.line,
+            glass_edge: glass.edge.0,
+            glass_power: glass.power,
+            glass_strength: glass.strength,
+            glass_highlight: glass.highlight,
+            refraction: glass.refraction,
+            liquid_ripple: liquid.ripple,
+            glow: style.glow,
+            liquid_scatter: liquid.scatter,
+            padding: [0.0; 2],
             ramp: bake_ramp::<RAMP_SIZE>(&style.ramp).map(|[r, g, b]| [r, g, b, 1.0]),
         }
     }

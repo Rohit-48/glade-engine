@@ -65,7 +65,7 @@ impl Meadow {
                 let (density, moss) = match model.materials[mesh.material].kind {
                     MaterialKind::Terrain => (scene.growth.grass_per_unit, false),
                     MaterialKind::MossRock => (scene.growth.moss_per_unit, true),
-                    MaterialKind::Ramp | MaterialKind::Foliage => continue,
+                    _ => continue,
                 };
                 scatter(
                     mesh,
@@ -122,12 +122,21 @@ impl Cover {
                 if matches!(kind, MaterialKind::Terrain | MaterialKind::Foliage) {
                     continue;
                 }
+                // A blade that leans into a rock disappears in it, but inside glass it would show.
+                let margin = if kind == MaterialKind::Glass {
+                    0.35
+                } else {
+                    0.0
+                };
                 for corners in mesh.indices.as_chunks::<3>().0 {
-                    cover.add(corners.map(|index| {
-                        object
-                            .transform
-                            .transform_point3(mesh.positions[index as usize])
-                    }));
+                    cover.add(
+                        margin,
+                        corners.map(|index| {
+                            object
+                                .transform
+                                .transform_point3(mesh.positions[index as usize])
+                        }),
+                    );
                 }
             }
         }
@@ -140,11 +149,11 @@ impl Cover {
     }
 
     /// Marks every cell the triangle's bounds touch. That is a little too much, which leaves a
-    /// small gap around objects.
-    fn add(&mut self, corners: [Vec3; 3]) {
+    /// small gap around objects. The margin widens it.
+    fn add(&mut self, margin: f32, corners: [Vec3; 3]) {
         let [a, b, c] = corners;
         let (min, max) = (a.min(b).min(c), a.max(b).max(c));
-        let ((x0, z0), (x1, z1)) = (Self::cell(min), Self::cell(max));
+        let ((x0, z0), (x1, z1)) = (Self::cell(min - margin), Self::cell(max + margin));
         for x in x0..=x1 {
             for z in z0..=z1 {
                 let lowest = self.0.entry((x, z)).or_insert(f32::INFINITY);
@@ -291,7 +300,7 @@ mod tests {
     fn no_grass_underneath_low_objects() {
         let triangle = |y| [(0.0, 0.0), (2.0, 0.0), (0.0, 2.0)].map(|(x, z)| Vec3::new(x, y, z));
         let mut cover = Cover(HashMap::new());
-        cover.add(triangle(1.0));
+        cover.add(0.0, triangle(1.0));
         assert!(cover.hides(Vec3::new(0.5, 0.0, 0.5)));
         assert!(!cover.hides(Vec3::new(3.0, 0.0, 0.5)), "beside it");
         assert!(!cover.hides(Vec3::new(0.5, -5.0, 0.5)), "far below it");

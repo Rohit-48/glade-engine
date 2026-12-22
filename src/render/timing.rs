@@ -5,11 +5,12 @@ use anyhow::{Result, ensure};
 use super::gpu::Gpu;
 
 /// Every timed pass, in drawing order.
-pub const PASSES: [&str; 7] = [
+pub const PASSES: [&str; 8] = [
     "shadow",
     "opaque",
     "foliage",
     "grass",
+    "glass",
     "dof",
     "bloom",
     "composite",

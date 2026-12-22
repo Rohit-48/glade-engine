@@ -15,6 +15,8 @@
     shadow_area: (center: (0.0, 0.0, -1.0), radius: 14.0),
     // Blades per square unit. Planting more costs GPU time.
     growth: (grass_per_unit: 70.0, moss_per_unit: 350.0),
+    // How full the lantern is, from 0 to 1.
+    liquid_level: 0.42,
     layout: "layout.glb",
     prefabs: {
         "terrain": (model: "terrain.glb"),

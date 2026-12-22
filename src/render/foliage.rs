@@ -3,6 +3,7 @@
 use anyhow::Result;
 
 use super::{DEPTH_FORMAT, MULTISAMPLE, Targets, mesh::vertex_layouts, scene::GpuScene, shader};
+use crate::assets::gltf::MaterialKind;
 
 const SHADER: &str = "foliage.wgsl";
 
@@ -75,7 +76,7 @@ impl FoliagePass {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, frame, &[]);
             pass.set_bind_group(1, &scene.light_group, &[]);
-            scene.draw_foliage(&mut pass);
+            scene.draw_kind(&mut pass, MaterialKind::Foliage);
         }
     }
 }
