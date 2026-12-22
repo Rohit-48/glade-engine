@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 3 done, waiting for review. Next: milestone 4.**
+**Status: milestone 4 done, waiting for review. Next: milestone 5.**
 
 ## 1. Decisions
 
@@ -259,7 +259,7 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 
 | Needed for | Asset | Guide |
 |---|---|---|
-| M4 | `terrain.glb` | 40 x 40 units, up to 20k tris. Vertex colour R = grass density, G = moss, B = path. |
+| M4 | `terrain.glb` | 40 x 40 units, up to 20k tris. Vertex colour R = grass density, G = moss on bare ground. Without vertex colours, grass grows everywhere. |
 | M4 | `rock_a`, `rock_b`, `rock_c` | Up to 2k tris, big rounded boulders, 3 to 6 units wide, smooth shaded, no baked moss |
 | M4 | `layout.glb` | Empties only, named after prefabs |
 | M5 | `flower_a`, `flower_b`, `flower_c` | One tall, one low cluster, one tiny white. Up to 300 tris each. Vertex colour R = sway (0 at root), G = gradient. |
@@ -268,7 +268,7 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 | M9 | `creature.glb` | Up to 8k tris, 40 bones, 4 weights per vertex. Clips `idle`, `walk`, `interact`. |
 | M10 | Audio | Ambience, footsteps, lantern. Synthesised placeholders until you choose. |
 
-Export rules: glTF binary, +Y up, scale and rotation applied, modifiers applied, 1 Blender metre = 1 unit (one creature length),
+Export rules: glTF binary, active vertex colour layer included, +Y up, scale and rotation applied, modifiers applied, 1 Blender metre = 1 unit (one creature length),
 origin at the base. Collision meshes start with `col_`. Material names will choose the shader
 (from milestone 3); colour and texture come from the glTF material. Your own designs, please: the reference's creature is a red
 frilled caterpillar and its device is a white-capped measuring cylinder with a scale, a pointer,
@@ -360,3 +360,28 @@ What makes the look, most important first:
   - Known: the light pool is brighter than white in places and clips until the tonemap in
     milestone 6. A shader error inside `common.wgsl` is reported with a line number past the end of
     the file that includes it.
+- 22 Dec 2026: **Milestone 4 done.**
+  - Checked: fmt, clippy, 45 tests. While running: edits to the sun and the scene showed up live, a
+    broken grass shader and a broken style were logged and the old versions kept, closed with no
+    wgpu errors. The new sliders have not been dragged with a real mouse.
+  - GPU time at 1920x1080 on the RTX 3050, median of 300 frames, from `--timings`:
+
+    | View | Shadow | Opaque | Grass | Total |
+    |---|---|---|---|---|
+    | Demo camera | 0.07 ms | 0.44 ms | 0.73 ms | 1.26 ms |
+    | Camera down in the grass | 0.07 ms | 0.37 ms | 1.00 ms | 1.46 ms |
+
+    The panel is not included. The budget for these passes was 6.5 ms.
+  - Planted: about 142,000 blades, of which the style shows 75%. The camera sees part of them.
+  - Changed from the plan: no painted paths, because the demo has none. Grass is left out
+    underneath objects automatically, so rocks can move without repainting the terrain. Moss tufts
+    grow on the rocks themselves, and their size follows the moss sliders.
+  - Found by the tests: Blender exports only the active vertex colour layer, so the first terrain
+    had no paint at all. Fixed in `placeholders.py`.
+  - Screenshot: `docs/shots/m04.png`. Brightness: median 44 (reference 48), 95th percentile 149
+    (166), 99th percentile 194 (199).
+  - Biggest gaps to the reference: an empty dark background and no leafy frame; no flowers, so
+    green is almost the only colour; everything is equally sharp, with no depth of field or bloom.
+    Milestones 5 and 6 cover these.
+  - Known: grass casts no shadows, as planned, and the canopy shadow on the rock has a hard
+    straight edge that comes from the placeholder leaf mask.

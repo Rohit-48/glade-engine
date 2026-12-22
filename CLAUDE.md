@@ -9,6 +9,7 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 
 - `cargo run` (WASD, Q/E and right mouse drag to fly)
 - `cargo run -- --scene demo --frame 120 --shot out.png`
+- `cargo run -- --timings` prints the median GPU time per pass
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
 - `cargo test`
@@ -27,6 +28,9 @@ overwrites a file, because the user replaces placeholders with finished models.
   The F1 panel rewrites that file, so document values in `src/style.rs`. Hex colours convert to linear on load.
 - Scene shaders start with `#include "common.wgsl"`. Its `Frame` must match `FrameUniform` in
   `src/render/frame.rs`. Where light falls is in the scene file, how it looks is in the style.
+- `kept_share` and `SHRINK` in `src/render/grass.rs` must match `grass.wgsl`, and `Blade` in
+  `src/grass.rs` must match the shader's `Blade`.
+- A new pass also goes into `PASSES` in `src/render/timing.rs`.
 - Lighting is linear HDR. Tonemap once, at the end.
 - Everything in `assets/` reloads while running. A failed reload logs and keeps the old version.
 - Test the window as well as headless mode: the panel only exists there.

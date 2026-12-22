@@ -1,0 +1,103 @@
+//! Measures how long the GPU spends on each pass.
+
+use anyhow::{Result, ensure};
+
+use super::gpu::Gpu;
+
+/// Every timed pass, in drawing order.
+pub const PASSES: [&str; 3] = ["shadow", "opaque", "grass"];
+
+/// Records a timestamp at the start and end of each pass, for a fixed number of frames.
+pub struct Timer {
+    queries: wgpu::QuerySet,
+    warm_up: u32,
+    frames: u32,
+    frame: u32,
+}
+
+impl Timer {
+    /// Ignores the first `warm_up` frames, because a GPU at rest runs at a low clock speed.
+    pub fn new(gpu: &Gpu, warm_up: u32, frames: u32) -> Result<Self> {
+        ensure!(
+            gpu.device
+                .features()
+                .contains(wgpu::Features::TIMESTAMP_QUERY),
+            "this GPU cannot measure time"
+        );
+        Ok(Self {
+            queries: gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("pass times"),
+                ty: wgpu::QueryType::Timestamp,
+                count: frames * PASSES.len() as u32 * 2,
+            }),
+            warm_up,
+            frames,
+            frame: 0,
+        })
+    }
+
+    pub(super) fn writes(&self, pass: &str) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        let frame = self.frame.checked_sub(self.warm_up)?;
+        if frame >= self.frames {
+            return None;
+        }
+        let pass = PASSES.iter().position(|name| *name == pass)? as u32;
+        let first = (frame * PASSES.len() as u32 + pass) * 2;
+        Some(wgpu::RenderPassTimestampWrites {
+            query_set: &self.queries,
+            beginning_of_pass_write_index: Some(first),
+            end_of_pass_write_index: Some(first + 1),
+        })
+    }
+
+    pub(super) fn end_frame(&mut self) {
+        self.frame += 1;
+    }
+
+    /// Median milliseconds per pass, and of whole frames. Call after all frames are submitted.
+    pub fn read(&self, gpu: &Gpu) -> Result<([f32; PASSES.len()], f32)> {
+        ensure!(
+            self.frame >= self.warm_up + self.frames,
+            "not all frames were drawn"
+        );
+        let count = self.frames * PASSES.len() as u32 * 2;
+        let size = u64::from(count) * size_of::<u64>() as u64;
+        let buffer = |usage| {
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("pass times"),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let resolved = buffer(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC);
+        let readable = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.resolve_query_set(&self.queries, 0..count, &resolved, 0);
+        encoder.copy_buffer_to_buffer(&resolved, 0, &readable, 0, size);
+        gpu.queue.submit([encoder.finish()]);
+        let bytes = gpu.read_buffer(&readable)?;
+        let ticks: &[u64] = bytemuck::cast_slice(&bytes);
+
+        let to_ms = gpu.queue.get_timestamp_period() / 1_000_000.0;
+        let frames: Vec<_> = ticks.as_chunks::<{ PASSES.len() * 2 }>().0.iter().collect();
+        let time = |first: usize, last: usize| {
+            median(
+                frames
+                    .iter()
+                    .map(|frame| frame[last].saturating_sub(frame[first]) as f32 * to_ms)
+                    .collect(),
+            )
+        };
+        Ok((
+            std::array::from_fn(|pass| time(pass * 2, pass * 2 + 1)),
+            time(0, PASSES.len() * 2 - 1),
+        ))
+    }
+}
+
+/// One slow frame moves an average but not the median.
+fn median(mut values: Vec<f32>) -> f32 {
+    values.sort_by(f32::total_cmp);
+    values[values.len() / 2]
+}

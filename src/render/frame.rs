@@ -39,7 +39,27 @@ struct FrameUniform {
     pool_up: Vec3,
     pool_glow: f32,
     pool_forward: Vec3,
-    padding: f32,
+    time: f32,
+    moss_root: [f32; 3],
+    moss_coverage: f32,
+    moss_tip: [f32; 3],
+    moss_softness: f32,
+    grass_root: [f32; 3],
+    grass_height: f32,
+    grass_tip: [f32; 3],
+    grass_width: f32,
+    grass_pale: [f32; 3],
+    grass_bend: f32,
+    wind_direction: [f32; 2],
+    wind_strength: f32,
+    wind_speed: f32,
+    gust_size: f32,
+    fade_start: f32,
+    fade_end: f32,
+    grass_amount: f32,
+    tuft_height: f32,
+    grass_gradient: f32,
+    padding: [f32; 2],
     ramp: [[f32; 4]; RAMP_SIZE],
 }
 
@@ -49,6 +69,8 @@ impl FrameUniform {
         let shadow = &lighting.shadow_area;
         let shadow_width = shadow.radius * 2.0;
         let pool = PoolCone::new(&lighting.pool, sun);
+        let (grass, moss, wind) = (&style.grass, &style.moss, &style.wind);
+        let (wind_x, wind_z) = wind.direction.to_radians().sin_cos();
         Self {
             view_proj: snapshot.camera.view_proj(aspect).to_cols_array_2d(),
             shadow_proj: shadow_proj(shadow, sun).to_cols_array_2d(),
@@ -71,7 +93,27 @@ impl FrameUniform {
             pool_up: pool.up,
             pool_glow: style.pool.glow,
             pool_forward: pool.forward,
-            padding: 0.0,
+            time: snapshot.time,
+            moss_root: moss.root.0,
+            moss_coverage: moss.coverage,
+            moss_tip: moss.tip.0,
+            moss_softness: moss.softness.max(0.001),
+            grass_root: grass.root.0,
+            grass_height: grass.height,
+            grass_tip: grass.tip.0,
+            grass_width: grass.width,
+            grass_pale: grass.pale.0,
+            grass_bend: grass.bend,
+            wind_direction: [wind_x, wind_z],
+            wind_strength: wind.strength,
+            wind_speed: wind.speed,
+            gust_size: wind.gust_size.max(0.1),
+            fade_start: grass.fade_start,
+            fade_end: grass.fade_end.max(grass.fade_start + 0.001),
+            grass_amount: grass.amount,
+            tuft_height: moss.height,
+            grass_gradient: grass.gradient.max(0.01),
+            padding: [0.0; 2],
             ramp: bake_ramp::<RAMP_SIZE>(&style.ramp).map(|[r, g, b]| [r, g, b, 1.0]),
         }
     }

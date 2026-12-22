@@ -12,6 +12,7 @@ struct Vertex {
     position: Vec3,
     normal: Vec3,
     uv: Vec2,
+    paint: Vec3,
 }
 
 /// Per-object data. Every object is drawn as an instance, even when there is only one.
@@ -31,8 +32,8 @@ impl Instance {
     }
 }
 
-const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 10 => Float32x3];
 const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
     3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
     7 => Float32x3, 8 => Float32x3, 9 => Float32x3
@@ -66,10 +67,12 @@ impl Mesh {
             .iter()
             .zip(&data.normals)
             .zip(&data.uvs)
-            .map(|((&position, &normal), &uv)| Vertex {
+            .zip(&data.colors)
+            .map(|(((&position, &normal), &uv), &paint)| Vertex {
                 position,
                 normal,
                 uv,
+                paint,
             })
             .collect();
         let buffer = |label, contents, usage| {

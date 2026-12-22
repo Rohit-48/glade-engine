@@ -20,6 +20,8 @@ pub struct MeshData {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
     pub uvs: Vec<Vec2>,
+    /// Painted values. On terrain, red is grass density and green is moss.
+    pub colors: Vec<Vec3>,
     pub indices: Vec<u32>,
     /// Index into `Model::materials`.
     pub material: usize,
@@ -31,6 +33,26 @@ pub struct MaterialData {
     pub color: [f32; 3],
     /// Index into `Model::images`.
     pub image: Option<usize>,
+    pub kind: MaterialKind,
+}
+
+/// Which shading a material gets. The material's name in Blender decides.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MaterialKind {
+    Ramp,
+    Terrain,
+    MossRock,
+}
+
+impl MaterialKind {
+    fn from_name(name: &str) -> Self {
+        // Blender adds .001 to repeated names.
+        match name.split('.').next() {
+            Some("terrain") => Self::Terrain,
+            Some("moss_rock") => Self::MossRock,
+            _ => Self::Ramp,
+        }
+    }
 }
 
 /// A named point in a layout file.
@@ -61,6 +83,7 @@ fn read_model(path: &Path) -> Result<Model> {
                 image: pbr
                     .base_color_texture()
                     .map(|info| info.texture().source().index()),
+                kind: MaterialKind::from_name(material.name().unwrap_or_default()),
             }
         })
         .collect();
@@ -69,6 +92,7 @@ fn read_model(path: &Path) -> Result<Model> {
     materials.push(MaterialData {
         color: [1.0; 3],
         image: None,
+        kind: MaterialKind::Ramp,
     });
 
     let mut meshes = Vec::new();
@@ -96,6 +120,11 @@ fn read_model(path: &Path) -> Result<Model> {
                 Some(uvs) => uvs.into_f32().map(Vec2::from).collect(),
                 None => vec![Vec2::ZERO; positions.len()],
             };
+            let colors = match reader.read_colors(0) {
+                Some(colors) => colors.into_rgb_f32().map(Vec3::from).collect(),
+                // Unpainted terrain is grass everywhere, without moss.
+                None => vec![Vec3::X; positions.len()],
+            };
             let mut indices: Vec<u32> = match reader.read_indices() {
                 Some(indices) => indices.into_u32().collect(),
                 None => (0..positions.len() as u32).collect(),
@@ -110,6 +139,7 @@ fn read_model(path: &Path) -> Result<Model> {
                 positions,
                 normals,
                 uvs,
+                colors,
                 indices,
                 material: primitive.material().index().unwrap_or(default_material),
             });
@@ -199,6 +229,25 @@ mod tests {
         assert_eq!(normal.dot(along), 0.0);
         let turned = normal_matrix(squash) * normal;
         assert!(turned.dot(squash.transform_vector3(along)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn material_names_choose_the_shading() {
+        for (name, kind) in [
+            ("terrain", MaterialKind::Terrain),
+            ("moss_rock.002", MaterialKind::MossRock),
+            ("wood", MaterialKind::Ramp),
+        ] {
+            assert_eq!(MaterialKind::from_name(name), kind);
+        }
+    }
+
+    #[test]
+    fn terrain_has_painted_grass_density() {
+        let model = load_model(&crate::asset_path("models/terrain.glb")).unwrap();
+        let density = model.meshes[0].colors.iter().map(|c| c.x);
+        assert!(density.clone().fold(f32::MAX, f32::min) < 0.8);
+        assert!(density.fold(0.0, f32::max) > 0.9);
     }
 
     #[test]

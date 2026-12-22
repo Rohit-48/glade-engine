@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
 pub struct Gpu {
     pub instance: wgpu::Instance,
@@ -50,6 +50,8 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("glade"),
+                // Only used to measure, so a GPU without it still works.
+                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
                 ..Default::default()
             })
             .await
@@ -70,6 +72,20 @@ impl Gpu {
             queue,
             errors,
         })
+    }
+
+    /// Waits for the GPU and copies a mappable buffer back. Fails if any wgpu error was logged.
+    pub fn read_buffer(&self, buffer: &wgpu::Buffer) -> Result<Vec<u8>> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            // The receiver is only gone if we already failed.
+            let _ = sender.send(result);
+        });
+        self.device.poll(wgpu::PollType::wait_indefinitely())?;
+        let errors = self.error_count();
+        ensure!(errors == 0, "{errors} wgpu error(s), see the log above");
+        receiver.recv()??;
+        Ok(buffer.get_mapped_range(..)?.to_vec())
     }
 
     pub fn error_count(&self) -> usize {

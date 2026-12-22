@@ -1,7 +1,7 @@
 //! Camera maths and the development fly camera.
 
 use glam::{
-    Mat4, Vec3,
+    Mat4, Vec3, Vec4,
     camera::rh::{proj::directx, view},
 };
 use winit::keyboard::KeyCode;
@@ -77,9 +77,45 @@ impl Camera {
     }
 }
 
+/// The part of the world a camera can see. There is no far plane, because depth is infinite.
+pub struct Frustum([Vec4; 5]);
+
+impl Frustum {
+    pub fn new(view_proj: Mat4) -> Self {
+        // A point is visible if -w <= x <= w, and so on. Each of these is a plane in world space
+        // whose numbers can be read straight from the rows of the matrix.
+        let [x, y, z, w] = [0, 1, 2, 3].map(|row| view_proj.row(row));
+        Self([w + x, w - x, w + y, w - y, w - z])
+    }
+
+    /// False only if the box is completely outside.
+    pub fn sees_box(&self, min: Vec3, max: Vec3) -> bool {
+        self.0.iter().all(|plane| {
+            // If even the corner furthest along the plane's direction is behind it, all are.
+            let corner = Vec3::select(plane.truncate().cmpge(Vec3::ZERO), max, min);
+            plane.dot(corner.extend(1.0)) >= 0.0
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frustum_keeps_visible_boxes_only() {
+        // Looks along -Z from (1, 2, 3).
+        let frustum = Frustum::new(CAMERA.view_proj(1.5));
+        let sees = |center: Vec3, size| frustum.sees_box(center - size, center + size);
+        let ahead = CAMERA.position - Vec3::Z * 10.0;
+        assert!(sees(ahead, Vec3::ONE));
+        assert!(!sees(CAMERA.position + Vec3::Z * 10.0, Vec3::ONE), "behind");
+        for side in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y] {
+            assert!(!sees(ahead + side * 30.0, Vec3::ONE), "{side}");
+            assert!(sees(ahead + side * 30.0, Vec3::ONE * 28.0), "reaches in");
+        }
+        assert!(sees(CAMERA.position, Vec3::ONE * 100.0), "camera inside");
+    }
 
     const CAMERA: Camera = Camera {
         position: Vec3::new(1.0, 2.0, 3.0),

@@ -3,7 +3,7 @@ use std::{path::PathBuf, process::ExitCode};
 use anyhow::{Context, Result, bail, ensure};
 use glade::{asset_path, headless, scene::Scene, style::Style};
 
-const USAGE: &str = "usage: glade [--scene demo] [--shot out.png [--frame 120]]";
+const USAGE: &str = "usage: glade [--scene demo] [--shot out.png] [--timings] [--frame 120]";
 const SHOT_SIZE: (u32, u32) = (1920, 1080);
 
 #[derive(Debug, PartialEq)]
@@ -12,6 +12,8 @@ struct Args {
     frame: u32,
     /// When set, render one picture here instead of opening a window.
     shot: Option<PathBuf>,
+    /// Print the GPU time of each pass instead of opening a window.
+    timings: bool,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
@@ -19,6 +21,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
         scene: "demo".into(),
         frame: 120,
         shot: None,
+        timings: false,
     };
     let mut frame_given = false;
     let mut args = args.into_iter();
@@ -31,28 +34,35 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
                 frame_given = true;
             }
             "--shot" => parsed.shot = Some(value()?.into()),
+            "--timings" => parsed.timings = true,
             _ => bail!("unknown option {flag}\n{USAGE}"),
         }
     }
     ensure!(
-        parsed.shot.is_some() || !frame_given,
-        "--frame only works together with --shot"
+        parsed.shot.is_some() || parsed.timings || !frame_given,
+        "--frame only works together with --shot or --timings"
     );
     Ok(parsed)
 }
 
 fn run() -> Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
-    let Some(path) = args.shot else {
+    if args.shot.is_none() && !args.timings {
         return glade::app::run(&args.scene);
-    };
+    }
     let style = Style::load(&asset_path("style.ron"))?;
     let scene = Scene::load(&args.scene)?;
     let (width, height) = SHOT_SIZE;
-    headless::render(&style, &scene, args.frame, width, height)?
-        .save(&path)
-        .with_context(|| format!("could not write {}", path.display()))?;
-    log::info!("wrote frame {} to {}", args.frame, path.display());
+    if let Some(path) = args.shot {
+        headless::render(&style, &scene, args.frame, width, height)?
+            .save(&path)
+            .with_context(|| format!("could not write {}", path.display()))?;
+        log::info!("wrote frame {} to {}", args.frame, path.display());
+    }
+    if args.timings {
+        let report = headless::timings(&style, &scene, args.frame, width, height)?;
+        println!("{report}");
+    }
     Ok(())
 }
 
@@ -86,6 +96,7 @@ mod tests {
         assert_eq!(args.frame, 7);
         assert_eq!(args.shot, Some("out.png".into()));
         assert_eq!(parse("").unwrap().shot, None);
+        assert!(parse("--timings --frame 3").unwrap().timings);
     }
 
     #[test]

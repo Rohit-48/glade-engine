@@ -4,6 +4,7 @@ pub mod app;
 pub mod assets;
 pub mod camera;
 pub mod color;
+pub mod grass;
 pub mod headless;
 pub mod input;
 pub mod reload;

@@ -119,6 +119,17 @@ fn show_window(context: &egui::Context, style: &mut Style, actions: &mut Actions
 }
 
 fn panel(ui: &mut egui::Ui, style: &mut Style, actions: &mut Actions) {
+    // Stays in reach however far the sections below are scrolled.
+    ui.horizontal(|ui| {
+        // egui may build the panel twice in one frame, so a click must not be overwritten.
+        actions.save_style |= ui.button("Save style").clicked();
+        ui.weak("F1 hides this panel");
+    });
+    ui.separator();
+    egui::ScrollArea::vertical().show(ui, |ui| sections(ui, style));
+}
+
+fn sections(ui: &mut egui::Ui, style: &mut Style) {
     section(ui, "Ramp", |ui| ramp(ui, &mut style.ramp));
     section(ui, "Sun", |ui| {
         let sun = &mut style.sun;
@@ -142,15 +153,41 @@ fn panel(ui: &mut egui::Ui, style: &mut Style, actions: &mut Actions) {
         slider(ui, "Density", &mut fog.density, 0.0..=0.3);
         slider(ui, "Height falloff", &mut fog.falloff, 0.0..=1.0);
     });
-    ui.separator();
-    // egui may build the panel twice in one frame, so a click must not be overwritten.
-    actions.save_style |= ui.button("Save style").clicked();
-    ui.weak("F1 hides this panel");
+    section(ui, "Grass", |ui| {
+        let grass = &mut style.grass;
+        color(ui, "Root", &mut grass.root);
+        color(ui, "Tip", &mut grass.tip);
+        color(ui, "Tall blades", &mut grass.pale);
+        slider(ui, "Dark roots", &mut grass.gradient, 0.2..=4.0);
+        slider(ui, "Amount", &mut grass.amount, 0.0..=1.0);
+        slider(ui, "Height", &mut grass.height, 0.1..=2.0);
+        slider(ui, "Width", &mut grass.width, 0.01..=0.3);
+        slider(ui, "Bend", &mut grass.bend, 0.0..=2.0);
+        slider(ui, "Thins from", &mut grass.fade_start, 0.0..=60.0);
+        slider(ui, "Gone at", &mut grass.fade_end, 1.0..=80.0);
+        slider(ui, "Full detail to", &mut grass.detail_distance, 0.0..=60.0);
+    });
+    section(ui, "Moss", |ui| {
+        let moss = &mut style.moss;
+        color(ui, "Root", &mut moss.root);
+        color(ui, "Tip", &mut moss.tip);
+        slider(ui, "Coverage", &mut moss.coverage, 0.0..=1.0);
+        slider(ui, "Edge softness", &mut moss.softness, 0.0..=0.5);
+        slider(ui, "Height", &mut moss.height, 0.0..=0.4);
+    });
+    section(ui, "Wind", |ui| {
+        let wind = &mut style.wind;
+        slider(ui, "Direction", &mut wind.direction, 0.0..=360.0);
+        slider(ui, "Strength", &mut wind.strength, 0.0..=1.5);
+        slider(ui, "Speed", &mut wind.speed, 0.0..=8.0);
+        slider(ui, "Gust size", &mut wind.gust_size, 1.0..=20.0);
+    });
 }
 
 fn section(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
     egui::CollapsingHeader::new(title)
-        .default_open(true)
+        // Tests open every section, because a closed one builds none of its sliders.
+        .open(cfg!(test).then_some(true))
         .show(ui, contents);
 }
 

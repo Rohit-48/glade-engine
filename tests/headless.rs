@@ -45,3 +45,18 @@ fn light_pool_brightens_the_picture() {
     style.pool.glow = 0.0;
     assert!(with_pool > brightness(&style));
 }
+
+#[test]
+fn wind_moves_the_grass() {
+    assert!(render(0) != render(120));
+}
+
+#[test]
+fn every_pass_is_timed() {
+    let style = Style::load(&asset_path("style.ron")).unwrap();
+    let scene = Scene::load("demo").unwrap();
+    let report = headless::timings(&style, &scene, 0, 320, 180).unwrap();
+    for name in ["shadow", "opaque", "grass", "total"] {
+        assert!(report.contains(name), "{report}");
+    }
+}

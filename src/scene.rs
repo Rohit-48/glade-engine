@@ -23,9 +23,19 @@ struct SceneFile {
     /// File in `assets/textures`.
     leaf_mask: String,
     shadow_area: Area,
+    growth: Growth,
     /// File in `assets/models` with one empty per object.
     layout: String,
     prefabs: BTreeMap<String, Prefab>,
+}
+
+/// How many blades are planted. The style can only show fewer of them, not more.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Growth {
+    /// Blades per square unit where the terrain is painted with full density.
+    pub grass_per_unit: f32,
+    pub moss_per_unit: f32,
 }
 
 /// A sphere in world space.
@@ -55,6 +65,7 @@ struct Prefab {
 pub struct Scene {
     pub camera: Camera,
     pub lighting: Lighting,
+    pub growth: Growth,
     pub leaf_mask: Mask,
     pub models: Vec<Model>,
     pub objects: Vec<Object>,
@@ -109,6 +120,7 @@ impl Scene {
                 pool: file.light_pool,
                 shadow_area: file.shadow_area,
             },
+            growth: file.growth,
             leaf_mask: Mask::load(&asset_path("textures").join(&file.leaf_mask))?,
             models,
             objects,

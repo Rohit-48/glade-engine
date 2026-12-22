@@ -63,6 +63,10 @@ def mesh_object(name, bm, mat, parent=None):
         face.smooth = True
     bm.to_mesh(mesh)
     bm.free()
+    if mesh.color_attributes:
+        # Only the active colour layer is exported.
+        mesh.color_attributes.active_color_index = 0
+        mesh.color_attributes.render_color_index = 0
     mesh.materials.append(mat)
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
@@ -70,12 +74,22 @@ def mesh_object(name, bm, mat, parent=None):
     return obj
 
 
+def paint_ground(x, y):
+    """Vertex colour of the terrain. Red is grass density, green is moss."""
+    patches = noise.noise(Vector((x * 0.35, y * 0.35, 9.0)))
+    grass = min(1.0, max(0.0, 0.95 + 0.5 * patches))
+    moss = min(1.0, max(0.0, 0.3 - 1.2 * patches))
+    return (grass, moss, 0.0, 1.0)
+
+
 def terrain():
     bm = bmesh.new()
+    paint = bm.verts.layers.float_color.new("Color")
     uv_layer = bm.loops.layers.uv.new("UVMap")
-    bmesh.ops.create_grid(bm, x_segments=80, y_segments=80, size=20)
+    bmesh.ops.create_grid(bm, x_segments=100, y_segments=100, size=20)
     for vertex in bm.verts:
         vertex.co.z = ground_height(vertex.co.x, vertex.co.y)
+        vertex[paint] = paint_ground(vertex.co.x, vertex.co.y)
     for face in bm.faces:
         for loop in face.loops:
             loop[uv_layer].uv = loop.vert.co.xy / 5
@@ -203,7 +217,8 @@ for name, build in MODELS.items():
         continue
     bpy.ops.wm.read_factory_settings(use_empty=True)
     build()
-    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_yup=True, export_apply=True)
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_yup=True, export_apply=True,
+                              export_vertex_color="ACTIVE", export_all_vertex_colors=False)
     print("WROTE", path)
 
 mask_path = os.path.normpath(os.path.join(ASSETS, "textures", "leaf_mask.png"))

@@ -2,7 +2,8 @@
 
 use anyhow::{Context, Result, anyhow};
 
-/// Reads a file from `assets/shaders`. A line `#include "other.wgsl"` pulls in another file.
+/// Reads a file from `assets/shaders`. Lines like `#include "other.wgsl"` pull in other
+/// files, one level deep.
 ///
 /// The included text goes at the end, because WGSL does not care about order. That way line
 /// numbers in error messages still match the file you are editing.

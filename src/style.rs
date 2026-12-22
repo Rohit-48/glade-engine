@@ -27,6 +27,9 @@ pub struct Style {
     pub sun: Sun,
     pub pool: Pool,
     pub fog: Fog,
+    pub grass: Grass,
+    pub moss: Moss,
+    pub wind: Wind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -73,6 +76,56 @@ pub struct Fog {
     pub density: f32,
     /// How quickly fog thins with height. 0 is the same at every height.
     pub falloff: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grass {
+    /// Colour near the ground, also used for the soil between blades.
+    pub root: Color,
+    pub tip: Color,
+    /// Tip colour of the few tall blades.
+    pub pale: Color,
+    /// How far the root colour reaches up the blade. 1 is an even blend, higher keeps more dark.
+    pub gradient: f32,
+    /// Share of the planted blades that is shown, 0 to 1.
+    pub amount: f32,
+    /// Length and width of an average blade in world units.
+    pub height: f32,
+    pub width: f32,
+    /// How far blades curve over by themselves, in radians from root to tip.
+    pub bend: f32,
+    /// Distance from the camera where blades start to thin out, and where the last one is gone.
+    pub fade_start: f32,
+    pub fade_end: f32,
+    /// Beyond this distance a blade is a single triangle.
+    pub detail_distance: f32,
+}
+
+/// Grows on up-facing parts of rocks, and on terrain where green is painted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Moss {
+    pub root: Color,
+    pub tip: Color,
+    /// 0 covers nothing, 1 covers everything that doesn't face down.
+    pub coverage: f32,
+    /// Width of the fade between moss and rock.
+    pub softness: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wind {
+    /// Compass direction the wind blows towards, in degrees, as for the sun.
+    pub direction: f32,
+    /// Bend of a blade in a full gust, in radians.
+    pub strength: f32,
+    /// How fast gusts travel, in units per second.
+    pub speed: f32,
+    /// Distance between gusts, roughly.
+    pub gust_size: f32,
 }
 
 impl Style {

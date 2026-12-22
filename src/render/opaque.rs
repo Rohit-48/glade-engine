@@ -3,17 +3,25 @@
 use anyhow::Result;
 
 use super::{
-    DEPTH_FORMAT,
+    DEPTH_FORMAT, MULTISAMPLE, Targets,
     mesh::vertex_layouts,
     scene::{GpuScene, light_layout, material_layout},
     shader,
 };
-use crate::color::Color;
+use crate::{assets::gltf::MaterialKind, color::Color};
 
 const SHADER: &str = "ramp.wgsl";
 
+/// One pipeline per material kind. They only differ in their fragment shader.
+#[derive(Clone, PartialEq)]
+struct Pipelines {
+    ramp: wgpu::RenderPipeline,
+    terrain: wgpu::RenderPipeline,
+    moss_rock: wgpu::RenderPipeline,
+}
+
 pub struct OpaquePass {
-    pipeline: wgpu::RenderPipeline,
+    pipelines: Pipelines,
     // Layouts are fixed, so bind groups stay valid when the shader is reloaded.
     pipeline_layout: wgpu::PipelineLayout,
     pub material_layout: wgpu::BindGroupLayout,
@@ -33,19 +41,19 @@ impl OpaquePass {
             label: Some("opaque"),
             bind_group_layouts: &[
                 Some(frame_layout),
-                Some(&material_layout),
                 Some(&light_layout),
+                Some(&material_layout),
             ],
             immediate_size: 0,
         });
-        let pipeline = create_pipeline(
+        let pipelines = create_pipelines(
             device,
             &pipeline_layout,
             output_format,
             &shader::read(SHADER)?,
         )?;
         Ok(Self {
-            pipeline,
+            pipelines,
             pipeline_layout,
             material_layout,
             light_layout,
@@ -59,24 +67,25 @@ impl OpaquePass {
 
     /// Swaps in a new shader. If it doesn't compile, the old one stays.
     fn set_shader(&mut self, device: &wgpu::Device, source: &str) -> Result<()> {
-        self.pipeline = create_pipeline(device, &self.pipeline_layout, self.output_format, source)?;
+        self.pipelines =
+            create_pipelines(device, &self.pipeline_layout, self.output_format, source)?;
         Ok(())
     }
 
     pub fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        color: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
+        targets: &Targets,
         background: Color,
         frame: &wgpu::BindGroup,
         scene: Option<&GpuScene>,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let [r, g, b] = background.0.map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("opaque"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color,
+                view: &targets.color,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -85,63 +94,74 @@ impl OpaquePass {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
+                view: &targets.depth,
                 depth_ops: Some(wgpu::Operations {
                     // Depth is reversed, so 0 is infinitely far away.
                     load: wgpu::LoadOp::Clear(0.0),
-                    store: wgpu::StoreOp::Discard,
+                    store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
             }),
+            timestamp_writes: timestamps,
             ..Default::default()
         });
         if let Some(scene) = scene {
-            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, frame, &[]);
-            pass.set_bind_group(2, &scene.light_group, &[]);
-            scene.draw(&mut pass);
+            pass.set_bind_group(1, &scene.light_group, &[]);
+            scene.draw(&mut pass, |kind| match kind {
+                MaterialKind::Ramp => &self.pipelines.ramp,
+                MaterialKind::Terrain => &self.pipelines.terrain,
+                MaterialKind::MossRock => &self.pipelines.moss_rock,
+            });
         }
     }
 }
 
-fn create_pipeline(
+fn create_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     output_format: wgpu::TextureFormat,
     source: &str,
-) -> Result<wgpu::RenderPipeline> {
+) -> Result<Pipelines> {
     shader::build(device, SHADER, source, |module| {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("opaque"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &vertex_layouts(),
-            },
-            primitive: wgpu::PrimitiveState {
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                // Reversed depth: nearer means greater.
-                depth_compare: Some(wgpu::CompareFunction::Greater),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(output_format.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
+        let pipeline = |fragment| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("opaque"),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &vertex_layouts(),
+                },
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    // Reversed depth: nearer means greater.
+                    depth_compare: Some(wgpu::CompareFunction::Greater),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: MULTISAMPLE,
+                fragment: Some(wgpu::FragmentState {
+                    module,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(output_format.into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        Pipelines {
+            ramp: pipeline("fs_ramp"),
+            terrain: pipeline("fs_terrain"),
+            moss_rock: pipeline("fs_moss_rock"),
+        }
     })
 }
 
@@ -163,7 +183,7 @@ mod tests {
         )
         .unwrap();
         let good = shader::read(SHADER).unwrap();
-        let before = pass.pipeline.clone();
+        let before = pass.pipelines.clone();
 
         // One that doesn't parse, and one that parses but doesn't fit the pipeline.
         for broken in [
@@ -172,11 +192,11 @@ mod tests {
         ] {
             assert_ne!(broken, good);
             assert!(pass.set_shader(&gpu.device, &broken).is_err());
-            assert!(pass.pipeline == before);
+            assert!(pass.pipelines == before);
         }
         assert_eq!(gpu.error_count(), 0, "errors must be caught, not leaked");
 
         pass.set_shader(&gpu.device, &good).unwrap();
-        assert!(pass.pipeline != before);
+        assert!(pass.pipelines != before);
     }
 }

@@ -4,21 +4,24 @@ use wgpu::util::{DeviceExt, TextureDataOrder};
 
 use super::{
     gpu::Gpu,
+    grass::GrassField,
     mesh::{Instance, Mesh},
 };
 use crate::{
     assets::{
-        gltf::MaterialData,
+        gltf::{MaterialData, MaterialKind},
         texture::{Image, Mask},
     },
+    grass::Meadow,
     scene::{Lighting, Scene},
 };
 
 /// A scene on the GPU, ready to draw.
 pub struct GpuScene {
     pub lighting: Lighting,
-    /// Shadow map and leaf mask, group 2 in `ramp.wgsl`.
+    /// Shadow map and leaf mask, group 1 in `light.wgsl`.
     pub light_group: wgpu::BindGroup,
+    pub grass: GrassField,
     instances: wgpu::Buffer,
     items: Vec<DrawItem>,
 }
@@ -27,6 +30,7 @@ pub struct GpuScene {
 struct DrawItem {
     mesh: Mesh,
     material: wgpu::BindGroup,
+    kind: MaterialKind,
     instances: std::ops::Range<u32>,
 }
 
@@ -87,6 +91,7 @@ impl GpuScene {
             items.extend(model.meshes.iter().map(|mesh| DrawItem {
                 mesh: Mesh::new(device, mesh),
                 material: materials[mesh.material].clone(),
+                kind: model.materials[mesh.material].kind,
                 instances: range.clone(),
             }));
         }
@@ -94,6 +99,7 @@ impl GpuScene {
         Self {
             lighting: scene.lighting,
             light_group: create_light_group(gpu, light_layout, shadow_map, &scene.leaf_mask),
+            grass: GrassField::new(device, Meadow::grow(scene)),
             instances: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("instances"),
                 contents: bytemuck::cast_slice(&instances),
@@ -103,10 +109,15 @@ impl GpuScene {
         }
     }
 
-    /// Draws everything. Materials are bound to group 1.
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// Draws everything. Materials are bound to group 2.
+    pub fn draw<'a>(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: impl Fn(MaterialKind) -> &'a wgpu::RenderPipeline,
+    ) {
         self.draw_items(pass, |pass, item| {
-            pass.set_bind_group(1, &item.material, &[]);
+            pass.set_pipeline(pipeline(item.kind));
+            pass.set_bind_group(2, &item.material, &[]);
         });
     }
 
@@ -131,11 +142,12 @@ impl GpuScene {
     }
 }
 
-/// Must match group 2 in `ramp.wgsl`.
+/// Must match group 1 in `light.wgsl`.
 pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
+        // Grass is lit per vertex.
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
         ty,
         count: None,
     };
@@ -229,7 +241,7 @@ fn create_light_group(
     })
 }
 
-/// Must match group 1 in `ramp.wgsl`.
+/// Must match group 2 in `ramp.wgsl`.
 pub fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
         binding,

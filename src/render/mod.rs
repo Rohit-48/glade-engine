@@ -2,40 +2,56 @@
 
 mod frame;
 mod gpu;
+mod grass;
 mod mesh;
 mod opaque;
 mod scene;
 mod shader;
 mod shadow;
+mod timing;
 mod ui;
 mod window;
 
 use anyhow::{Result, anyhow};
 
-use crate::{scene::Scene, sim::Snapshot, style::Style};
+use crate::{camera::Frustum, scene::Scene, sim::Snapshot, style::Style};
 use frame::Frame;
 use gpu::Gpu;
+use grass::{GrassPass, View};
 use opaque::OpaquePass;
 use scene::GpuScene;
 use shadow::ShadowPass;
 
 pub use gpu::create_instance;
+pub use timing::{PASSES, Timer};
 pub use window::WindowRenderer;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Four depth samples per pixel smooth the edges of thin blades.
+const MULTISAMPLE: wgpu::MultisampleState = wgpu::MultisampleState {
+    count: 4,
+    mask: !0,
+    alpha_to_coverage_enabled: false,
+};
 
 pub struct Renderer {
     pub gpu: Gpu,
     frame: Frame,
     shadow: ShadowPass,
     opaque: OpaquePass,
+    grass: GrassPass,
+    output_format: wgpu::TextureFormat,
     scene: Option<GpuScene>,
-    depth: Option<Depth>,
+    targets: Option<Targets>,
+    /// Set this to measure passes.
+    pub timer: Option<Timer>,
 }
 
-struct Depth {
+/// Multisampled textures that the scene passes draw into.
+struct Targets {
     size: (u32, u32),
-    view: wgpu::TextureView,
+    color: wgpu::TextureView,
+    depth: wgpu::TextureView,
 }
 
 impl Renderer {
@@ -48,13 +64,22 @@ impl Renderer {
         let frame = Frame::new(&gpu.device);
         let shadow = ShadowPass::new(&gpu.device, &frame.layout)?;
         let opaque = OpaquePass::new(&gpu.device, &frame.layout, output_format)?;
+        let grass = GrassPass::new(
+            &gpu.device,
+            &frame.layout,
+            &opaque.light_layout,
+            output_format,
+        )?;
         Ok(Self {
             gpu,
             frame,
             shadow,
             opaque,
+            grass,
+            output_format,
             scene: None,
-            depth: None,
+            targets: None,
+            timer: None,
         })
     }
 
@@ -75,6 +100,7 @@ impl Renderer {
         let failures: Vec<String> = [
             self.shadow.reload_shader(device),
             self.opaque.reload_shader(device),
+            self.grass.reload_shader(device),
         ]
         .into_iter()
         .filter_map(|result| result.err().map(|error| format!("{error:#}")))
@@ -95,47 +121,71 @@ impl Renderer {
         style: &Style,
         snapshot: &Snapshot,
     ) {
-        let depth = match self.depth.take() {
-            Some(depth) if depth.size == size => depth,
-            _ => Depth::new(&self.gpu.device, size),
+        let targets = match self.targets.take() {
+            Some(targets) if targets.size == size => targets,
+            _ => Targets::new(&self.gpu.device, size, self.output_format),
         };
+        let aspect = size.0 as f32 / size.1 as f32;
+        let time = |pass| self.timer.as_ref().and_then(|timer| timer.writes(pass));
+        let frame = &self.frame.group;
         if let Some(scene) = &self.scene {
-            let aspect = size.0 as f32 / size.1 as f32;
             self.frame
                 .update(&self.gpu.queue, aspect, style, snapshot, &scene.lighting);
-            self.shadow.draw(encoder, &self.frame.group, scene);
+            self.shadow.draw(encoder, frame, scene, time("shadow"));
         }
         self.opaque.draw(
             encoder,
-            target,
-            &depth.view,
+            &targets,
             style.background,
-            &self.frame.group,
+            frame,
             self.scene.as_ref(),
+            time("opaque"),
         );
-        self.depth = Some(depth);
+        let view = View {
+            frustum: Frustum::new(snapshot.camera.view_proj(aspect)),
+            position: snapshot.camera.position,
+        };
+        self.grass.draw(
+            encoder,
+            &targets,
+            target,
+            frame,
+            self.scene.as_ref(),
+            &style.grass,
+            &view,
+            time("grass"),
+        );
+        self.targets = Some(targets);
+        if let Some(timer) = &mut self.timer {
+            timer.end_frame();
+        }
     }
 }
 
-impl Depth {
-    fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("depth"),
-            size: wgpu::Extent3d {
-                width: size.0,
-                height: size.1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
+impl Targets {
+    fn new(device: &wgpu::Device, size: (u32, u32), color_format: wgpu::TextureFormat) -> Self {
+        let texture = |label, format| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size.0,
+                        height: size.1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: MULTISAMPLE.count,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
         Self {
             size,
-            view: texture.create_view(&Default::default()),
+            color: texture("scene color", color_format),
+            depth: texture("scene depth", DEPTH_FORMAT),
         }
     }
 }
