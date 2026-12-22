@@ -19,6 +19,7 @@ use crate::{
 #[serde(deny_unknown_fields)]
 struct SceneFile {
     camera: CameraFile,
+    focus: Vec3,
     light_pool: Area,
     /// File in `assets/textures`.
     leaf_mask: String,
@@ -64,6 +65,8 @@ struct Prefab {
 #[derive(Debug)]
 pub struct Scene {
     pub camera: Camera,
+    /// The point that the camera keeps sharp.
+    pub focus: Vec3,
     pub lighting: Lighting,
     pub growth: Growth,
     pub leaf_mask: Mask,
@@ -116,6 +119,7 @@ impl Scene {
                 camera.look_at,
                 camera.fov_degrees.to_radians(),
             ),
+            focus: file.focus,
             lighting: Lighting {
                 pool: file.light_pool,
                 shadow_area: file.shadow_area,

@@ -1,6 +1,6 @@
 //! Renders one frame without a window. The same frame number always gives the same picture.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use image::RgbaImage;
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     style::Style,
 };
 
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const BYTES_PER_PIXEL: u32 = 4;
 
 /// Runs `frame` simulation steps with no input, then renders the result.
@@ -22,7 +22,7 @@ pub fn render(
     width: u32,
     height: u32,
 ) -> Result<RgbaImage> {
-    let mut stage = Stage::new(scene, frame, width, height)?;
+    let mut stage = Stage::new(style, scene, frame, width, height)?;
     let mut encoder = stage.draw(style);
     let device = &stage.renderer.gpu.device;
     let stride = padded_stride(width);
@@ -46,6 +46,8 @@ pub fn render(
     );
     stage.renderer.gpu.queue.submit([encoder.finish()]);
 
+    let errors = stage.renderer.gpu.error_count();
+    ensure!(errors == 0, "{errors} wgpu errors, see the log");
     // Drop the padding at the end of every row.
     let row_bytes = (width * BYTES_PER_PIXEL) as usize;
     let pixels = stage
@@ -68,8 +70,9 @@ pub fn timings(
     height: u32,
 ) -> Result<String> {
     const WARM_UP: u32 = 300;
-    const MEASURED: u32 = 300;
-    let mut stage = Stage::new(scene, frame, width, height)?;
+    // wgpu allows 4096 timestamps, and each pass takes two per frame.
+    const MEASURED: u32 = 250;
+    let mut stage = Stage::new(style, scene, frame, width, height)?;
     stage.renderer.timer = Some(Timer::new(&stage.renderer.gpu, WARM_UP, MEASURED)?);
     for _ in 0..WARM_UP + MEASURED {
         // Not waiting for each frame keeps the GPU busy, so its clock speed stays up.
@@ -82,9 +85,9 @@ pub fn timings(
 
     let mut report = format!("GPU time at {width}x{height}, median of {MEASURED} frames:");
     for (name, ms) in PASSES.iter().zip(passes) {
-        report += &format!("\n  {name:<8}{ms:6.2} ms");
+        report += &format!("\n  {name:<10}{ms:6.2} ms");
     }
-    report += &format!("\n  {:<8}{total:6.2} ms", "total");
+    report += &format!("\n  {:<10}{total:6.2} ms", "total");
     Ok(report)
 }
 
@@ -96,10 +99,10 @@ struct Stage {
 }
 
 impl Stage {
-    fn new(scene: &Scene, frame: u32, width: u32, height: u32) -> Result<Self> {
-        let (mut sim, mut input) = (Sim::new(scene.camera), Input::default());
+    fn new(style: &Style, scene: &Scene, frame: u32, width: u32, height: u32) -> Result<Self> {
+        let (mut sim, mut input) = (Sim::new(scene.camera, scene.focus), Input::default());
         for _ in 0..frame {
-            sim.step(&mut input);
+            sim.step(&mut input, style.focus.speed);
         }
         let mut renderer = Renderer::new(crate::render::create_instance(), None, FORMAT)?;
         renderer.set_scene(scene);

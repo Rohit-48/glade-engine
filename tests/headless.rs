@@ -1,7 +1,14 @@
 //! Renders real frames, so these tests need a GPU.
 
 use glade::{
-    asset_path, assets::gltf::MaterialKind, camera::Camera, headless, scene::Scene, style::Style,
+    asset_path,
+    assets::gltf::MaterialKind,
+    camera::Camera,
+    color::Color,
+    headless,
+    render::PASSES,
+    scene::Scene,
+    style::{Grade, Style},
 };
 use glam::Vec3;
 use image::RgbaImage;
@@ -20,12 +27,22 @@ fn same_frame_gives_identical_pixels() {
 
 #[test]
 fn empty_scene_shows_the_exact_background_colour() {
-    let style = Style::load(&asset_path("style.ron")).unwrap();
+    let mut style = Style::load(&asset_path("style.ron")).unwrap();
+    let grey = Color([0.5; 3]);
+    style.grade = Grade {
+        exposure: 1.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        shadows: grey,
+        highlights: grey,
+        shoulder: 0.8,
+    };
+    style.vignette.strength = 0.0;
     let mut scene = Scene::load("demo").unwrap();
     scene.objects.clear();
     let picture = headless::render(&style, &scene, 0, 333, 200).unwrap();
     let background = style.background;
-    // The colour must survive linear rendering and sRGB encoding unchanged.
+    // With a neutral grade, the colour must survive every pass unchanged.
     let hex = |x, y| {
         let [r, g, b, _] = picture.get_pixel(x, y).0;
         format!("#{r:02x}{g:02x}{b:02x}")
@@ -59,7 +76,7 @@ fn every_pass_is_timed() {
     let style = Style::load(&asset_path("style.ron")).unwrap();
     let scene = Scene::load("demo").unwrap();
     let report = headless::timings(&style, &scene, 0, 320, 180).unwrap();
-    for name in ["shadow", "opaque", "foliage", "grass", "total"] {
+    for name in PASSES.into_iter().chain(["total"]) {
         assert!(report.contains(name), "{report}");
     }
 }
@@ -98,4 +115,60 @@ fn leaves_glow_when_the_sun_is_behind_them() {
         picture.pixels().map(|p| u64::from(p.0[1])).sum()
     };
     assert!(brightness(1.0) > brightness(0.0));
+}
+
+/// Sum of differences between neighbouring pixels in a part of the picture. Blur lowers it.
+fn detail(picture: &RgbaImage, columns: std::ops::Range<u32>, rows: std::ops::Range<u32>) -> u64 {
+    let green = |x, y| i64::from(picture.get_pixel(x, y).0[1]);
+    rows.flat_map(|y| columns.clone().map(move |x| (x, y)))
+        .map(|(x, y)| (green(x, y) - green(x + 1, y)).unsigned_abs())
+        .sum()
+}
+
+#[test]
+fn depth_of_field_blurs_only_what_is_out_of_focus() {
+    let mut style = Style::load(&asset_path("style.ron")).unwrap();
+    let scene = Scene::load("demo").unwrap();
+    style.bloom.strength = 0.0;
+    let mut render = |blur| {
+        style.focus.blur = blur;
+        headless::render(&style, &scene, 0, 960, 540).unwrap()
+    };
+    let (sharp, blurred) = (render(0.0), render(0.03));
+    // Share of the detail that is left.
+    let left = |columns: std::ops::Range<u32>, rows: std::ops::Range<u32>| {
+        detail(&blurred, columns.clone(), rows.clone()) as f32
+            / detail(&sharp, columns, rows) as f32
+    };
+    let (middle, front, back) = (
+        left(420..560, 240..300),
+        left(0..959, 480..540),
+        left(0..959, 0..60),
+    );
+    assert!(middle > 0.9, "subject: {middle}");
+    assert!(front < 0.5, "front: {front}");
+    assert!(back < 0.7, "back: {back}");
+}
+
+#[test]
+fn bloom_spills_light_into_the_dark() {
+    let mut style = Style::load(&asset_path("style.ron")).unwrap();
+    let scene = Scene::load("demo").unwrap();
+    let mut darkest = |strength| {
+        style.bloom.strength = strength;
+        let picture = headless::render(&style, &scene, 0, 480, 270).unwrap();
+        let mut greens: Vec<u8> = picture.pixels().map(|p| p.0[1]).collect();
+        greens.sort_unstable();
+        greens[greens.len() / 50]
+    };
+    assert!(darkest(0.4) > darkest(0.0));
+}
+
+#[test]
+fn tiny_and_odd_sizes_work() {
+    let style = Style::load(&asset_path("style.ron")).unwrap();
+    let scene = Scene::load("demo").unwrap();
+    for (width, height) in [(1, 1), (7, 1), (3, 201)] {
+        headless::render(&style, &scene, 0, width, height).unwrap();
+    }
 }

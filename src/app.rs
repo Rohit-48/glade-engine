@@ -29,7 +29,7 @@ pub fn run(scene_name: &str) -> Result<()> {
     let mut app = App {
         scene_name: scene_name.to_owned(),
         style,
-        sim: Sim::new(scene.camera),
+        sim: Sim::new(scene.camera, scene.focus),
         scene,
         watcher,
         input: Input::default(),
@@ -110,6 +110,7 @@ impl App {
                 "scene",
                 loaded.map(|scene| {
                     renderer.set_scene(&scene);
+                    self.sim.subject = scene.focus;
                     self.scene = scene;
                 }),
             );
@@ -125,7 +126,7 @@ impl App {
         let elapsed = now - self.last_frame;
         self.last_frame = now;
         for _ in 0..self.clock.advance(elapsed.as_secs_f64()) {
-            self.sim.step(&mut self.input);
+            self.sim.step(&mut self.input, self.style.focus.speed);
         }
         let snapshot = self.sim.snapshot(self.clock.alpha());
         let actions = running.renderer.render(&mut self.style, &snapshot)?;

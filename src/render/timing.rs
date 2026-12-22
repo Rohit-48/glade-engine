@@ -5,7 +5,15 @@ use anyhow::{Result, ensure};
 use super::gpu::Gpu;
 
 /// Every timed pass, in drawing order.
-pub const PASSES: [&str; 4] = ["shadow", "opaque", "foliage", "grass"];
+pub const PASSES: [&str; 7] = [
+    "shadow",
+    "opaque",
+    "foliage",
+    "grass",
+    "dof",
+    "bloom",
+    "composite",
+];
 
 /// Records a timestamp at the start and end of each pass, for a fixed number of frames.
 pub struct Timer {
@@ -37,16 +45,27 @@ impl Timer {
     }
 
     pub(super) fn writes(&self, pass: &str) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.part(pass, true, true)
+    }
+
+    /// For a timed pass that consists of several render passes: marks its first and last one.
+    pub(super) fn part(
+        &self,
+        pass: &str,
+        first: bool,
+        last: bool,
+    ) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         let frame = self.frame.checked_sub(self.warm_up)?;
         if frame >= self.frames {
             return None;
         }
         let pass = PASSES.iter().position(|name| *name == pass)? as u32;
-        let first = (frame * PASSES.len() as u32 + pass) * 2;
-        Some(wgpu::RenderPassTimestampWrites {
+        let start = (frame * PASSES.len() as u32 + pass) * 2;
+        // wgpu rejects a request that writes nothing.
+        (first || last).then_some(wgpu::RenderPassTimestampWrites {
             query_set: &self.queries,
-            beginning_of_pass_write_index: Some(first),
-            end_of_pass_write_index: Some(first + 1),
+            beginning_of_pass_write_index: first.then_some(start),
+            end_of_pass_write_index: last.then_some(start + 1),
         })
     }
 

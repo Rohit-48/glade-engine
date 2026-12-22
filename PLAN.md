@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 5 done, waiting for review. Next: milestone 6.**
+**Status: milestone 6 done, waiting for review. Next: milestone 7.**
 
 ## 1. Decisions
 
@@ -131,8 +131,8 @@ Why it is arranged this way:
 - Glass writes depth. Otherwise the lantern would be blurred by the distance of whatever is
   *behind* it.
 - The tonemap happens once, in pass 8. Everything before it is linear HDR.
-- From milestone 6 the surface uses a non-sRGB format and pass 8 encodes sRGB itself, because egui
-  blends in gamma space. Until then the surface is sRGB and the GPU does the encoding.
+- The surface uses a non-sRGB format and pass 8 encodes sRGB itself, because egui blends in gamma
+  space.
 
 ## 5. File layout
 
@@ -408,3 +408,31 @@ What makes the look, most important first:
   - Biggest gaps to the reference: everything is equally sharp, without depth of field; no bloom,
     grade or vignette, so light doesn't glow and the corners aren't darker; the lantern is a solid
     green shape. Milestones 6 and 7 cover these.
+- 22 Dec 2026: **Milestone 6 done.**
+  - Checked: fmt, clippy, 53 tests. While running: style, scene and mask edits showed up live, a
+    broken composite shader and a broken style were logged and the old versions kept, the window was
+    maximised and shrunk, closed with no wgpu errors. The new sliders have not been dragged with a
+    real mouse.
+  - GPU time at 1920x1080 on the RTX 3050, median of 250 frames (wgpu allows 4096 timestamps):
+
+    | View | Shadow | Opaque | Foliage | Grass | DoF | Bloom | Composite | Total |
+    |---|---|---|---|---|---|---|---|---|
+    | Demo camera | 0.24 | 0.52 | 0.92 | 0.87 | 1.19 | 0.20 | 0.11 | 4.16 ms |
+    | Low, next to the front leaves | 0.23 | 0.38 | 0.69 | 0.95 | 1.11 | 0.18 | 0.10 | 3.69 ms |
+
+  - How it works: the scene is drawn into half floats. `src/render/post.rs` then runs `dof.wgsl`,
+    `bloom.wgsl` and `composite.wgsl`. The scene file's `focus` is the point that stays sharp;
+    milestone 8 replaces it with the character.
+  - Changed from the plan: the grade uses exposure, contrast, saturation and a hue for shadows and
+    highlights instead of lift/gamma/gain, because those sliders are easier to read. Depth of field
+    writes a full-size picture before bloom, so that bloom sees the blurred highlights.
+  - Known: the four samples per pixel are averaged before the tonemap, so the edge of something
+    extremely bright can look jagged. Check this with the glowing markings in milestone 7.
+  - The style was tuned again, because highlights are no longer cut off at white: less pool glow,
+    more sun, a greener moss tip.
+  - Screenshot: `docs/shots/m06.png`. Brightness: median 50 (reference 48), 95th percentile 167
+    (166), 99th percentile 196 (199).
+  - Biggest gaps to the reference: the lantern is a solid shape instead of glass with glowing
+    markings (milestone 7); the leaf wall is an even dark green, where the reference has readable
+    leaves and lit grass in the top left; the placeholder flowers and moss are simpler and less
+    varied than the reference's (the user's models).

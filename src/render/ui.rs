@@ -189,6 +189,28 @@ fn sections(ui: &mut egui::Ui, style: &mut Style) {
         slider(ui, "Speed", &mut wind.speed, 0.0..=8.0);
         slider(ui, "Gust size", &mut wind.gust_size, 1.0..=20.0);
     });
+    section(ui, "Depth of field", |ui| {
+        let focus = &mut style.focus;
+        slider(ui, "Blur", &mut focus.blur, 0.0..=0.05);
+        slider(ui, "Largest blur", &mut focus.limit, 0.0..=0.05);
+        slider(ui, "Sharp zone", &mut focus.range, 0.0..=0.5);
+        slider(ui, "Focus speed", &mut focus.speed, 0.5..=10.0);
+    });
+    section(ui, "Bloom", |ui| {
+        slider(ui, "Strength", &mut style.bloom.strength, 0.0..=0.5);
+        slider(ui, "Spread", &mut style.bloom.spread, 0.0..=1.0);
+    });
+    section(ui, "Colour grade", |ui| {
+        let grade = &mut style.grade;
+        slider(ui, "Exposure", &mut grade.exposure, 0.0..=3.0);
+        slider(ui, "Contrast", &mut grade.contrast, 0.5..=2.0);
+        slider(ui, "Saturation", &mut grade.saturation, 0.0..=2.0);
+        color(ui, "Shadow hue", &mut grade.shadows);
+        color(ui, "Highlight hue", &mut grade.highlights);
+        slider(ui, "Compress from", &mut grade.shoulder, 0.0..=1.0);
+        slider(ui, "Vignette", &mut style.vignette.strength, 0.0..=1.0);
+        slider(ui, "Vignette start", &mut style.vignette.size, 0.0..=1.0);
+    });
 }
 
 fn section(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {

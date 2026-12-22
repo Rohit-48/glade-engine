@@ -9,7 +9,7 @@ use winit::keyboard::KeyCode;
 use crate::{input::Input, time::STEP};
 
 /// Anything closer than this is cut off.
-const NEAR: f32 = 0.05;
+pub const NEAR: f32 = 0.05;
 const FLY_SPEED: f32 = 3.0;
 /// Radians turned per pixel of mouse movement.
 const LOOK_SPEED: f32 = 0.003;

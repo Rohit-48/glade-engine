@@ -6,6 +6,7 @@ mod gpu;
 mod grass;
 mod mesh;
 mod opaque;
+mod post;
 mod scene;
 mod shader;
 mod shadow;
@@ -21,6 +22,7 @@ use frame::Frame;
 use gpu::Gpu;
 use grass::{GrassPass, View};
 use opaque::OpaquePass;
+use post::{PostPasses, PostTargets};
 use scene::GpuScene;
 use shadow::ShadowPass;
 
@@ -28,6 +30,8 @@ pub use gpu::create_instance;
 pub use timing::{PASSES, Timer};
 pub use window::WindowRenderer;
 
+/// Half floats store light far brighter than white, which bloom and the tonemap need.
+const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Four depth samples per pixel smooth the edges of thin blades.
 const MULTISAMPLE: wgpu::MultisampleState = wgpu::MultisampleState {
@@ -43,18 +47,21 @@ pub struct Renderer {
     opaque: OpaquePass,
     foliage: FoliagePass,
     grass: GrassPass,
-    output_format: wgpu::TextureFormat,
+    post: PostPasses,
     scene: Option<GpuScene>,
     targets: Option<Targets>,
     /// Set this to measure passes.
     pub timer: Option<Timer>,
 }
 
-/// Multisampled textures that the scene passes draw into.
+/// Textures that the scene passes draw into.
 struct Targets {
     size: (u32, u32),
     color: wgpu::TextureView,
     depth: wgpu::TextureView,
+    /// `color` with its samples averaged.
+    resolved: wgpu::TextureView,
+    post: PostTargets,
 }
 
 impl Renderer {
@@ -65,21 +72,22 @@ impl Renderer {
     ) -> Result<Self> {
         let gpu = pollster::block_on(Gpu::new(instance, surface))?;
         let frame = Frame::new(&gpu.device);
-        let opaque = OpaquePass::new(&gpu.device, &frame.layout, output_format)?;
+        let opaque = OpaquePass::new(&gpu.device, &frame.layout, SCENE_FORMAT)?;
         let shadow = ShadowPass::new(&gpu.device, &frame.layout, &opaque.material_layout)?;
         let foliage = FoliagePass::new(
             &gpu.device,
             &frame.layout,
             &opaque.light_layout,
             &opaque.material_layout,
-            output_format,
+            SCENE_FORMAT,
         )?;
         let grass = GrassPass::new(
             &gpu.device,
             &frame.layout,
             &opaque.light_layout,
-            output_format,
+            SCENE_FORMAT,
         )?;
+        let post = PostPasses::new(&gpu.device, output_format)?;
         Ok(Self {
             gpu,
             frame,
@@ -87,7 +95,7 @@ impl Renderer {
             opaque,
             foliage,
             grass,
-            output_format,
+            post,
             scene: None,
             targets: None,
             timer: None,
@@ -113,6 +121,7 @@ impl Renderer {
             self.opaque.reload_shader(device),
             self.foliage.reload_shader(device),
             self.grass.reload_shader(device),
+            self.post.reload_shaders(device),
         ]
         .into_iter()
         .filter_map(|result| result.err().map(|error| format!("{error:#}")))
@@ -135,7 +144,7 @@ impl Renderer {
     ) {
         let targets = match self.targets.take() {
             Some(targets) if targets.size == size => targets,
-            _ => Targets::new(&self.gpu.device, size, self.output_format),
+            _ => Targets::new(&self.gpu.device, size, &self.post),
         };
         let aspect = size.0 as f32 / size.1 as f32;
         let time = |pass| self.timer.as_ref().and_then(|timer| timer.writes(pass));
@@ -167,12 +176,20 @@ impl Renderer {
         self.grass.draw(
             encoder,
             &targets,
-            target,
             frame,
             self.scene.as_ref(),
             &style.grass,
             &view,
             time("grass"),
+        );
+        self.post.draw(
+            &self.gpu.queue,
+            encoder,
+            &targets,
+            target,
+            style,
+            snapshot.focus_distance,
+            self.timer.as_ref(),
         );
         self.targets = Some(targets);
         if let Some(timer) = &mut self.timer {
@@ -182,8 +199,8 @@ impl Renderer {
 }
 
 impl Targets {
-    fn new(device: &wgpu::Device, size: (u32, u32), color_format: wgpu::TextureFormat) -> Self {
-        let texture = |label, format| {
+    fn new(device: &wgpu::Device, size: (u32, u32), post: &PostPasses) -> Self {
+        let texture = |label, format, sample_count| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -193,18 +210,23 @@ impl Targets {
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
-                    sample_count: MULTISAMPLE.count,
+                    sample_count,
                     dimension: wgpu::TextureDimension::D2,
                     format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
                 })
                 .create_view(&Default::default())
         };
+        let depth = texture("scene depth", DEPTH_FORMAT, MULTISAMPLE.count);
+        let resolved = texture("scene", SCENE_FORMAT, 1);
         Self {
             size,
-            color: texture("scene color", color_format),
-            depth: texture("scene depth", DEPTH_FORMAT),
+            color: texture("scene samples", SCENE_FORMAT, MULTISAMPLE.count),
+            post: post.targets(device, size, &resolved, &depth),
+            depth,
+            resolved,
         }
     }
 }

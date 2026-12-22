@@ -86,7 +86,6 @@ impl GrassPass {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         targets: &Targets,
-        output: &wgpu::TextureView,
         frame: &wgpu::BindGroup,
         scene: Option<&GpuScene>,
         style: &Grass,
@@ -98,7 +97,7 @@ impl GrassPass {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &targets.color,
                 depth_slice: None,
-                resolve_target: Some(output),
+                resolve_target: Some(&targets.resolved),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Discard,
@@ -108,7 +107,7 @@ impl GrassPass {
                 view: &targets.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Discard,
+                    store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
             }),

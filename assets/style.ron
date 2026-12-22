@@ -2,7 +2,7 @@
 // The meaning of each value is documented in src/style.rs.
 // "Save style" in the F1 panel rewrites this file, so comments added here will be lost.
 (
-    background: "#011a1a",
+    background: "#01201c",
     ramp: [
         (at: 0.0, color: "#1f4a48"),
         (at: 0.25, color: "#447a62"),
@@ -10,8 +10,8 @@
         (at: 1.0, color: "#fff0a8"),
     ],
     fill: 0.28,
-    sun: (azimuth: 235.0, elevation: 64.0, strength: 0.1, softness: 0.5, shadow_blur: 0.12),
-    pool: (strength: 0.7, glow: 4.5, edge: 0.5),
+    sun: (azimuth: 235.0, elevation: 64.0, strength: 0.17, softness: 0.5, shadow_blur: 0.12),
+    pool: (strength: 0.7, glow: 2.2, edge: 0.5),
     fog: (color: "#05261f", density: 0.045, falloff: 0.25),
     grass: (
         root: "#0d2c1a",
@@ -26,7 +26,18 @@
         fade_end: 45.0,
         detail_distance: 16.0,
     ),
-    moss: (root: "#2c4a16", tip: "#8a9c40", coverage: 0.33, softness: 0.12, height: 0.14),
-    foliage: (shade: 0.35, sway: 0.5, through: 0.7, through_color: "#e6f07a"),
+    moss: (root: "#2c4a16", tip: "#73903c", coverage: 0.33, softness: 0.12, height: 0.14),
+    foliage: (shade: 0.45, sway: 0.5, through: 0.7, through_color: "#e6f07a"),
     wind: (direction: 70.0, strength: 0.35, speed: 1.6, gust_size: 6.0),
+    focus: (blur: 0.022, limit: 0.03, range: 0.12, speed: 3.0),
+    bloom: (strength: 0.18, spread: 0.65),
+    grade: (
+        exposure: 2.0,
+        contrast: 1.22,
+        saturation: 0.9,
+        shadows: "#6a8090",
+        highlights: "#8a8074",
+        shoulder: 0.2,
+    ),
+    vignette: (strength: 0.75, size: 0.35),
 )

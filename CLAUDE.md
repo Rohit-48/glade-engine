@@ -33,7 +33,8 @@ overwrites a file, because the user replaces placeholders with finished models.
 - Material names in the glTF choose the shading: `terrain`, `moss_rock`, `foliage`, otherwise the
   plain ramp. A suffix after a dot is ignored.
 - A new pass also goes into `PASSES` in `src/render/timing.rs`.
-- Lighting is linear HDR. Tonemap once, at the end.
+- Lighting is linear HDR. Tonemap once, at the end, in `composite.wgsl`. `Post` in `post.wgsl` must
+  match `PostUniform` in `src/render/post.rs`.
 - Everything in `assets/` reloads while running. A failed reload logs and keeps the old version.
 - Test the window as well as headless mode: the panel only exists there.
 - Any wgpu error is a bug. They are logged and make the program exit with a failure code.

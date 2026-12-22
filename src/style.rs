@@ -31,6 +31,10 @@ pub struct Style {
     pub moss: Moss,
     pub foliage: Foliage,
     pub wind: Wind,
+    pub focus: Focus,
+    pub bloom: Bloom,
+    pub grade: Grade,
+    pub vignette: Vignette,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -141,6 +145,59 @@ pub struct Wind {
     pub speed: f32,
     /// Distance between gusts, roughly.
     pub gust_size: f32,
+}
+
+/// Depth of field. Sizes are shares of the picture height, so the look doesn't depend on the
+/// resolution.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Focus {
+    /// Blur radius of something infinitely far away.
+    pub blur: f32,
+    /// The blur radius never gets larger than this.
+    pub limit: f32,
+    /// Depth of the zone that stays sharp, compared to the distance of the subject.
+    pub range: f32,
+    /// How quickly the focus follows the subject. At 3 it covers 95% of the way in a second.
+    pub speed: f32,
+}
+
+/// Light spilling over from bright areas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bloom {
+    /// Share of the light that spills, 0 to 1.
+    pub strength: f32,
+    /// 0 keeps the glow tight, 1 spreads it very wide.
+    pub spread: f32,
+}
+
+/// Final colour adjustments.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Grade {
+    /// Multiplies all light.
+    pub exposure: f32,
+    /// 1 changes nothing, more makes darks darker and brights brighter.
+    pub contrast: f32,
+    /// 1 changes nothing, 0 is grey.
+    pub saturation: f32,
+    /// Hue that dark areas lean towards. Any grey changes nothing.
+    pub shadows: Color,
+    /// Hue that bright areas lean towards.
+    pub highlights: Color,
+    /// Brightness from which light is compressed to fit the screen, 0 to 1.
+    pub shoulder: f32,
+}
+
+/// Darker corners.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Vignette {
+    /// How dark the corners get, 0 to 1.
+    pub strength: f32,
+    /// Where it starts: 0 is the centre, 1 is the corners.
+    pub size: f32,
 }
 
 impl Style {

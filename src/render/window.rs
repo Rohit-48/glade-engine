@@ -12,9 +12,9 @@ use super::{
 };
 use crate::{sim::Snapshot, style::Style};
 
-/// With an sRGB format the GPU encodes our linear colours when it writes them. Milestone 6
-/// replaces this with a composite pass that does the encoding itself.
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+/// Not an sRGB format, which would make the GPU encode colours. The composite pass does that
+/// itself, because egui blends its panel in already encoded colours.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 pub struct WindowRenderer {
     window: Arc<Window>,
