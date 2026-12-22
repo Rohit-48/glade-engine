@@ -8,7 +8,10 @@ use serde::Deserialize;
 
 use crate::{
     asset_path,
-    assets::gltf::{self, Marker, Model},
+    assets::{
+        gltf::{self, Marker, Model},
+        texture::Mask,
+    },
     camera::Camera,
 };
 
@@ -16,9 +19,21 @@ use crate::{
 #[serde(deny_unknown_fields)]
 struct SceneFile {
     camera: CameraFile,
+    light_pool: Area,
+    /// File in `assets/textures`.
+    leaf_mask: String,
+    shadow_area: Area,
     /// File in `assets/models` with one empty per object.
     layout: String,
     prefabs: BTreeMap<String, Prefab>,
+}
+
+/// A sphere in world space.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Area {
+    pub center: Vec3,
+    pub radius: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,8 +54,17 @@ struct Prefab {
 #[derive(Debug)]
 pub struct Scene {
     pub camera: Camera,
+    pub lighting: Lighting,
+    pub leaf_mask: Mask,
     pub models: Vec<Model>,
     pub objects: Vec<Object>,
+}
+
+/// Where light and shadow fall. How they look is up to the style.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lighting {
+    pub pool: Area,
+    pub shadow_area: Area,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,6 +105,11 @@ impl Scene {
                 camera.look_at,
                 camera.fov_degrees.to_radians(),
             ),
+            lighting: Lighting {
+                pool: file.light_pool,
+                shadow_area: file.shadow_area,
+            },
+            leaf_mask: Mask::load(&asset_path("textures").join(&file.leaf_mask))?,
             models,
             objects,
         })

@@ -31,3 +31,17 @@ fn picture_shows_background_above_and_scene_below() {
         assert_ne!(hex(ground.0, ground.1), background.to_hex());
     }
 }
+
+#[test]
+fn light_pool_brightens_the_picture() {
+    let scene = Scene::load("demo").unwrap();
+    let brightness = |style: &Style| -> u64 {
+        let picture = headless::render(style, &scene, 0, 320, 180).unwrap();
+        picture.pixels().map(|p| u64::from(p.0[1])).sum()
+    };
+    let mut style = Style::load(&asset_path("style.ron")).unwrap();
+    let with_pool = brightness(&style);
+    style.pool.strength = 0.0;
+    style.pool.glow = 0.0;
+    assert!(with_pool > brightness(&style));
+}

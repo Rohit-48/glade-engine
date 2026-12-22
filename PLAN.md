@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 2 done, waiting for review. Next: milestone 3.**
+**Status: milestone 3 done, waiting for review. Next: milestone 4.**
 
 ## 1. Decisions
 
@@ -193,8 +193,9 @@ compared with the reference, 3 biggest gaps, PLAN.md updated, commit, stop.
   leaf mask, height fog, sliders for all of it.
 - **Maths:** Lambert and half-Lambert, ramps as a 1D lookup, projecting a point into light space,
   exponential fog.
-- **Risk:** shadow acne or floating shadows. Use slope and normal bias, and snap the shadow map to
-  whole texels. Shadows feed *into* the ramp, so they turn blue-green, not black.
+- **Risk:** shadow acne or floating shadows. Use slope and normal bias. The shadow map covers a
+  fixed area set in the scene file, so its edges cannot shimmer when the camera moves.
+  Shadows feed *into* the ramp, so they turn blue-green, not black.
 
 ### 4. Terrain, moss rocks, grass
 - **Tasks:** terrain mesh with painted grass density, moss by upward normal plus noise, moss tufts, grass in
@@ -343,3 +344,19 @@ What makes the look, most important first:
     bare ground and rocks, no grass, moss or leaves; hard lantern shape with no glass or glow.
   - Known: egui warns that it prefers a non-sRGB window, so its colours are slightly off until
     milestone 6. Loading happens on the main thread, so a big model causes a short freeze.
+- 22 Dec 2026: **Milestone 3 done.**
+  - Checked: fmt, clippy, 35 tests. While running: edits to the sun, the light pool and the leaf
+    mask showed up live; a broken shared shader file and a broken style were logged and the old
+    versions kept; closed with no wgpu errors. The sliders have not been dragged with a real mouse.
+  - Changed from the plan: the shadow map covers a fixed area instead of following the camera. The
+    camera now looks down more steeply, closer to the reference's angle.
+  - Found by running it: egui clamps values to the slider range even when nobody touches them, so
+    opening the panel changed the look. Fixed, with a test.
+  - Screenshot: `docs/shots/m03.png`. `tools/compare.py` compares brightness with the reference:
+    median 36 (reference 48), 95th percentile 129 (166), 99th percentile 193 (199).
+  - Biggest gaps to the reference: bare flat ground where dense grass should be; no moss on the
+    rocks, so the lit area is tan instead of yellow-green; an empty dark background with no leafy
+    frame. Milestones 4 and 5 cover all three.
+  - Known: the light pool is brighter than white in places and clips until the tonemap in
+    milestone 6. A shader error inside `common.wgsl` is reported with a line number past the end of
+    the file that includes it.

@@ -1,62 +1,42 @@
 //! Draws solid objects into the colour and depth targets.
 
 use anyhow::Result;
-use glam::Mat4;
 
 use super::{
     DEPTH_FORMAT,
     mesh::vertex_layouts,
-    scene::{GpuScene, material_layout},
+    scene::{GpuScene, light_layout, material_layout},
     shader,
 };
-use crate::{sim::Snapshot, style::Style};
+use crate::color::Color;
 
-const SHADER: &str = "basic.wgsl";
+const SHADER: &str = "ramp.wgsl";
 
 pub struct OpaquePass {
     pipeline: wgpu::RenderPipeline,
     // Layouts are fixed, so bind groups stay valid when the shader is reloaded.
     pipeline_layout: wgpu::PipelineLayout,
     pub material_layout: wgpu::BindGroupLayout,
+    pub light_layout: wgpu::BindGroupLayout,
     output_format: wgpu::TextureFormat,
-    frame_uniform: wgpu::Buffer,
-    frame_group: wgpu::BindGroup,
 }
 
 impl OpaquePass {
-    pub fn new(device: &wgpu::Device, output_format: wgpu::TextureFormat) -> Result<Self> {
-        let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("frame"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+    pub fn new(
+        device: &wgpu::Device,
+        frame_layout: &wgpu::BindGroupLayout,
+        output_format: wgpu::TextureFormat,
+    ) -> Result<Self> {
         let material_layout = material_layout(device);
+        let light_layout = light_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("opaque"),
-            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
+            bind_group_layouts: &[
+                Some(frame_layout),
+                Some(&material_layout),
+                Some(&light_layout),
+            ],
             immediate_size: 0,
-        });
-        let frame_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("frame"),
-            size: size_of::<Mat4>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame"),
-            layout: &frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_uniform.as_entire_binding(),
-            }],
         });
         let pipeline = create_pipeline(
             device,
@@ -68,9 +48,8 @@ impl OpaquePass {
             pipeline,
             pipeline_layout,
             material_layout,
+            light_layout,
             output_format,
-            frame_uniform,
-            frame_group,
         })
     }
 
@@ -84,22 +63,16 @@ impl OpaquePass {
         Ok(())
     }
 
-    #[expect(clippy::too_many_arguments, reason = "one caller, all needed")]
     pub fn draw(
         &self,
-        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         color: &wgpu::TextureView,
         depth: &wgpu::TextureView,
-        aspect: f32,
-        style: &Style,
-        snapshot: &Snapshot,
+        background: Color,
+        frame: &wgpu::BindGroup,
         scene: Option<&GpuScene>,
     ) {
-        let view_proj = snapshot.camera.view_proj(aspect);
-        queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&view_proj));
-
-        let [r, g, b] = style.background.0.map(f64::from);
+        let [r, g, b] = background.0.map(f64::from);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("opaque"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -124,7 +97,8 @@ impl OpaquePass {
         });
         if let Some(scene) = scene {
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_bind_group(0, frame, &[]);
+            pass.set_bind_group(2, &scene.light_group, &[]);
             scene.draw(&mut pass);
         }
     }
@@ -174,12 +148,20 @@ fn create_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::gpu::{Gpu, create_instance};
+    use crate::render::{
+        frame::Frame,
+        gpu::{Gpu, create_instance},
+    };
 
     #[test]
     fn broken_shader_keeps_the_old_pipeline() {
         let gpu = pollster::block_on(Gpu::new(create_instance(), None)).unwrap();
-        let mut pass = OpaquePass::new(&gpu.device, wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+        let mut pass = OpaquePass::new(
+            &gpu.device,
+            &Frame::new(&gpu.device).layout,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        )
+        .unwrap();
         let good = shader::read(SHADER).unwrap();
         let before = pass.pipeline.clone();
 

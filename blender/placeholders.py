@@ -2,7 +2,7 @@
 
     blender -b --factory-startup -P blender/placeholders.py
 
-Existing files are never overwritten: delete a .glb first to rebuild it. Replace any of these with
+Existing files are never overwritten: delete a file first to rebuild it. Replace any of these with
 your own model by exporting over the same file name. Units: 1 = one creature length. Blender is
 Z up, and the exporter converts to the engine's Y up. The camera looks towards Blender's +Y.
 """
@@ -15,7 +15,8 @@ import bpy
 import numpy as np
 from mathutils import Vector, noise
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "models")
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets")
+OUT = os.path.join(ASSETS, "models")
 
 
 def ground_height(x, y):
@@ -156,6 +157,35 @@ def layout():
     bpy.context.collection.objects.link(bpy.data.objects.new("terrain", None))
 
 
+def leaf_mask(path, size=512):
+    """What the canopy lets through: white is a gap, black is a leaf. Dense at the rim, with a
+    few leaves crossing the middle."""
+    rng = np.random.default_rng(12)
+    y, x = np.mgrid[0:size, 0:size] / size * 2 - 1
+    light = np.ones((size, size))
+    for i in range(46):
+        rim = i >= 9
+        radius = rng.uniform(0.72, 1.15) if rim else rng.uniform(0.1, 0.65)
+        around, turn = rng.uniform(0, math.tau, 2)
+        length = rng.uniform(0.2, 0.34) if rim else rng.uniform(0.13, 0.22)
+        dx, dy = x - radius * math.cos(around), y - radius * math.sin(around)
+        along = (dx * math.cos(turn) + dy * math.sin(turn)) / length
+        across = (-dx * math.sin(turn) + dy * math.cos(turn)) / length
+        # A leaf outline: widest near the stem, pointed at the tip.
+        t = np.clip((along + 1) / 2, 0, 1)
+        half_width = 0.9 * np.sqrt(t) * (1 - t)
+        # Soft edges, because the leaves are far above the ground.
+        cover = np.clip((half_width - np.abs(across)) / 0.14 + 0.4, 0, 1) * (np.abs(along) < 1)
+        light *= 1 - cover * (0.95 if rim else 0.8)
+    pixels = np.ones((size, size, 4), dtype=np.float32)
+    pixels[..., :3] = light[..., None]
+    image = bpy.data.images.new("leaf_mask", size, size)
+    image.pixels.foreach_set(pixels.ravel())
+    image.filepath_raw = path
+    image.file_format = "PNG"
+    image.save()
+
+
 MODELS = {
     "terrain": terrain,
     "rock_a": lambda: rock(1, (2.5, 2.1, 1.7)),
@@ -175,3 +205,11 @@ for name, build in MODELS.items():
     build()
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_yup=True, export_apply=True)
     print("WROTE", path)
+
+mask_path = os.path.normpath(os.path.join(ASSETS, "textures", "leaf_mask.png"))
+if os.path.exists(mask_path):
+    print("KEPT", mask_path)
+else:
+    os.makedirs(os.path.dirname(mask_path), exist_ok=True)
+    leaf_mask(mask_path)
+    print("WROTE", mask_path)

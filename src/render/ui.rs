@@ -1,10 +1,15 @@
 //! The egui panel for tuning values while the program runs.
 
+use std::ops::RangeInclusive;
+
 use egui::ViewportId;
 use winit::{event::WindowEvent, window::Window};
 
 use super::gpu::Gpu;
-use crate::style::Style;
+use crate::{
+    color::Color,
+    style::{RampStop, Style},
+};
 
 pub struct Ui {
     pub visible: bool,
@@ -114,15 +119,87 @@ fn show_window(context: &egui::Context, style: &mut Style, actions: &mut Actions
 }
 
 fn panel(ui: &mut egui::Ui, style: &mut Style, actions: &mut Actions) {
-    ui.horizontal(|ui| {
-        // egui's colour button works in linear light, like our colours.
-        ui.color_edit_button_rgb(&mut style.background.0);
-        ui.label("Background");
+    section(ui, "Ramp", |ui| ramp(ui, &mut style.ramp));
+    section(ui, "Sun", |ui| {
+        let sun = &mut style.sun;
+        slider(ui, "Direction", &mut sun.azimuth, 0.0..=360.0);
+        slider(ui, "Height", &mut sun.elevation, 5.0..=89.0);
+        slider(ui, "Strength", &mut sun.strength, 0.0..=1.0);
+        slider(ui, "Edge softness", &mut sun.softness, 0.0..=1.0);
+        slider(ui, "Shadow blur", &mut sun.shadow_blur, 0.0..=0.5);
+        slider(ui, "Fill light", &mut style.fill, 0.0..=1.0);
+    });
+    section(ui, "Light pool", |ui| {
+        let pool = &mut style.pool;
+        slider(ui, "Strength", &mut pool.strength, 0.0..=1.0);
+        slider(ui, "Glow", &mut pool.glow, 0.0..=10.0);
+        slider(ui, "Rim fade", &mut pool.edge, 0.0..=1.0);
+    });
+    section(ui, "Fog", |ui| {
+        let fog = &mut style.fog;
+        color(ui, "Fog colour", &mut fog.color);
+        color(ui, "Background", &mut style.background);
+        slider(ui, "Density", &mut fog.density, 0.0..=0.3);
+        slider(ui, "Height falloff", &mut fog.falloff, 0.0..=1.0);
     });
     ui.separator();
     // egui may build the panel twice in one frame, so a click must not be overwritten.
     actions.save_style |= ui.button("Save style").clicked();
     ui.weak("F1 hides this panel");
+}
+
+fn section(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(title)
+        .default_open(true)
+        .show(ui, contents);
+}
+
+fn slider(ui: &mut egui::Ui, label: &str, value: &mut f32, range: RangeInclusive<f32>) {
+    // By default egui also clamps values nobody touched, so opening the panel could change the look.
+    let slider = egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits);
+    ui.add(slider.text(label));
+}
+
+fn color(ui: &mut egui::Ui, label: &str, color: &mut Color) {
+    ui.horizontal(|ui| {
+        color_button(ui, color);
+        ui.label(label);
+    });
+}
+
+fn color_button(ui: &mut egui::Ui, color: &mut Color) {
+    // egui's colour button works in linear light, like our colours. It rounds the value slightly
+    // even when nobody touched it, so only take over real edits.
+    let mut edited = color.0;
+    if ui.color_edit_button_rgb(&mut edited).changed() {
+        color.0 = edited;
+    }
+}
+
+/// Colour stops from shadow (0) to full light (1).
+fn ramp(ui: &mut egui::Ui, stops: &mut Vec<RampStop>) {
+    let mut remove = None;
+    let removable = stops.len() > 1;
+    for (index, stop) in stops.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            color_button(ui, &mut stop.color);
+            slider(ui, "", &mut stop.at, 0.0..=1.0);
+            if ui
+                .add_enabled(removable, egui::Button::new("Remove"))
+                .clicked()
+            {
+                remove = Some(index);
+            }
+        });
+    }
+    if let Some(index) = remove {
+        stops.remove(index);
+    }
+    if ui.button("Add colour").clicked()
+        && let Some(last) = stops.last().copied()
+    {
+        stops.push(last);
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +219,22 @@ mod tests {
             context.run_ui(input, |ui| show_window(ui.ctx(), &mut style, &mut actions));
         output.textures_delta.clear();
         (actions, output)
+    }
+
+    #[test]
+    fn showing_the_panel_changes_nothing() {
+        let context = egui::Context::default();
+        let mut style = Style::load(&asset_path("style.ron")).unwrap();
+        // Beyond the slider, but allowed in the file.
+        style.pool.glow = 1000.0;
+        let before = style.clone();
+        for _ in 0..2 {
+            let mut output = context.run_ui(Default::default(), |ui| {
+                show_window(ui.ctx(), &mut style, &mut Actions::default());
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(style, before);
     }
 
     /// Where a piece of text was drawn.

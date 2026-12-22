@@ -1,6 +1,31 @@
 //! Texture pixels and mipmaps.
 
+use std::path::Path;
+
+use anyhow::{Context, Result};
+
 use crate::color::{linear_to_srgb8, srgb_to_linear};
+
+/// One byte per pixel. The values are plain fractions, not colours.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mask {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl Mask {
+    pub fn load(path: &Path) -> Result<Self> {
+        let image = image::open(path)
+            .with_context(|| format!("could not load texture {}", path.display()))?
+            .to_luma8();
+        Ok(Self {
+            width: image.width(),
+            height: image.height(),
+            pixels: image.into_raw(),
+        })
+    }
+}
 
 /// An sRGB image with four bytes per pixel.
 #[derive(Debug, Clone, PartialEq)]

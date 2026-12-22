@@ -12,8 +12,9 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
 - `cargo test`
+- `python3 tools/compare.py out.png` compares brightness with the reference
 
-Placeholder models: run Blender with `-b --factory-startup -P blender/placeholders.py`. It never
+Placeholder models and leaf mask: run Blender with `-b --factory-startup -P blender/placeholders.py`. It never
 overwrites a file, because the user replaces placeholders with finished models.
 
 ## Rules
@@ -24,6 +25,8 @@ overwrites a file, because the user replaces placeholders with finished models.
 - Read the pinned crate's source or docs.rs before using an API. Do not trust memory.
 - Style values live in `assets/style.ron`, never in code. Each one gets a slider in `render/ui.rs`.
   The F1 panel rewrites that file, so document values in `src/style.rs`. Hex colours convert to linear on load.
+- Scene shaders start with `#include "common.wgsl"`. Its `Frame` must match `FrameUniform` in
+  `src/render/frame.rs`. Where light falls is in the scene file, how it looks is in the style.
 - Lighting is linear HDR. Tonemap once, at the end.
 - Everything in `assets/` reloads while running. A failed reload logs and keeps the old version.
 - Test the window as well as headless mode: the panel only exists there.

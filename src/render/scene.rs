@@ -7,12 +7,18 @@ use super::{
     mesh::{Instance, Mesh},
 };
 use crate::{
-    assets::{gltf::MaterialData, texture::Image},
-    scene::Scene,
+    assets::{
+        gltf::MaterialData,
+        texture::{Image, Mask},
+    },
+    scene::{Lighting, Scene},
 };
 
 /// A scene on the GPU, ready to draw.
 pub struct GpuScene {
+    pub lighting: Lighting,
+    /// Shadow map and leaf mask, group 2 in `ramp.wgsl`.
+    pub light_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     items: Vec<DrawItem>,
 }
@@ -25,7 +31,13 @@ struct DrawItem {
 }
 
 impl GpuScene {
-    pub fn new(gpu: &Gpu, material_layout: &wgpu::BindGroupLayout, scene: &Scene) -> Self {
+    pub fn new(
+        gpu: &Gpu,
+        material_layout: &wgpu::BindGroupLayout,
+        light_layout: &wgpu::BindGroupLayout,
+        shadow_map: &wgpu::TextureView,
+        scene: &Scene,
+    ) -> Self {
         let device = &gpu.device;
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("material"),
@@ -80,6 +92,8 @@ impl GpuScene {
         }
 
         Self {
+            lighting: scene.lighting,
+            light_group: create_light_group(gpu, light_layout, shadow_map, &scene.leaf_mask),
             instances: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("instances"),
                 contents: bytemuck::cast_slice(&instances),
@@ -91,18 +105,131 @@ impl GpuScene {
 
     /// Draws everything. Materials are bound to group 1.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_items(pass, |pass, item| {
+            pass.set_bind_group(1, &item.material, &[]);
+        });
+    }
+
+    /// Draws everything without materials, for passes that only need depth.
+    pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>) {
+        self.draw_items(pass, |_, _| {});
+    }
+
+    fn draw_items(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        prepare: impl Fn(&mut wgpu::RenderPass<'_>, &DrawItem),
+    ) {
         if self.items.is_empty() {
             return;
         }
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for item in &self.items {
-            pass.set_bind_group(1, &item.material, &[]);
+            prepare(pass, item);
             item.mesh.draw(pass, item.instances.clone());
         }
     }
 }
 
-/// Must match group 1 in `basic.wgsl`.
+/// Must match group 2 in `ramp.wgsl`.
+pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty,
+        count: None,
+    };
+    let texture = |sample_type| wgpu::BindingType::Texture {
+        sample_type,
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("light"),
+        entries: &[
+            entry(0, texture(wgpu::TextureSampleType::Depth)),
+            entry(
+                1,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+            ),
+            entry(
+                2,
+                texture(wgpu::TextureSampleType::Float { filterable: true }),
+            ),
+            entry(
+                3,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ],
+    })
+}
+
+fn create_light_group(
+    gpu: &Gpu,
+    layout: &wgpu::BindGroupLayout,
+    shadow_map: &wgpu::TextureView,
+    leaf_mask: &Mask,
+) -> wgpu::BindGroup {
+    // Filtering a comparison sampler blends four yes/no answers, not four depths.
+    let shadow_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("shadow"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        compare: Some(wgpu::CompareFunction::LessEqual),
+        ..Default::default()
+    });
+    let leaf_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("leaf mask"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let mask = gpu.device.create_texture_with_data(
+        &gpu.queue,
+        &wgpu::TextureDescriptor {
+            label: Some("leaf mask"),
+            size: wgpu::Extent3d {
+                width: leaf_mask.width,
+                height: leaf_mask.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        TextureDataOrder::LayerMajor,
+        &leaf_mask.pixels,
+    );
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("light"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(shadow_map),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(
+                    &mask.create_view(&Default::default()),
+                ),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(&leaf_sampler),
+            },
+        ],
+    })
+}
+
+/// Must match group 1 in `ramp.wgsl`.
 pub fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
         binding,
