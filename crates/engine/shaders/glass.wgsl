@@ -18,8 +18,11 @@ struct Glass {
     highlight: f32,
     refraction: f32,
     ripple: f32,
-    glow: f32,
     scatter: f32,
+    window_edges: f32,
+    streaks: f32,
+    streak_size: f32,
+    sky: vec3f,
 }
 
 @group(3) @binding(0) var<uniform> glass: Glass;
@@ -38,6 +41,7 @@ struct VertexOut {
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
+    @location(3) @interpolate(flat) glow: f32,
 }
 
 @vertex
@@ -47,6 +51,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
     out.clip = frame.view_proj * vec4f(out.world, 1.0);
     out.normal = world_normal(in);
     out.uv = in.uv;
+    out.glow = in.glow;
     return out;
 }
 
@@ -170,5 +175,24 @@ fn fs_surface(in: VertexOut) -> FillingOut {
 @fragment
 fn fs_glow(in: VertexOut) -> @location(0) vec4f {
     let texel = textureSample(material_texture, material_sampler, in.uv);
-    return vec4f(texel.rgb * material_color.rgb * glass.glow * texel.a, texel.a);
+    return vec4f(texel.rgb * material_color.rgb * in.glow * texel.a, texel.a);
+}
+
+// A thin pane bends light twice, by the same amount in opposite directions, so nothing behind it
+// moves. What is left is the reflection, drawn the way a comic artist would: a few slanted streaks.
+@fragment
+fn fs_window(in: VertexOut) -> @location(0) vec4f {
+    let normal = normalize(in.normal);
+    let view = to_camera(in.world);
+    // The streaks are fixed to the mirrored sky, not to the pane. So they glide over the glass when
+    // the camera moves, and a bent pane bends them.
+    let mirrored = reflect(-view, normal);
+    let across = (mirrored.x + 0.6 * mirrored.y) / glass.streak_size;
+    let soft = max(fwidth(across), 0.02);
+    // Two waves of different lengths give wide and narrow streaks at uneven distances.
+    let wave = sin(across * 6.2832) + sin(across * 16.9 + 1.0);
+    let streaks = smoothstep(1.0 - soft, 1.0 + soft, wave) * glass.streaks;
+    let glancing = pow(1.0 - saturate(dot(normal, view)), 3.0) * glass.window_edges;
+    let cover = saturate(streaks + glancing);
+    return vec4f(glass.sky * material_color.rgb * cover, cover);
 }

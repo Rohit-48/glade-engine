@@ -12,6 +12,7 @@ use crate::{
         gltf::{MaterialData, MaterialKind},
         texture::{Image, Mask},
     },
+    plugins::Glow,
     scene::{Lighting, Scene, Shown},
     transform::{Before, Start, Transform, between},
 };
@@ -113,7 +114,7 @@ impl GpuScene {
         }
     }
 
-    /// Puts objects where their entities are.
+    /// Puts objects where their entities are, and lets them glow.
     pub fn move_objects(&mut self, queue: &wgpu::Queue, view: &View) {
         type Moving<'a> = (
             &'a Shown,
@@ -129,12 +130,15 @@ impl GpuScene {
             if *moved {
                 let offset = self.slots[shown.object] * size_of::<Instance>();
                 let instance = Instance::new(place.matrix());
-                queue.write_buffer(
-                    &self.instances,
-                    offset as u64,
-                    bytemuck::bytes_of(&instance),
-                );
+                queue.write_buffer(&self.instances, offset as u64, instance.place());
             }
+        }
+        type Glowing<'a> = (&'a Shown, &'a Glow, Option<&'a Before<Glow>>);
+        for (shown, now, before) in view.world.query::<Glowing>().iter() {
+            let strength = between(before, now, view.alpha).strength;
+            let offset = self.slots[shown.object] * size_of::<Instance>() + Instance::GLOW_OFFSET;
+            let bytes = bytemuck::bytes_of(&strength);
+            queue.write_buffer(&self.instances, offset as u64, bytes);
         }
     }
 

@@ -587,3 +587,28 @@ What makes the look, most important first:
     | template | 0.03 | 0.37 | | | | 1.04 | 0.17 | 0.10 | 1.74 ms | under 0.01 ms | 0.01 ms |
 
   - Not judged by ear. The volume sliders moved to a settings page of their own.
+- 22 Dec 2026: **Plant shop, stage 1 done: the look.** A second sample, `samples/plant_shop`. Its brief, stages and engine gaps are in
+  `docs/ENGINE_PLAN.md`, its models in `samples/plant_shop/docs/MODELS.md`.
+  - New in the engine: plugins `Outlines` and `Lamps`, the material `window`, and a glow for each object.
+  - Checked: fmt, clippy, 107 tests (73 engine, 30 glade, 4 shop), no wgpu errors. The glade's frames 0, 120 and 400 (awake) and
+    the template's picture are pixel for pixel the same as before. All three were played in a window. In the shop: turning, zooming, F1, and a
+    broken style file, which was logged while the old style stayed.
+  - The scene has 228 objects: 82 plants, 70 pots and 30 shrubs. **Not measured yet: 8 customers**, because the engine shows one skeleton.
+  - GPU time at 1920x1080 on the RTX 3050, median of 200 frames, and CPU time per step, median of 600:
+
+    | Game | Shadow | Shapes | Opaque | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop | 0.39 | 0.55 | 2.13 | 0.43 | | 0.46 | 0.25 | | 0.19 | 0.10 | 4.56 ms | under 0.01 ms | 0.01 ms |
+    | glade | 0.23 | | 0.54 | 0.90 | 0.85 | | 0.33 | 1.16 | 0.20 | 0.10 | 4.36 ms | 0.11 ms | 0.31 ms |
+    | template | 0.03 | | 0.38 | | | | | 1.05 | 0.17 | 0.10 | 1.75 ms | under 0.01 ms | 0.01 ms |
+
+  - How outlines work: a first pass stores for each pixel which object it shows, which way the surface faces, and 1 / distance. A
+    line belongs where neighbours show different objects or colours, or face different ways. For steps within one object, 1 / distance
+    helps: on a flat surface it changes evenly over the picture, so the average of the left and right neighbour equals the middle. Where it
+    doesn't, the surface bends or jumps.
+  - How lamps work: brightness is `(1 - (d / range)^2)^2`, which is 1 at the lamp and reaches 0 smoothly at its range. Real light never
+    quite reaches 0, and then every lamp would have to be added up everywhere.
+  - Biggest gaps to `docs/shop_reference.webp`: (1) detail and wear: the hull and walls are clean and plain, the reference has panels, scratches and
+    painted texture. (2) Light: the reference has one warm patch in a dark, cool room, here the floor is lit evenly. (3) The person is small in
+    the picture and simple, the reference shows a large figure with folds and a readable face.
+  - Screenshot: `docs/shots/shop1.png`.

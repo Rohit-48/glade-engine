@@ -1,0 +1,137 @@
+"""Where everything is. Each empty places the prefab with its name."""
+import math
+import random
+
+import bpy
+
+from furniture import POTS
+from ship import AROUND, GROUND, WINDOW_TO, floor_edge, inside, surface
+
+LIGHT_PLANTS = ("star_cactus", "comet_lily", "ribbon_palm")
+SHADE_PLANTS = ("moon_fern", "star_ivy", "cloud_leaf")
+
+
+def put(name, x, y, z=0.0, turn=0.0, scale=1.0):
+    # Blender adds .001 and so on to repeated names. The engine ignores that.
+    empty = bpy.data.objects.new(name, None)
+    bpy.context.collection.objects.link(empty)
+    empty.location, empty.rotation_euler = (x, y, z), (0, 0, math.radians(turn))
+    empty.scale = (scale,) * 3
+
+
+def wall(x, z):
+    """How far back the inside of the back wall is at this height."""
+    steps = [inside(x, t / 100) for t in range(round(WINDOW_TO * 100) + 40, round(AROUND * 100) - 100, 4)]
+    return min(steps, key=lambda p: abs(p.z - z) + (0 if p.y > 0 else 9)).y
+
+
+def potted(pot, plant, stage, x, y, z, rng, scale=1.0):
+    turn = rng.uniform(0, 360)
+    put(pot, x, y, z, turn, scale)
+    put(f"{plant}_{stage}", x, y, z + POTS[pot][2] * scale, turn, scale)
+
+
+def layout():
+    rng = random.Random(21)
+    for name in ("ship", "ship_window", "room"):
+        put(name, 0, 0)
+    put("ground", 0, 0, GROUND)
+
+    # Where the work is done.
+    put("workbench", -1.65, 0.2)
+    put("counter", 0.6, 0.2)
+    put("register", 1.12, 0.26, 0.96, 12)
+    put("keeper", -1.75, 0.98)
+    put("watering_can", -2.55, 0.32, 0.87, 200)
+    put("seed_cabinet", -3.65, wall(-3.65, 1.0) - 0.42)
+    put("water_tank", -4.68, 0.95, 0, 60)
+    put("soil_bin", -3.75, 0.1, 0, 78)
+    put("compost_bin", -2.55, wall(-2.5, 0.5) - 0.4)
+    put("crate", 2.0, wall(2.0, 0.3) - 0.42, 0, 6)
+    put("crate", 2.03, wall(2.0, 0.3) - 0.44, 0.34, -9)
+
+    # The back wall.
+    put("door", 3.05, wall(3.05, 0.3) - 0.16)
+    put("console", 0.72, wall(0.72, 0.9) + 0.02)
+    put("pipes", 1.95, wall(1.95, 1.4) - 0.0, 1.45, 0, 0.8)
+    for x in (-2.18, -0.72):
+        y = wall(x, 1.1)
+        put("wall_shelf", x, y, 1.05)
+        for i in range(5):
+            plant = SHADE_PLANTS[(i + (x > -1)) % 2] if i % 2 else "star_cactus"
+            potted("pot_small", plant, 2 + (i * 2 + 1) % 3, x - 0.5 + 0.25 * i, y - 0.15, 1.085, rng)
+    for x, z in ((-2.18, 1.72), (-0.72, 1.72), (0.72, 1.72), (-0.72, 0.42), (-3.65, 1.78)):
+        put("strip_light", x, wall(x, z) - 0.01, z)
+
+    put("mat", 3.05, wall(3.05, 0.3) - 0.95)
+    put("rug", 2.75, -0.15)
+
+    for x in (-2.18, -0.72, -3.55, 4.6):
+        put("wall_parts", x, wall(x, 0.5) + 0.01, 0.12)
+
+    # Shelves at the right end.
+    for y in (-0.72, 0.86):
+        put("shelf", 4.72, y, 0, -90)
+        for board, z in enumerate((0.35, 0.85, 1.35)):
+            for i in range(4):
+                plant = (LIGHT_PLANTS + SHADE_PLANTS)[(board * 4 + i + (y > 0) * 2) % 5]
+                stage = 1 + rng.randrange(4)
+                size = "pot_medium" if board == 0 and i % 2 else "pot_small"
+                potted(size, plant, stage, 4.72, y - 0.54 + 0.36 * i, z, rng, 0.92)
+
+    # Light above them.
+    for y in (-0.72, 0.86):
+        put("strip_light", 5.05, y, 1.95, -90)
+
+    # Two rows of plants along the window.
+    for x in (-1.95, 1.95):
+        put("window_bench", x, -1.98)
+        for i in range(9):
+            plant = LIGHT_PLANTS[i % 3] if i % 4 else "moon_fern"
+            stage = (4, 3, 4, 2, 4, 3, 1, 4)[(i + (x > 0) * 3) % 8]
+            large = 1.2 if stage == 4 else 1.05
+            size = "pot_medium" if stage > 2 else "pot_small"
+            potted(size, plant, stage, x - 1.6 + 0.4 * i, -1.98 + (0.13 if i % 2 else -0.12), 0.48, rng, large)
+
+    # On the counter and the bench.
+    potted("pot_medium", "comet_lily", 4, 0.15, 0.32, 0.96, rng)
+    potted("pot_small", "star_cactus", 4, 0.55, 0.05, 0.96, rng)
+    potted("pot_small", "moon_fern", 3, -0.72, 0.36, 0.87, rng)
+    put("pot_small", -0.85, -0.02, 0.87)
+    put("pot_small", -1.2, -0.12, 0.87)
+
+    # Large ones on the floor.
+    potted("pot_large", "cloud_leaf", 4, -4.15, -1.45, 0, rng, 1.15)
+    potted("pot_large", "ribbon_palm", 4, -4.75, -0.45, 0, rng, 1.05)
+    potted("pot_large", "cloud_leaf", 4, 4.05, 1.72, 0, rng, 1.1)
+    potted("pot_large", "ribbon_palm", 3, 1.35, floor_edge(1.3) - 0.35, 0, rng)
+    potted("pot_medium", "moon_fern", 4, -3.45, -1.3, 0, rng, 1.1)
+    potted("pot_large", "cloud_leaf", 3, 4.2, -1.75, 0, rng)
+
+    for x, stage in ((-2.95, 4), (-0.1, 3), (1.7, 4), (3.9, 4)):
+        p = inside(x, WINDOW_TO + 0.42)
+        put("pot_hanging", x, p.y, p.z, rng.uniform(0, 360))
+        put(f"star_ivy_{stage}", x, p.y, p.z - 0.62, rng.uniform(0, 360))
+
+    # On the roof and around the ship.
+    def roof(name, x, t, turn=0.0, scale=1.0, sink=0.05):
+        p, _ = surface(x, t)
+        put(name, x, p.y, p.z - sink, turn, scale)
+        return p
+    back = WINDOW_TO + 1.05
+    roof("roof_unit", -2.5, back + 0.3, 2, 0.95, 0.2)
+    roof("antenna", -0.3, back + 0.1)
+    for x, plant, scale in ((1.2, "cloud_leaf_4", 1.7), (2.3, "moon_fern_4", 1.9), (3.3, "ribbon_palm_4", 1.3)):
+        p = roof("pot_large", x, back, 0, 1.25, 0.12)
+        put(plant, x, p.y, p.z - 0.12 + 0.35 * 1.25, rng.uniform(0, 360), scale)
+    for x, y, turn in ((4.4, -5.0, 8), (-7.6, -2.6, 75), (-0.6, -5.7, -3), (7.8, 1.4, 80), (4.6, 5.0, -5), (1.0, 5.6, 4), (8.4, -3.0, 60)):
+        put("planter", x, y, GROUND, turn, 1.25)
+        c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        for i, plant in enumerate(("shrub", "cloud_leaf_4", "shrub", "moon_fern_4")):
+            d = -1.05 + 0.7 * i
+            size = {"shrub": 1.0, "cloud_leaf_4": 2.0, "moon_fern_4": 2.0}[plant] * rng.uniform(0.85, 1.15)
+            put(plant, x + d * c * 1.2, y + d * s * 1.2, GROUND + 0.5, rng.uniform(0, 360), size)
+    for i in range(16):
+        a = math.radians(-20 + i * 14 + rng.uniform(-5, 5))
+        r = rng.uniform(10, 14)
+        put("shrub", r * math.cos(a) + 1, r * math.sin(a) * 0.8, GROUND - 0.05, rng.uniform(0, 360), rng.uniform(1.4, 2.6))

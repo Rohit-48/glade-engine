@@ -30,10 +30,19 @@ struct Frame {
     wind_strength: f32,
     wind_speed: f32,
     gust_size: f32,
+    lamp_count: u32,
     ramp: array<vec4f, RAMP_SIZE>,
+    lamps: array<Lamp, MAX_LAMPS>,
+}
+
+struct Lamp {
+    position: vec3f,
+    range: f32,
+    color: vec3f,
 }
 
 const RAMP_SIZE = 64;
+const MAX_LAMPS = 16;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -58,6 +67,8 @@ struct VertexIn {
     // Vertex colour. On terrain, red is grass density and green is moss. On foliage, red is how
     // much it sways and green is brightness.
     @location(10) paint: vec3f,
+    // Brightness of the object's glowing parts.
+    @location(13) glow: f32,
 }
 
 // Which joints move a vertex, and how much each one counts.

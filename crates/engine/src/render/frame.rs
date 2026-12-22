@@ -10,6 +10,7 @@ use glam::{
 
 use crate::{
     animation::{MAX_JOINTS, Pose, Skeleton},
+    plugins::nearest_lamps,
     render::View,
     scene::{Area, Lighting},
     style::{Fog, Light, Wind, bake_ramp},
@@ -17,6 +18,7 @@ use crate::{
 };
 
 const RAMP_SIZE: usize = 64;
+const MAX_LAMPS: usize = 16;
 pub const SHADOW_MAP_SIZE: u32 = 2048;
 
 /// Must match `Frame` in `common.wgsl`. Each Vec3 is followed by an f32, because WGSL aligns
@@ -48,8 +50,20 @@ struct FrameUniform {
     wind_strength: f32,
     wind_speed: f32,
     gust_size: f32,
-    padding: [f32; 3],
+    lamp_count: u32,
+    padding: [f32; 2],
     ramp: [[f32; 4]; RAMP_SIZE],
+    lamps: [LampUniform; MAX_LAMPS],
+}
+
+/// Must match `Lamp` in `common.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+struct LampUniform {
+    position: Vec3,
+    range: f32,
+    color: Vec3,
+    padding: f32,
 }
 
 impl FrameUniform {
@@ -67,6 +81,16 @@ impl FrameUniform {
         let pool = PoolCone::new(&lighting.pool.unwrap_or_default(), sun);
         let pool_on = f32::from(u8::from(lighting.pool.is_some()));
         let (wind_x, wind_z) = wind.direction.to_radians().sin_cos();
+        let mut lamps = [LampUniform::default(); MAX_LAMPS];
+        let shining = nearest_lamps(view.world, view.alpha, view.camera.position, MAX_LAMPS);
+        for (slot, (position, lamp)) in lamps.iter_mut().zip(&shining) {
+            *slot = LampUniform {
+                position: *position,
+                range: lamp.range,
+                color: Vec3::from(lamp.color.0) * lamp.strength,
+                padding: 0.0,
+            };
+        }
         Self {
             view_proj: view.camera.view_proj(view.aspect).to_cols_array_2d(),
             shadow_proj: shadow_proj(shadow, sun).to_cols_array_2d(),
@@ -94,8 +118,10 @@ impl FrameUniform {
             wind_strength: wind.strength,
             wind_speed: wind.speed,
             gust_size: wind.gust_size.max(0.1),
-            padding: [0.0; 3],
+            lamp_count: shining.len() as u32,
+            padding: [0.0; 2],
             ramp: bake_ramp::<RAMP_SIZE>(&light.ramp).map(|[r, g, b]| [r, g, b, 1.0]),
+            lamps,
         }
     }
 }

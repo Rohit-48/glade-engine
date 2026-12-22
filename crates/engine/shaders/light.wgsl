@@ -67,6 +67,23 @@ fn pool_light(world: vec3f) -> f32 {
     return rim * leaves;
 }
 
+// Light of the small lamps around a point. It comes on top of the ramp.
+fn lamp_light(world: vec3f, normal: vec3f) -> vec3f {
+    var sum = vec3f(0.0);
+    for (var i = 0u; i < frame.lamp_count; i++) {
+        let lamp = frame.lamps[i];
+        let to_lamp = lamp.position - world;
+        let distance = length(to_lamp);
+        // Real light spreads out and thins with the square of the distance, but never quite ends.
+        // This curve looks alike and reaches exactly 0 at the lamp's range.
+        let near = saturate(1.0 - pow(distance / lamp.range, 2.0));
+        // Half-Lambert again, because a strip of light also reaches a little around corners.
+        let facing = dot(normal, to_lamp) / max(distance, 0.001) * 0.5 + 0.5;
+        sum += lamp.color * near * near * facing;
+    }
+    return sum;
+}
+
 // Fog that is thickest at the ground and thins out exponentially with height. This is the exact
 // amount of fog along the straight line from the camera to the point.
 fn apply_fog(color: vec3f, world: vec3f) -> vec3f {

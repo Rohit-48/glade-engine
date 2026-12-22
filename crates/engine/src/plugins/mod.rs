@@ -4,7 +4,9 @@ mod audio;
 mod foliage;
 mod glass;
 mod grass;
+mod lamps;
 mod meadow;
+mod outlines;
 mod physics;
 mod post;
 
@@ -13,8 +15,11 @@ use crate::game::{Plugin, Plugins};
 pub use audio::Audio;
 pub(crate) use audio::Sounds;
 pub use foliage::{Foliage, FoliageStyle};
-pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow};
+pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow, WindowStyle};
 pub use grass::{BendsGrass, Grass, GrassStyle, Moss};
+pub(crate) use lamps::nearest as nearest_lamps;
+pub use lamps::{Lamp, Lamps};
+pub use outlines::{OutlineStyle, Outlines};
 pub use physics::{Physics, Solids, Walked, Walker};
 pub use post::{Bloom, BloomStyle, DepthOfField, Focus};
 
@@ -32,7 +37,9 @@ pub(crate) fn owner(name: &str) -> Option<&'static str> {
     match name {
         "grass" | "moss" | "bends_grass" => Some("Grass"),
         "foliage" => Some("Foliage"),
-        "glass" | "filling" | "glow" => Some("Glass"),
+        "glass" | "filling" | "glow" | "window" => Some("Glass"),
+        "lamp" => Some("Lamps"),
+        "outlines" => Some("Outlines"),
         "focus" => Some("DepthOfField"),
         "bloom" => Some("Bloom"),
         _ => None,

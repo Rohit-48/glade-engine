@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/engine", "samples/glade", "template"]
+members = ["crates/engine", "samples/glade", "samples/plant_shop", "template"]
 resolver = "3"
 
 # Loading models in fully unoptimised code is painfully slow.

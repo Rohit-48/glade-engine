@@ -1,5 +1,6 @@
 #include "common.wgsl"
 #include "light.wgsl"
+#include "shapes.wgsl"
 
 // Flowers and leaves: thin, visible from both sides, moved by the wind and cut out by alpha.
 
@@ -50,7 +51,8 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     }
     let normal = normalize(in.normal) * select(-1.0, 1.0, front);
     let albedo = texel.rgb * material_color.rgb * in.brightness;
-    let color = apply_fog(albedo * leaf_light(in.world, normal), in.world);
+    let light = leaf_light(in.world, normal) + lamp_light(in.world, normal);
+    let color = apply_fog(albedo * light, in.world);
     return vec4f(color, saturate(coverage));
 }
 
@@ -78,6 +80,28 @@ fn leaf_light(world: vec3f, normal: vec3f) -> vec3f {
     let through = smoothstep(0.0, frame.sun_softness, -facing) * visible * foliage.through;
     let light = combine_light(fill, front + through, pool_light(world));
     return light * mix(vec3f(1.0), foliage.through_color, through);
+}
+
+struct ShapeOut {
+    @builtin(position) clip: vec4f,
+    @location(0) normal: vec3f,
+    @location(1) uv: vec2f,
+    @location(2) @interpolate(flat) object: u32,
+}
+
+@vertex
+fn vs_shape(in: VertexIn, @builtin(instance_index) object: u32) -> ShapeOut {
+    let clip = frame.view_proj * vec4f(swayed_position(in), 1.0);
+    return ShapeOut(clip, world_normal(in), in.uv, object);
+}
+
+@fragment
+fn fs_shape(in: ShapeOut, @builtin(front_facing) front: bool) -> @location(0) vec2u {
+    if textureSample(material_texture, material_sampler, in.uv).a < 0.5 {
+        discard;
+    }
+    let normal = normalize(in.normal) * select(-1.0, 1.0, front);
+    return pack_shape(in.object, material_color.rgb, normal);
 }
 
 struct ShadowOut {

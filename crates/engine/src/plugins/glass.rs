@@ -10,8 +10,8 @@ use crate::{
     color::Color,
     game::{Plugin, Setup},
     render::{
-        self, DEPTH_TEST, Feature, GpuScene, MULTISAMPLE, SCENE_FORMAT, Shared, Stage, Uniform,
-        View, vertex_layouts,
+        self, Attached, DEPTH_TEST, Feature, GpuScene, MULTISAMPLE, SCENE_FORMAT, Shared, Stage,
+        Uniform, View, vertex_layouts,
     },
     scene::{Scene, Shown},
     style::{Panel, Section},
@@ -20,8 +20,8 @@ use crate::{
 
 const SHADER: &str = "glass.wgsl";
 
-/// Draws `glass`, `filling` and `glow` materials. A scene can have one vessel with a `Filling` and
-/// one object with a `Glow`.
+/// Draws `glass`, `filling`, `glow` and `window` materials. A scene can have one vessel with a
+/// `Filling`.
 pub struct Glass;
 
 impl Plugin for Glass {
@@ -36,6 +36,7 @@ impl Plugin for Glass {
         setup.blend::<Glow>();
         setup.style::<GlassStyle>();
         setup.style::<FillingStyle>();
+        setup.style::<WindowStyle>();
         setup
             .features
             .push(Box::new(|shared| Ok(Box::new(GlassFeature::new(shared)?))));
@@ -170,6 +171,43 @@ impl Section for FillingStyle {
     }
 }
 
+/// Thin panes. They only reflect, so what is behind them stays easy to see.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindowStyle {
+    /// Colour of what the pane mirrors.
+    pub sky: Color,
+    /// How strongly it mirrors at a glancing angle, 0 to 1.
+    pub edges: f32,
+    /// How bright the slanted streaks are, 0 to 1.
+    pub streaks: f32,
+    /// Width of the streaks, as a share of the mirrored sky.
+    pub streak_size: f32,
+}
+
+impl Default for WindowStyle {
+    fn default() -> Self {
+        Self {
+            sky: Color::hex(0xdcecf0),
+            edges: 0.35,
+            streaks: 0.08,
+            streak_size: 0.25,
+        }
+    }
+}
+
+impl Section for WindowStyle {
+    const NAME: &str = "window";
+    const TITLE: &str = "Window panes";
+
+    fn sliders(&mut self, panel: &mut Panel) {
+        panel.color("Mirrored sky", &mut self.sky);
+        panel.slider("At the edges", &mut self.edges, 0.0..=1.0);
+        panel.slider("Streaks", &mut self.streaks, 0.0..=1.0);
+        panel.slider("Streak size", &mut self.streak_size, 0.02..=1.0);
+    }
+}
+
 /// Must match `Glass` in `glass.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -184,9 +222,12 @@ struct GlassUniform {
     highlight: f32,
     refraction: f32,
     ripple: f32,
-    glow: f32,
     scatter: f32,
-    padding: [f32; 2],
+    window_edges: f32,
+    streaks: f32,
+    streak_size: f32,
+    sky: [f32; 3],
+    padding: f32,
 }
 
 /// The inside of a vessel.
@@ -226,7 +267,7 @@ impl Vessel {
 
 /// One pipeline per layer, from back to front. See-through things can't be sorted by the depth
 /// buffer, but with one vessel the order is always the same.
-type Pipelines = [(MaterialKind, wgpu::RenderPipeline); 5];
+type Pipelines = [(MaterialKind, wgpu::RenderPipeline); 6];
 
 struct GlassFeature {
     pipelines: Pipelines,
@@ -297,7 +338,7 @@ impl Feature for GlassFeature {
             .collect();
     }
 
-    fn resize(&mut self, device: &wgpu::Device, behind: &wgpu::TextureView) {
+    fn resize(&mut self, device: &wgpu::Device, attached: &Attached) {
         self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("glass"),
             layout: &self.layout,
@@ -308,7 +349,7 @@ impl Feature for GlassFeature {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(behind),
+                    resource: wgpu::BindingResource::TextureView(attached.behind),
                 },
             ],
         }));
@@ -324,15 +365,10 @@ impl Feature for GlassFeature {
         let (surface, tilt) = filling.map_or_else(Default::default, |(vessel, filling)| {
             (vessel.surface(filling.level), filling.tilt)
         });
-        let mut glowing = view.world.query::<(&Glow, Option<&Before<Glow>>)>();
-        let glow = glowing.iter().next();
-        let glow = glow.map_or(1.0, |(now, before)| {
-            between(before, now, view.alpha).strength
-        });
-
-        let (glass, inside) = (
+        let (glass, inside, window) = (
             view.style.get::<GlassStyle>(),
             view.style.get::<FillingStyle>(),
+            view.style.get::<WindowStyle>(),
         );
         let uniform = GlassUniform {
             surface,
@@ -345,9 +381,12 @@ impl Feature for GlassFeature {
             highlight: glass.highlight,
             refraction: glass.refraction,
             ripple: inside.ripple,
-            glow,
             scatter: inside.scatter,
-            padding: [0.0; 2],
+            window_edges: window.edges,
+            streaks: window.streaks,
+            streak_size: window.streak_size.max(0.01),
+            sky: window.sky.0,
+            padding: 0.0,
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
     }
@@ -407,6 +446,7 @@ fn create_pipelines(device: &wgpu::Device, layout: &wgpu::PipelineLayout) -> Res
             (MaterialKind::Glow, pipeline("fs_glow", None, false)),
             // Depth of field should blur the vessel by its own distance, not by the wall's.
             (MaterialKind::Glass, pipeline("fs_front", back, true)),
+            (MaterialKind::Window, pipeline("fs_window", back, false)),
         ]
     })
 }

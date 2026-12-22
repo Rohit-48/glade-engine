@@ -1,0 +1,10 @@
+[package]
+name = "plant_shop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+engine = { path = "../../crates/engine" }
+serde = { version = "1.0.230", features = ["derive"] }

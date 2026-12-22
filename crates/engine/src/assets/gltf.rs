@@ -86,6 +86,8 @@ pub enum MaterialKind {
     Filling,
     /// Gives off its own light.
     Glow,
+    /// A thin pane of glass. It bends nothing and only shows faint reflections.
+    Window,
 }
 
 impl MaterialKind {
@@ -99,6 +101,7 @@ impl MaterialKind {
             "glass" => Self::Glass,
             "filling" => Self::Filling,
             "glow" => Self::Glow,
+            "window" => Self::Window,
             _ => Self::Ramp,
         })
     }
@@ -109,13 +112,15 @@ impl MaterialKind {
             Self::Ramp => None,
             Self::Terrain | Self::MossRock => Some("Grass"),
             Self::Foliage => Some("Foliage"),
-            Self::Glass | Self::Filling | Self::Glow => Some("Glass"),
+            Self::Glass | Self::Filling | Self::Glow | Self::Window => Some("Glass"),
         }
     }
 
     /// Solid things hide what is behind them and cast plain shadows.
+    pub const SOLID: [Self; 3] = [Self::Ramp, Self::Terrain, Self::MossRock];
+
     pub fn is_solid(self) -> bool {
-        matches!(self, Self::Ramp | Self::Terrain | Self::MossRock)
+        Self::SOLID.contains(&self)
     }
 
     /// What unpainted models get: terrain is grass everywhere, foliage is bright and stands still.
@@ -142,7 +147,7 @@ impl Model {
             .iter()
             .filter(|mesh| {
                 let kind = self.materials[mesh.material].kind;
-                kind.is_solid() || kind == MaterialKind::Glass
+                kind.is_solid() || matches!(kind, MaterialKind::Glass | MaterialKind::Window)
             })
             .map(|mesh| (mesh.positions.as_slice(), mesh.indices.as_slice()))
             .collect()
@@ -410,6 +415,7 @@ mod tests {
             ("filling.001", MaterialKind::Filling),
             ("water", MaterialKind::Filling),
             ("glow", MaterialKind::Glow),
+            ("window", MaterialKind::Window),
             ("wood", MaterialKind::Ramp),
         ] {
             assert_eq!(MaterialKind::from_name(name, &chosen), kind);

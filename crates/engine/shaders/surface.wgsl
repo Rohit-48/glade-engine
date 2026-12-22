@@ -27,6 +27,7 @@ fn surface_color(in: VertexOut) -> vec3f {
 }
 
 fn shade(in: VertexOut, albedo: vec3f) -> vec4f {
-    let lit = albedo * ramp_light(in.world, normalize(in.normal));
+    let normal = normalize(in.normal);
+    let lit = albedo * (ramp_light(in.world, normal) + lamp_light(in.world, normal));
     return vec4f(apply_fog(lit, in.world), 1.0);
 }

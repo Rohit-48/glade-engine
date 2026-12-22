@@ -11,6 +11,7 @@ mod post;
 mod scene;
 mod shader;
 mod shadow;
+mod shapes;
 mod timing;
 mod ui;
 mod window;
@@ -30,12 +31,13 @@ use post::{PostPasses, PostTargets};
 use shadow::ShadowPass;
 
 pub(crate) use gpu::{Gpu, create_instance};
-pub(crate) use mesh::vertex_layouts;
+pub(crate) use mesh::{skinned_layouts, vertex_layouts};
 pub(crate) use opaque::{DEPTH_TEST, solid_pipeline};
 pub(crate) use post::PostOptions;
 pub(crate) use scene::GpuScene;
 pub(crate) use shader::{build, folder as shader_folder, read};
 pub(crate) use shadow::shadow_pipeline;
+pub(crate) use shapes::{Shapes, shape_pipeline};
 pub(crate) use timing::{Timer, Times, median};
 pub use ui::Panel;
 pub(crate) use window::WindowRenderer;
@@ -66,12 +68,22 @@ pub(crate) struct View<'a> {
 }
 
 /// When a feature draws.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Eq, Ord)]
 pub(crate) enum Stage {
     /// Hides what is behind it.
     Solid,
+    /// Paints over everything solid.
+    OverSolid,
     /// Last, and it can read the finished picture without the see-through things.
     SeeThrough,
+}
+
+/// Pictures of the frame that a feature can read.
+pub(crate) struct Attached<'a> {
+    /// The picture without see-through things.
+    pub behind: &'a wgpu::TextureView,
+    /// If any feature needs them.
+    pub shapes: Option<&'a Shapes>,
 }
 
 /// The part of a plugin that runs on the GPU. Frame values are bound to group 0, light to group 1.
@@ -84,12 +96,18 @@ pub(crate) trait Feature {
     fn reload_shaders(&mut self, device: &wgpu::Device) -> Result<()>;
     /// The scene is another one now.
     fn set_scene(&mut self, _shared: &Shared, _scene: &Scene) {}
-    /// The picture has another size now. `behind` is the picture without see-through things.
-    fn resize(&mut self, _device: &wgpu::Device, _behind: &wgpu::TextureView) {}
+    /// The picture has another size now.
+    fn resize(&mut self, _device: &wgpu::Device, _attached: &Attached) {}
+    /// Whether it reads `Attached::shapes`.
+    fn needs_shapes(&self) -> bool {
+        false
+    }
     /// Before each frame.
     fn prepare(&mut self, queue: &wgpu::Queue, view: &View);
     /// Adds shadows to the shadow map. There is no light in group 1 yet.
     fn draw_shadows(&self, _pass: &mut wgpu::RenderPass<'_>, _scene: &GpuScene) {}
+    /// Adds its things to `Attached::shapes`, if there are any. There is no light in group 1.
+    fn draw_shapes(&self, _pass: &mut wgpu::RenderPass<'_>, _scene: &GpuScene) {}
     /// Draws solid materials together with the engine's own.
     fn draw_surfaces(&self, _pass: &mut wgpu::RenderPass<'_>, _scene: &GpuScene) {}
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, scene: &GpuScene);
@@ -126,7 +144,7 @@ impl Shared {
         self.layout(label, Some(&self.light_layout), material, own)
     }
 
-    /// Bindings for something that is drawn into the shadow map, which can't be read meanwhile.
+    /// The same without light, for the shadow map, which can't be read meanwhile, and for shapes.
     pub fn shadow_layout(
         &self,
         label: &str,
@@ -225,6 +243,7 @@ struct Targets {
     solid: wgpu::TextureView,
     /// The same with them. None if there are none.
     complete: Option<wgpu::TextureView>,
+    shapes: Option<Shapes>,
     post: PostTargets,
 }
 
@@ -242,7 +261,7 @@ impl Renderer {
             .map(|make| make(&shared))
             .collect::<Result<Vec<_>>>()?;
         // Keeps the order in which the plugins were added within each stage.
-        features.sort_by_key(|feature| feature.stage() == Stage::SeeThrough);
+        features.sort_by_key(|feature| feature.stage());
         Ok(Self {
             shadow: ShadowPass::new(&shared)?,
             opaque: OpaquePass::new(&shared)?,
@@ -262,11 +281,18 @@ impl Renderer {
     /// Names of everything that is measured, in drawing order.
     pub fn passes(&self) -> Vec<&'static str> {
         let features = self.features.iter().map(|feature| feature.name());
-        ["shadow", "opaque"]
+        let shapes = self.needs_shapes().then_some("shapes");
+        ["shadow"]
             .into_iter()
+            .chain(shapes)
+            .chain(["opaque"])
             .chain(features)
             .chain(self.post.passes())
             .collect()
+    }
+
+    fn needs_shapes(&self) -> bool {
+        self.features.iter().any(|feature| feature.needs_shapes())
     }
 
     /// Replaces everything that is drawn.
@@ -304,6 +330,7 @@ impl Renderer {
         size: (u32, u32),
         view: &View,
     ) {
+        let needs_shapes = self.needs_shapes();
         let Some(scene) = &mut self.scene else { return };
         let (device, queue) = (&self.shared.gpu.device, &self.shared.gpu.queue);
         let targets = match self.targets.take() {
@@ -313,10 +340,15 @@ impl Renderer {
                     device,
                     size,
                     self.features.iter().any(|f| f.stage() == Stage::SeeThrough),
+                    needs_shapes,
                     &self.post,
                 );
+                let attached = Attached {
+                    behind: &targets.solid,
+                    shapes: targets.shapes.as_ref(),
+                };
                 for feature in &mut self.features {
-                    feature.resize(device, &targets.solid);
+                    feature.resize(device, &attached);
                 }
                 targets
             }
@@ -338,9 +370,18 @@ impl Renderer {
         }
         drop(pass);
 
-        // The last pass of each stage averages the samples.
-        let of_stage = |stage| self.features.iter().filter(move |f| f.stage() == stage);
-        let mut solid_left = of_stage(Stage::Solid).count();
+        if let Some(shapes) = &targets.shapes {
+            let mut pass = shapes.begin(encoder, time("shapes"));
+            pass.set_bind_group(0, frame, &[]);
+            for feature in &self.features {
+                feature.draw_shapes(&mut pass, scene);
+            }
+        }
+
+        // The last pass before and after the see-through things begin averages the samples.
+        let stages = self.features.iter().map(|feature| feature.stage());
+        let mut see_through_left = stages.filter(|stage| *stage == Stage::SeeThrough).count();
+        let mut solid_left = self.features.len() - see_through_left;
         let resolve = (solid_left == 0).then_some(&targets.solid);
         let background = Some(view.style.get::<Fog>().background);
         let mut pass = targets.begin(encoder, "opaque", background, resolve, time("opaque"));
@@ -352,10 +393,9 @@ impl Renderer {
         }
         drop(pass);
 
-        let mut see_through_left = of_stage(Stage::SeeThrough).count();
         for feature in &self.features {
             let resolve = match feature.stage() {
-                Stage::Solid => {
+                Stage::Solid | Stage::OverSolid => {
                     solid_left -= 1;
                     (solid_left == 0).then_some(&targets.solid)
                 }
@@ -386,7 +426,13 @@ impl Renderer {
 }
 
 impl Targets {
-    fn new(device: &wgpu::Device, size: (u32, u32), see_through: bool, post: &PostPasses) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        size: (u32, u32),
+        see_through: bool,
+        shapes: bool,
+        post: &PostPasses,
+    ) -> Self {
         let texture = |label, format, sample_count| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -413,6 +459,7 @@ impl Targets {
             size,
             color: texture("scene samples", SCENE_FORMAT, MULTISAMPLE.count),
             post: post.targets(device, size, complete.as_ref().unwrap_or(&solid), &depth),
+            shapes: shapes.then(|| Shapes::new(device, size)),
             solid,
             complete,
             depth,
@@ -547,6 +594,11 @@ mod tests {
         assert_eq!(draw(Grass)[2], "grass");
         assert_eq!(draw(Foliage)[2], "foliage");
         assert_eq!(draw(Glass)[2], "glass");
+        let lines = ["shadow", "shapes", "opaque", "outlines", "composite"];
+        assert_eq!(draw(Outlines), lines);
+        assert_eq!(draw(Lamps), ["shadow", "opaque", "composite"]);
+        // Lines go over everything solid, whatever the order in the list.
+        assert_eq!(draw((Outlines, Foliage))[3..5], ["foliage", "outlines"]);
         // See-through things come last, whatever the order in the list.
         assert_eq!(draw((Glass, Grass))[2..4], ["grass", "glass"]);
     }

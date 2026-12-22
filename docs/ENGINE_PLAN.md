@@ -6,7 +6,8 @@ The glade stays as the first sample game and as a visual regression test.
 
 This file replaces the "what comes next" part of `PLAN.md` after milestone 10.
 
-**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b.**
+**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. Stage 1 of the plant shop is
+finished and waits for review.**
 
 ## Instructions for Claude
 
@@ -43,15 +44,16 @@ Done means, for every milestone
 - Report what the samples had to work around. Those are the engine's real gaps.
 - Update this file, commit, then STOP for review.
 
-## The three sample games
+## The sample games
 
 | Sample | Kind | What it forces the engine to have |
 |---|---|---|
 | **glade** | Mood piece, exists | Painterly look, grass, glass, skeletal animation |
+| **plant_shop** | Run a shop: grow plants, serve customers, buy upgrades. Stage 1 of 4 exists | Ink outlines, lamps, windows, picking with the mouse, several characters, game UI, paths, spawning |
 | **marble** | Roll a ball through 3 short levels, collect, reach the goal | Rigid bodies, triggers, level changes, score, restart, a plain bright look |
 | **ruins** | Small third-person adventure: explore, avoid 2 kinds of enemies, open doors with keys | Many animated characters, enemy behaviour, checkpoints, indoor lights, saving |
 
-If all three run on the same unmodified engine crate, it is an engine.
+If all four run on the same unmodified engine crate, it is an engine.
 
 ## Design (approved)
 
@@ -75,7 +77,7 @@ template/                  the smallest game
 tools/                     package.ps1 (takes the folder of a game), compare.py
 ```
 
-`samples/marble` joins in 12 and `samples/ruins` in 14.
+`samples/plant_shop` came before 12, `samples/marble` and `samples/ruins` join in 14.
 
 One engine crate with modules, not one crate per feature. Splitting later is easy, and doing it now
 would make every type public between crates.
@@ -220,7 +222,8 @@ What the glade has to work around, and where it gets fixed:
 | Workaround | Fixed in |
 |---|---|
 | Asks for fixed keys | 13 |
-| Only one skeleton, one filled glass and one thing that bends grass can be shown at a time | 14 |
+| Only one skeleton can be shown at a time | Shop 2 |
+| Only one filled glass and one thing that bends grass can be shown at a time | 14 |
 
 The task was:
 - Workspace with `engine` and `samples/glade`. The `Game` trait, `Context`, and `template`.
@@ -232,14 +235,53 @@ The task was:
   or "liquid" in `crates/engine` finds nothing. The template opens a window in under 30 lines.
 - **Risk:** the biggest refactor of all. Move first, improve later. No new features here.
 
+### Plant shop, in 4 stages
+A complete small game, asked for by the user on 22 Dec 2026, before marble. It pulls features forward from later milestones, so
+those milestones shrink. **Build none of these twice.**
+
+| Stage | The game gets | The engine gets | Comes from |
+|---|---|---|---|
+| 1, finished | The look, a still image | `Outlines` | new, was not planned |
+| | | `Lamps` (no shadows), a glow for each object | 14 |
+| | | `window` material in `Glass` | 14, new |
+| 2 | Walk, plant, water, grow, carry, sell to one kind of customer | Any number of skeletons, tint for each object | 14 |
+| | | Spawning, removing, parents, prefab patches, `Ready`, timers, random numbers | 12 |
+| | | Mouse position, clicks, what is under the mouse | 13 and 15 (ray casts) |
+| | | Finding a way around furniture | 17 |
+| | | Labels at a place in the world | 16 |
+| 3 | All plants and customers, patience, reputation, upgrades, day summary, winning and losing | Data files of a game's own, with hot reload | 12 |
+| | | Text, buttons, bars in the game's own style | 16 |
+| | | Solid things that appear later (a bought shelf) | 15 |
+| 4 | Animations, sound, tutorial, menus, saving, package | Blending between clips | 17 |
+| | | Saving objects that were added or removed | 10b's known limit |
+
+Decided: the fastest plant grows in about 1.5 minutes, the slowest in about two days, and pots stay overnight. The shopkeeper and
+the customers share one skeleton. A day lasts about 4 minutes. 5 stars of reputation win, going bankrupt loses.
+
+Done means, for each stage: the usual checks, scripted play without a window (from 2: plant, grow, sell, check the money; from 3: a
+full day, winning and losing), the 3 biggest gaps to `docs/shop_reference.webp`, and under 16.6 ms with 8 customers and 60 plants.
+
+What stage 1 was missing or had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| One skeleton per scene, so only the shopkeeper is there | Shop 2 |
+| Lamps cast no shadows and shine through furniture and walls | 14 |
+| The shadow map has a fixed size for a whole scene, so shadow edges get steps when zoomed in | 14 |
+| Glowing parts and see-through panes get no ink line of their own | when it bothers someone |
+| Every copy of a prefab has the same colours | Shop 2 |
+| A plant and its pot are two separate objects, placed by the layout script | Shop 2 |
+
+- **Maths:** finding lines in a picture of normals and distances, lamp falloff. See the log in `PLAN.md`.
+
 ### 12. Entities, components and prefabs
+What the shop's stages 2 and 3 already built is left out here.
 - Games register components, and scene files attach them: `"door": (model: .., components: [..])`.
 - Prefabs are patches: a scene names a prefab and lists only what differs. Every other field keeps
   the prefab's value, or the component's default.
 - A `Ready` event fires once an object and all its children have loaded and spawned, children first.
 - Parent and child transforms, spawning and despawning, events, timers, seeded random numbers.
-- **Sample:** `marble` starts here as one small plain level: coins spin, are collected and come back. The
-  glade alone would use neither spawning nor timers. The marble itself starts rolling in 15.
+- **Sample:** the plant shop. If its stages leave nothing of this list, skip 12.
 - Errors name the file, the object and the field.
 - **Maths:** transform hierarchies, local and world space.
 - **Risk:** inventing a second Bevy. hecs plus plain functions called in a fixed order is enough.
@@ -250,14 +292,14 @@ The task was:
 - **Maths:** round dead zones and response curves.
 
 ### 14. A general renderer
-- Many point and spot lights with a few shadows, many skeletons, sky, shadows that follow the camera.
+- Shadows for a few lamps, spot lights, sky, shadows that follow the camera.
 - A `standard` lit material (colour, roughness, metal, normal map) next to the painterly one. Each
   game chooses its look in its style file.
 - Animated characters are culled by their current pose, so a raised arm does not vanish at the edge
   of the screen.
 - Culling and automatic instancing for everything, not only grass. A quality preset and a resolution
   scale.
-- **Samples:** marble gets its look (standard material, sky, following shadows). `ruins` starts here as
+- **Samples:** marble starts here with its look (standard material, sky, following shadows). `ruins` starts here as
   one indoor room with lamps and several characters, because nothing else needs many lights yet.
 - **Maths:** Cook-Torrance shading, light falloff, shadow cascades.
 - **Risk:** GPU time. Test 50 lights and 100 characters, and publish the numbers.
@@ -322,7 +364,7 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
-- The order is 11, 10b, 12, 13, 14, 15, the Bevy checkpoint, then 16 to 20.
+- The order is 11, 10b, the plant shop (stages 1 to 4), what is left of 12, then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.
 - 17 to 20 can change order to suit the game you want to make.
@@ -331,5 +373,5 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Prompt for the next session
 
-Run `/clear` and paste: `Read CLAUDE.md, PLAN.md and docs/ENGINE_PLAN.md. Do milestone 10b only, and stop for review.`
-For each later one: `Read docs/ENGINE_PLAN.md and do the next milestone.`
+Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do stage 2 of the plant shop only, and stop for review.`
+For each later one: `Read docs/ENGINE_PLAN.md and do the next stage or milestone.`

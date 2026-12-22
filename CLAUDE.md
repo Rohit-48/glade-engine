@@ -1,13 +1,14 @@
 # Glade
 
-A reusable 3D engine in Rust for many small and medium games. The glade is its first sample game, marble and
-ruins follow. `docs/ENGINE_PLAN.md` holds the rules, design and milestones from 11 on, and wins over `PLAN.md`, which
+A reusable 3D engine in Rust for many small and medium games. The glade is its first sample game and the plant shop its
+second (stage 1 of 4 is done). Marble and ruins follow. `docs/ENGINE_PLAN.md` holds the rules, design and milestones from 11 on, and wins over `PLAN.md`, which
 holds milestones 0 to 10, the glade's style targets and the log.
 `docs/reference.png` is the target of the glade sample only: match its mood and style, never copy it.
 
 ## Where things are
 - `crates/engine`: the engine and its shaders. `src/game.rs` holds what a game sees: `Game`, `Plugin`, `Context`.
 - `crates/engine/src/plugins`: the parts a game switches on.
+- `samples/plant_shop`: a shop game in 4 stages. `docs/MODELS.md` there lists its models, sizes, bones and clips.
 - `samples/glade`: the first sample. `template`: the smallest game, copied to start a new one (`template/README.md`).
 - New games live in their own folders outside this repository, with the engine as a path dependency.
 
@@ -17,6 +18,7 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 
 - `cargo run -p glade` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, Esc menu). `-p my_game` is
   the template. Every game has the F1 panel, and F2 flies with WASD and Q/E.
+- `cargo run -p plant_shop` (right mouse drag turns a little, wheel zooms).
 - `cargo run -p glade -- --frame 120 --shot out.png`, for every game. `--awake` is the glade's own option.
 - `cargo run -p glade -- --timings` prints the median GPU time per pass and the CPU time per step
 - `powershell.exe -ExecutionPolicy Bypass -File tools/package.ps1 samples/glade` builds the zip for other computers in
@@ -24,11 +26,12 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 - `cargo fmt --all --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace`
-- `grep -rniE "lantern|creature|glade|liquid" crates/engine` must find nothing
+- `grep -rniE "lantern|creature|glade|liquid|shop|keeper|customer" crates/engine` must find nothing
 - `python3 tools/compare.py out.png` compares the glade's brightness with the reference
 
 Placeholders: `python3 samples/glade/tools/placeholder_sounds.py`, and Blender with `-b --factory-startup -P` and
-`samples/glade/blender/placeholders.py` or `template/blender/start.py`. The glade's scripts never overwrite a file, because
+`samples/glade/blender/placeholders.py`, `samples/plant_shop/blender/placeholders.py` (add `-- name` for one model) or
+`template/blender/start.py`. The samples' scripts never overwrite a file, because
 the user replaces placeholders with finished models.
 
 ## Engine rules
@@ -54,13 +57,16 @@ the user replaces placeholders with finished models.
   only one plugin needs goes into that plugin's own uniform (group 3), not into `Frame`.
 - `kept_share` and `SHRINK` in `src/plugins/grass.rs` must match `grass.wgsl`, and `Blade` in `src/plugins/meadow.rs` must
   match the shader's `Blade`.
-- Material names in the glTF choose the shading: `terrain`, `moss_rock`, `foliage`, `glass`, `filling`, `glow`, otherwise the
-  plain ramp. A suffix after a dot is ignored. A prefab can map other names: `materials: {"liquid": Filling}`.
+- Material names in the glTF choose the shading: `terrain`, `moss_rock`, `foliage`, `glass`, `filling`, `window`, `glow`, otherwise
+  the plain ramp. Stops at nearly the same place in the ramp give hard shading steps. A suffix after a dot is ignored. A prefab can map other names: `materials: {"liquid": Filling}`.
 - Models are solid as drawn, unless they contain meshes named `col_...`, which are never drawn. Prefabs with
   `moves: true` are not solid.
 - `MAX_JOINTS` in `src/animation.rs` and `Influence` in `src/assets/gltf.rs` must match `common.wgsl`.
 - A plugin with a render pass implements `Feature` in `src/render/mod.rs`. The order there is fixed: solid things first,
   see-through things last. Draw what hides other things first: ground before rocks cost 0.16 ms.
+- `Outlines` needs the shapes picture (`src/render/shapes.rs`): object number, normal and distance of what is in front. It is only
+  drawn when a plugin asks for it. A plugin that draws solid things with its own shader draws into it too (`draw_shapes`).
+- `Lamps` lights with the 16 lamps nearest to the camera, without shadows. The count must match `common.wgsl`.
 - WGSL entry points can't call each other. Put shared code in a plain function.
 - Sounds are listed in the game's `assets/audio.ron` and played with `ctx.play(name, place)`. Each channel there gets a slider.
 - A saved game holds the differences from the scene file, for components marked with `App::saves`, by the object's name in the
@@ -84,6 +90,10 @@ the user replaces placeholders with finished models.
 - Where light falls is in the scene file, how it looks is in the style.
 - Its pictures at frame 0, 120 and 400 (`--awake`) are the engine's regression test: compare the pixels before and after a
   change that should not change the look.
+
+## The plant shop
+- `docs/shop_reference.webp` is its target: match mood and style, never copy the character or layout.
+- 1 unit = 1 metre. The brief, its rules and stages are in `docs/ENGINE_PLAN.md`. Stop for review after each stage.
 
 ## Finishing a milestone
 From 11 on:

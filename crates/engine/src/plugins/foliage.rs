@@ -10,7 +10,7 @@ use crate::{
     game::{Plugin, Setup},
     render::{
         self, DEPTH_TEST, Feature, GpuScene, MULTISAMPLE, SCENE_FORMAT, Shared, Stage, Uniform,
-        View, shadow_pipeline, vertex_layouts,
+        View, shadow_pipeline, shape_pipeline, vertex_layouts,
     },
     style::{Panel, Section},
 };
@@ -86,6 +86,7 @@ struct Pipelines {
     leaves: wgpu::RenderPipeline,
     /// Leaves need their texture here too, to cut the shadow to shape.
     shadows: wgpu::RenderPipeline,
+    shapes: wgpu::RenderPipeline,
 }
 
 struct FoliageFeature {
@@ -143,6 +144,12 @@ impl Feature for FoliageFeature {
         scene.draw_kind(pass, MaterialKind::Foliage, false);
     }
 
+    fn draw_shapes(&self, pass: &mut wgpu::RenderPass<'_>, scene: &GpuScene) {
+        pass.set_pipeline(&self.pipelines.shapes);
+        pass.set_bind_group(3, &self.uniform.group, &[]);
+        scene.draw_kind(pass, MaterialKind::Foliage, false);
+    }
+
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, scene: &GpuScene) {
         pass.set_pipeline(&self.pipelines.leaves);
         pass.set_bind_group(3, &self.uniform.group, &[]);
@@ -196,6 +203,7 @@ fn create_pipelines(
         });
         Pipelines {
             leaves,
+            shapes: shape_pipeline(device, shadow_layout, module, "vs_shape", &buffers, None),
             shadows: shadow_pipeline(
                 device,
                 shadow_layout,
