@@ -17,6 +17,8 @@ struct Post {
     blur_limit: f32,
     sharp_range: f32,
     near_plane: f32,
+    // Size of the scene's picture compared to the finished one.
+    resolution: f32,
 }
 
 @group(0) @binding(0) var<uniform> post: Post;

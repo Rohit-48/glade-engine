@@ -1,5 +1,7 @@
 //! Runs a game step by step. `app.rs` does it in real time, `headless.rs` without a window.
 
+use std::{cell::RefCell, collections::BTreeMap};
+
 use anyhow::{Context as _, Result};
 use hecs::{Entity, EntityBuilder, World};
 use winit::keyboard::KeyCode;
@@ -16,8 +18,9 @@ use crate::{
     plugins::Solids,
     random::Random,
     render::View,
-    save::{Added, Components, SaveFiles, SavedGame},
+    save::{Added, Components, SaveFiles, SavedGame, Unsaved},
     scene::{Placed, Scene, Spawned},
+    screen::Screen,
     settings::Settings,
     time::STEP,
     transform::Transform,
@@ -44,6 +47,18 @@ pub struct Runner<G> {
     camera_before: Camera,
     focus_before: f32,
     steps: u64,
+    is_resting: bool,
+    /// Saved games are compared to this. Making it takes longer than comparing.
+    fresh: RefCell<Option<Fresh>>,
+}
+
+/// The scene as it starts.
+struct Fresh {
+    scene_number: u32,
+    world: World,
+    objects: Vec<Entity>,
+    /// One object of each prefab that something was added from.
+    prefabs: BTreeMap<String, Entity>,
 }
 
 impl<G: Game> Runner<G> {
@@ -55,12 +70,14 @@ impl<G: Game> Runner<G> {
         let folder = (!headless).then(|| folder(&app.name));
         let mut settings = folder.as_deref().map(Settings::load).unwrap_or_default();
         settings.channels = setup.channels.clone().unwrap_or_default();
+        settings.choices = setup.choices.clone();
         let mut ctx = Context {
             camera,
             focus: glam::Vec3::ZERO,
             input: Input::default(),
             style,
             settings,
+            screen: Screen::default(),
             random: Random::new(if headless { 1 } else { seconds_now() }),
             physics: None,
             sounds: setup.channels.is_some().then(Default::default),
@@ -80,6 +97,7 @@ impl<G: Game> Runner<G> {
                 kinds: setup.saved.clone(),
                 version: app.save_version,
                 convert: app.convert,
+                writing: None,
             },
             save_as: None,
             scene_edited: false,
@@ -109,6 +127,8 @@ impl<G: Game> Runner<G> {
             camera_before: camera,
             focus_before: NEAREST_FOCUS,
             steps: 0,
+            is_resting: false,
+            fresh: RefCell::default(),
         };
         runner.enter(None, Some(&first))?;
         Ok(runner)
@@ -199,14 +219,29 @@ impl<G: Game> Runner<G> {
 
     /// What `Context::save` would write now.
     pub fn saved_game(&self) -> Result<SavedGame> {
-        let mut start = World::new();
-        let started = self.scene.spawn(&mut start, &self.setup, None)?;
+        let mut fresh = self.fresh.borrow_mut();
+        let fresh = match &mut *fresh {
+            Some(fresh) if fresh.scene_number == self.scene_number => fresh,
+            old => {
+                let mut world = World::new();
+                old.insert(Fresh {
+                    scene_number: self.scene_number,
+                    objects: self.scene.spawn(&mut world, &self.setup, None)?,
+                    world,
+                    prefabs: BTreeMap::new(),
+                })
+            }
+        };
+        let saved = &self.setup.saved;
         let mut game = SavedGame::new(&self.scene_name);
         let mut left = vec![false; self.scene.objects.len()];
         for (entity, placed) in self.world.query::<(Entity, &Placed)>().iter() {
+            if is_unsaved(&self.world, entity) {
+                continue;
+            }
             left[placed.object] = true;
-            let before = (&start, started[placed.object]);
-            let changed = self.setup.saved.difference((&self.world, entity), before)?;
+            let before = (&fresh.world, fresh.objects[placed.object]);
+            let changed = saved.difference((&self.world, entity), before)?;
             if !changed.is_empty() {
                 game.add(&self.scene.objects[placed.object].name, changed);
             }
@@ -216,10 +251,8 @@ impl<G: Game> Runner<G> {
         game.removed = gone.map(|(object, _)| object.name.clone()).collect();
 
         let mut query = self.world.query::<(Entity, &Spawned, &Transform)>();
-        // A child belongs to something else, which has to add it again.
         let query = query.iter().filter(|(entity, ..)| {
-            let is_child = self.world.satisfies::<&ChildOf>(*entity);
-            !is_child && self.setup.saved.worth_saving(&self.world, *entity)
+            saved.worth_saving(&self.world, *entity) && !is_unsaved(&self.world, *entity)
         });
         let mut added: Vec<_> = query.collect();
         // The same things always make the same file, however they got there.
@@ -230,12 +263,19 @@ impl<G: Game> Runner<G> {
         });
         for (entity, spawned, place) in added {
             let prefab = self.scene.prefab_of(spawned);
-            let before = start.reserve_entity();
-            let new = &mut EntityBuilder::new();
-            self.scene
-                .appear(&mut start, before, prefab, new, None, &self.setup)?;
+            let before = match fresh.prefabs.get(prefab) {
+                Some(entity) => *entity,
+                None => {
+                    let entity = fresh.world.reserve_entity();
+                    let (world, own) = (&mut fresh.world, &mut EntityBuilder::new());
+                    let scene = &self.scene;
+                    scene.appear(world, entity, prefab, own, None, &self.setup)?;
+                    fresh.prefabs.insert(prefab.to_owned(), entity);
+                    entity
+                }
+            };
             let now = (&self.world, entity);
-            let mut components = self.setup.saved.difference(now, (&start, before))?;
+            let mut components = saved.difference(now, (&fresh.world, before))?;
             components.remove("transform");
             game.added.push(Added {
                 prefab: prefab.to_owned(),
@@ -261,9 +301,8 @@ impl<G: Game> Runner<G> {
     /// Saves, and then goes to another scene, if the game has asked for that.
     pub(crate) fn change_scene(&mut self) -> Result<()> {
         if let Some(slot) = self.ctx.save_as.take() {
-            let game = self.saved_game();
-            match game.and_then(|game| self.ctx.save_files.write(&slot, &game)) {
-                Ok(()) => log::info!("saved the game as {slot}"),
+            match self.saved_game() {
+                Ok(game) => self.ctx.save_files.write(&slot, game),
                 Err(error) => log::error!("could not save the game: {error:#}"),
             }
         }
@@ -280,8 +319,37 @@ impl<G: Game> Runner<G> {
         self.game.closing(&self.world, &mut self.ctx);
         self.ctx.next_scene = None;
         self.change_scene()?;
+        self.ctx.save_files.finish();
         self.ctx.settings.write();
         Ok(())
+    }
+
+    /// The window has lost the focus. The game saves and then stands still, and `step` should not be called
+    /// until `wake`.
+    pub fn rest(&mut self) -> Result<()> {
+        self.is_resting = true;
+        self.ctx.input.clear();
+        for plugin in &mut self.plugins {
+            plugin.rest(true);
+        }
+        self.game.resting(&mut self.world, &mut self.ctx);
+        self.ctx.settings.write();
+        self.change_scene()?;
+        // From now on anything may happen to the program.
+        self.ctx.save_files.finish();
+        Ok(())
+    }
+
+    /// The window is back in front.
+    pub fn wake(&mut self) {
+        self.is_resting = false;
+        for plugin in &mut self.plugins {
+            plugin.rest(false);
+        }
+    }
+
+    pub(crate) fn is_resting(&self) -> bool {
+        self.is_resting
     }
 
     /// Advances the world by exactly one `time::STEP`.
@@ -342,6 +410,7 @@ impl<G: Game> Runner<G> {
             camera,
             focus_distance: self.focus_before + (ctx.focus_distance - self.focus_before) * alpha,
             time: (self.steps as f32 + alpha - 1.0) * STEP,
+            resolution: ctx.screen.resolution(),
         }
     }
 }
@@ -390,6 +459,19 @@ fn appear(
     Ok(())
 }
 
+/// Whether an object or something that it belongs to is marked as `Unsaved`.
+fn is_unsaved(world: &World, mut entity: Entity) -> bool {
+    loop {
+        if world.satisfies::<&Unsaved>(entity) {
+            return true;
+        }
+        match world.get::<&ChildOf>(entity) {
+            Ok(child) => entity = child.parent,
+            Err(_) => return false,
+        }
+    }
+}
+
 fn remove(world: &mut World, solids: Option<&mut Solids>, entity: Entity) {
     // Asking twice does no harm.
     let _ = world.despawn(entity);
@@ -402,4 +484,29 @@ fn remove(world: &mut World, solids: Option<&mut Solids>, entity: Entity) {
 fn seconds_now() -> u64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     now.map_or(0, |time| time.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_belongs_to_something_unsaved_is_not_saved_either() {
+        let mut world = World::new();
+        let child = |parent| ChildOf::new(parent, Transform::default());
+        let bag = world.spawn((Unsaved,));
+        let purse = world.spawn((child(bag),));
+        let coin = world.spawn((child(purse),));
+        let table = world.spawn((0,));
+        let cup = world.spawn((child(table),));
+        for (entity, expected) in [
+            (bag, true),
+            (purse, true),
+            (coin, true),
+            (table, false),
+            (cup, false),
+        ] {
+            assert_eq!(is_unsaved(&world, entity), expected);
+        }
+    }
 }

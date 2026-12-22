@@ -6,6 +6,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    thread::JoinHandle,
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -48,6 +49,10 @@ pub(crate) struct Added {
     /// What is different from the prefab.
     pub components: Components,
 }
+
+/// Keeps an object and its children out of saved games, as if they were gone already.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Unsaved;
 
 impl SavedGame {
     /// The scene as it starts.
@@ -261,6 +266,8 @@ pub(crate) struct SaveFiles {
     pub kinds: SavedKinds,
     pub version: u32,
     pub convert: Option<Convert>,
+    /// Writes the last file. A disk can take its time, and the game should not stutter meanwhile.
+    pub writing: Option<JoinHandle<()>>,
 }
 
 impl SaveFiles {
@@ -269,15 +276,36 @@ impl SaveFiles {
         Some(self.folder.as_ref()?.join(format!("{slot}.ron")))
     }
 
-    pub fn write(&self, slot: &str, game: &SavedGame) -> Result<()> {
-        match self.path(slot) {
-            Some(path) => files::write(&path, &game.to_text(self.version)?),
-            None => Ok(()),
+    /// Starts to write. The file is only sure to be there after `finish`.
+    pub fn write(&mut self, slot: &str, game: SavedGame) {
+        let Some(path) = self.path(slot) else {
+            return;
+        };
+        // Two at once could end in the wrong order.
+        self.finish();
+        let version = self.version;
+        self.writing = Some(std::thread::spawn(move || {
+            let text = game.to_text(version);
+            match text.and_then(|text| files::write(&path, &text)) {
+                // Some games save every few seconds.
+                Ok(()) => log::debug!("saved {}", path.display()),
+                Err(error) => log::error!("could not save the game: {error:#}"),
+            }
+        }));
+    }
+
+    /// Waits until everything is written.
+    pub fn finish(&mut self) {
+        if let Some(writing) = self.writing.take()
+            && writing.join().is_err()
+        {
+            log::error!("could not save the game");
         }
     }
 
     /// None if there is no saved game, or one that can't be used. That one is set aside.
-    pub fn read(&self, slot: &str, settings: &mut Settings) -> Option<SavedGame> {
+    pub fn read(&mut self, slot: &str, settings: &mut Settings) -> Option<SavedGame> {
+        self.finish();
         let path = self.path(slot)?;
         self.try_read(&path, settings).unwrap_or_else(|error| {
             files::set_aside(&path, &error);
@@ -409,7 +437,23 @@ mod tests {
             kinds: kinds(),
             version,
             convert,
+            writing: None,
         }
+    }
+
+    #[test]
+    fn the_last_of_many_quick_saves_wins() {
+        let folder = TestFolder::new("quick-saves");
+        let mut files = files(&folder, 1, None);
+        for coins in 0..20 {
+            let mut game = SavedGame::new("anywhere");
+            game.set("me", "coins", &Coins(coins)).unwrap();
+            files.write("one", game);
+        }
+        files.finish();
+        let text = std::fs::read_to_string(folder.0.join("one.ron")).unwrap();
+        let game = SavedGame::from_text(&text).unwrap();
+        assert_eq!(game.objects["me"]["coins"].get_ron(), "(19)");
     }
 
     #[test]
@@ -438,7 +482,7 @@ mod tests {
     #[test]
     fn a_damaged_saved_game_is_kept_aside() {
         let folder = TestFolder::new("damaged-save");
-        let files = files(&folder, 2, None);
+        let mut files = files(&folder, 2, None);
         let settings = &mut Settings::default();
         assert_eq!(files.read("one", settings), None);
         for text in [
@@ -482,7 +526,7 @@ mod tests {
         let path = folder.0.join("one.ron");
         std::fs::write(&path, "(version: 1, loud: true)").unwrap();
         let mut settings = Settings::load(&folder.0);
-        let files = files(&folder, 2, Some(convert));
+        let mut files = files(&folder, 2, Some(convert));
         assert_eq!(files.read("one", &mut settings), None);
         assert!(!path.exists());
         assert_eq!(Settings::load(&folder.0).volume("Music"), 1.0);

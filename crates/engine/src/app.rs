@@ -1,18 +1,25 @@
 //! Starting a game: its options, the window and the event loop.
 
-use std::{collections::BTreeSet, path::PathBuf, process::ExitCode, sync::Arc, time::Instant};
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use glam::Vec2;
 use serde::Serialize;
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{
         DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
     },
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{Window, WindowId},
+    window::{Window, WindowId, WindowLevel},
 };
 
 use crate::{
@@ -24,11 +31,15 @@ use crate::{
     render::{WindowRenderer, shader_folder},
     runner::Runner,
     save::Convert,
+    screen::{Pace, Place},
+    settings::Choice,
     style::Section,
     time::FixedStep,
 };
 
 const SHOT_SIZE: (u32, u32) = (1920, 1080);
+/// A click on a resting window comes this soon after the focus. It is only meant to wake the game.
+const WAKING_CLICK: Duration = Duration::from_millis(200);
 
 /// Everything the engine needs to know before a game starts.
 pub struct App {
@@ -36,6 +47,7 @@ pub struct App {
     pub(crate) setup: Setup,
     pub(crate) plugins: Vec<Box<dyn Plugin>>,
     flags: Vec<&'static str>,
+    rests: bool,
     pub(crate) save_version: u32,
     pub(crate) convert: Option<Convert>,
 }
@@ -52,6 +64,8 @@ pub(crate) struct Options {
     ui: bool,
     /// Print how long everything takes instead of opening a window.
     timings: bool,
+    /// Size of the picture.
+    size: Option<(u32, u32)>,
     /// The game's own options.
     pub flags: BTreeSet<&'static str>,
 }
@@ -64,6 +78,7 @@ impl App {
             setup: Setup::default(),
             plugins: Vec::new(),
             flags: Vec::new(),
+            rests: false,
             save_version: 1,
             convert: None,
         }
@@ -101,6 +116,22 @@ impl App {
         self
     }
 
+    /// Lets the player choose something in the settings. The first option is the default. Read it with
+    /// `Settings::choice`.
+    pub fn choice(mut self, name: &'static str, options: &'static [&'static str]) -> Self {
+        assert!(!options.is_empty(), "{name} needs options");
+        self.setup.choices.push(Choice { name, options });
+        self
+    }
+
+    /// Without the focus, the game rests: no steps, no pictures and no sound, so that another program gets
+    /// the whole computer. It goes on right where it was. See `Game::resting`. While the F1 panel
+    /// is open it doesn't rest, so that changes to files show up next to the program that makes them.
+    pub fn rest_without_focus(mut self) -> Self {
+        self.rests = true;
+        self
+    }
+
     /// Adds an option to the command line, see `Context::flag`. For testing.
     pub fn flag(mut self, name: &'static str) -> Self {
         self.flags.push(name);
@@ -134,14 +165,15 @@ impl App {
         let options = Options::parse(std::env::args().skip(1), &self.flags)?;
         let (shot, timings, ui) = (options.shot.clone(), options.timings, options.ui);
         if shot.is_none() && !timings {
-            return run_window(Runner::new(self, game, options, false)?);
+            let rests = self.rests;
+            return run_window(Runner::new(self, game, options, false)?, rests);
         }
         let frame = options.frame.unwrap_or(120);
+        let (width, height) = options.size.unwrap_or(SHOT_SIZE);
         let mut runner = Runner::new(self, game, options, true)?;
         for _ in 0..frame {
             runner.step()?;
         }
-        let (width, height) = SHOT_SIZE;
         if let Some(path) = shot {
             let picture = match ui {
                 true => headless::render_with_ui(&mut runner, width, height)?,
@@ -177,13 +209,22 @@ impl Options {
                 "--shot" => parsed.shot = Some(value()?.into()),
                 "--ui" => parsed.ui = true,
                 "--timings" => parsed.timings = true,
+                "--size" => {
+                    let value = value()?;
+                    let size = value.split_once('x').and_then(|(width, height)| {
+                        Some((width.parse().ok()?, height.parse().ok()?))
+                    });
+                    let size = size.filter(|(width, height)| *width > 0 && *height > 0);
+                    parsed.size = Some(size.context("--size looks like 1280x720")?);
+                }
                 _ => {
                     let name = option.strip_prefix("--").unwrap_or_default();
                     let Some(flag) = flags.iter().find(|flag| **flag == name) else {
                         let own: String = flags.iter().map(|f| format!(" [--{f}]")).collect();
                         bail!(
                             "unknown option {option}\noptions: [--scene name] [--shot out.png] \
-                             [--ui] [--timings] [--frame 120]{own}"
+                             [--ui] [--timings] [--frame 120] \
+                             [--size 1920x1080]{own}"
                         );
                     };
                     parsed.flags.insert(flag);
@@ -191,8 +232,10 @@ impl Options {
             }
         }
         ensure!(
-            parsed.shot.is_some() || parsed.timings || parsed.frame.is_none(),
-            "--frame only works together with --shot or --timings"
+            parsed.shot.is_some()
+                || parsed.timings
+                || (parsed.frame.is_none() && parsed.size.is_none()),
+            "--frame and --size only work together with --shot or --timings"
         );
         Ok(parsed)
     }
@@ -200,7 +243,7 @@ impl Options {
 
 /// Opens the window and runs until it is closed. Fails if anything went wrong on the way,
 /// including wgpu errors that did not stop the program.
-fn run_window<G: Game>(runner: Runner<G>) -> Result<()> {
+fn run_window<G: Game>(runner: Runner<G>, rests: bool) -> Result<()> {
     let mut folders = vec![asset_path("")];
     folders.extend(shader_folder());
     let event_loop = EventLoop::new()?;
@@ -210,6 +253,11 @@ fn run_window<G: Game>(runner: Runner<G>) -> Result<()> {
         watcher: Watcher::new(folders)?,
         clock: FixedStep::default(),
         last_frame: Instant::now(),
+        pace: Pace::new(Instant::now()),
+        rests,
+        woken: None,
+        pictures: 0,
+        pointer: None,
         running: None,
         failure: None,
     };
@@ -234,6 +282,15 @@ struct Windowed<G> {
     watcher: Watcher,
     clock: FixedStep,
     last_frame: Instant,
+    pace: Pace,
+    /// Whether the game wants to rest without focus.
+    rests: bool,
+    /// When the game last went on after a rest.
+    woken: Option<Instant>,
+    /// Pictures since the game began to rest.
+    pictures: u32,
+    /// The last event that has moved the mouse, if it is over the window.
+    pointer: Option<WindowEvent>,
     // None until the event loop starts, because winit only allows windows after that.
     running: Option<Running>,
     failure: Option<anyhow::Error>,
@@ -244,13 +301,64 @@ struct Running {
     renderer: WindowRenderer,
     /// Which scene the renderer has, see `Runner::scene_number`.
     scene_number: u32,
+    on_top: bool,
+    /// At least one picture is there.
+    has_drawn: bool,
+}
+
+impl Running {
+    /// Where an event has moved the mouse to, in the units of `Input::point_at`.
+    fn pointed_at(&self, event: &WindowEvent) -> Option<Vec2> {
+        let WindowEvent::CursorMoved { position, .. } = event else {
+            return None;
+        };
+        let size = self.window.inner_size();
+        let share = |at: f64, whole: u32| (2.0 * at / f64::from(whole.max(1)) - 1.0) as f32;
+        let (x, y) = (
+            share(position.x, size.width),
+            share(position.y, size.height),
+        );
+        Some(Vec2::new(x, -y))
+    }
+
+    /// Where the window is now. None while it is minimised.
+    fn place(&self, before: Option<Place>) -> Option<Place> {
+        if self.window.is_minimized() == Some(true) {
+            return None;
+        }
+        let maximized = self.window.is_maximized();
+        // This keeps the place that it goes back to.
+        let mut place = before.unwrap_or_default();
+        place.maximized = maximized;
+        if !maximized {
+            let (at, size) = (self.window.outer_position().ok()?, self.window.inner_size());
+            (place.x, place.y) = (at.x, at.y);
+            (place.width, place.height) = (size.width, size.height);
+        }
+        Some(place)
+    }
 }
 
 impl<G: Game> Windowed<G> {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let attributes = Window::default_attributes()
+        let mut attributes = Window::default_attributes()
             .with_title(&self.runner.name)
             .with_inner_size(LogicalSize::new(1280, 720));
+        if let Some(place) = self.runner.ctx.settings.window() {
+            let monitors = event_loop.available_monitors().map(|monitor| Place {
+                x: monitor.position().x,
+                y: monitor.position().y,
+                width: monitor.size().width,
+                height: monitor.size().height,
+                maximized: false,
+            });
+            if place.is_reachable(monitors) {
+                attributes = attributes
+                    .with_position(PhysicalPosition::new(place.x, place.y))
+                    .with_inner_size(PhysicalSize::new(place.width, place.height));
+            }
+            attributes = attributes.with_maximized(place.maximized);
+        }
         let window = Arc::new(event_loop.create_window(attributes)?);
         let mut renderer = WindowRenderer::new(window.clone(), &self.runner.setup)?;
         renderer.renderer.set_scene(&self.runner.scene);
@@ -260,8 +368,35 @@ impl<G: Game> Windowed<G> {
             window,
             renderer,
             scene_number: self.runner.scene_number,
+            on_top: false,
+            has_drawn: false,
         });
         Ok(())
+    }
+
+    /// Lets the game rest. It saves on the way.
+    fn rest(&mut self) -> Result<()> {
+        let Some(running) = &self.running else {
+            return Ok(());
+        };
+        if !self.rests || running.renderer.is_panel_open() || self.runner.is_resting() {
+            return Ok(());
+        }
+        self.runner.rest()?;
+        self.pictures = 0;
+        log::info!("resting");
+        Ok(())
+    }
+
+    fn wake(&mut self) {
+        if self.runner.is_resting() {
+            self.runner.wake();
+            let now = Instant::now();
+            // The time in between doesn't count.
+            (self.last_frame, self.woken) = (now, Some(now));
+            self.pace = Pace::new(now);
+            log::info!("going on, {} pictures were needed", self.pictures);
+        }
     }
 
     /// Reloads changed files. Anything that fails to load is logged and keeps its old version.
@@ -298,8 +433,15 @@ impl<G: Game> Windowed<G> {
         let now = Instant::now();
         let elapsed = now - self.last_frame;
         self.last_frame = now;
-        for _ in 0..self.clock.advance(elapsed.as_secs_f64()) {
-            runner.step()?;
+        // While resting, Windows may still ask for a picture, for example of another size. That shows the
+        // same moment again.
+        if !runner.is_resting() {
+            for _ in 0..self.clock.advance(elapsed.as_secs_f64()) {
+                runner.step()?;
+            }
+            if let Some(place) = running.place(runner.ctx.settings.window()) {
+                runner.ctx.settings.set_window(place);
+            }
         }
         // The user interface may have asked for another scene in the last frame.
         runner.change_scene()?;
@@ -309,8 +451,16 @@ impl<G: Game> Windowed<G> {
             self.last_frame = Instant::now();
         }
 
+        self.pictures += 1;
         let had_input = !runner.ctx.menu.is_open();
         let save_style = running.renderer.render(runner, self.clock.alpha())?;
+        if running.on_top != runner.ctx.screen.on_top {
+            running.on_top = runner.ctx.screen.on_top;
+            running.window.set_window_level(match running.on_top {
+                true => WindowLevel::AlwaysOnTop,
+                false => WindowLevel::Normal,
+            });
+        }
         if had_input && runner.ctx.menu.is_open() {
             runner.ctx.input.clear();
         }
@@ -322,6 +472,10 @@ impl<G: Game> Windowed<G> {
         }
         if runner.ctx.quit {
             event_loop.exit();
+        }
+        // Somebody may have gone somewhere else while the game was loading.
+        if !std::mem::replace(&mut running.has_drawn, true) && !running.window.has_focus() {
+            return self.rest();
         }
         Ok(())
     }
@@ -350,9 +504,32 @@ impl<G: Game> ApplicationHandler for Windowed<G> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match &event {
+            WindowEvent::CursorMoved { .. } => self.pointer = Some(event.clone()),
+            WindowEvent::CursorLeft { .. } => self.pointer = None,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } if self.woken.is_some_and(|at| at.elapsed() < WAKING_CLICK) => return,
+            WindowEvent::Focused(true) if self.runner.is_resting() => {
+                self.wake();
+                // The mouse has moved meanwhile, or not at all, and then nobody would say where it is.
+                if let (Some(moved), Some(running)) = (&self.pointer, &mut self.running) {
+                    running.renderer.on_event(moved);
+                    self.runner.ctx.input.point_at(running.pointed_at(moved));
+                }
+            }
+            _ => {}
+        }
         let Some(running) = &mut self.running else {
             return;
         };
+        // Nobody would ever read these while the game rests.
+        if self.runner.is_resting()
+            && let WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. } = event
+        {
+            return;
+        }
         let ctx = &mut self.runner.ctx;
         let used_by_ui = running.renderer.on_event(&event) || ctx.menu.is_open();
         match event {
@@ -388,16 +565,9 @@ impl<G: Game> ApplicationHandler for Windowed<G> {
                 button: MouseButton::Left,
                 ..
             } if !used_by_ui => ctx.input.click(),
-            WindowEvent::CursorMoved { position, .. } => {
-                let size = running.window.inner_size();
-                let share = |at: f64, whole: u32| (2.0 * at / f64::from(whole.max(1)) - 1.0) as f32;
-                let (x, y) = (
-                    share(position.x, size.width),
-                    share(position.y, size.height),
-                );
-                ctx.input.point_at(Some(glam::Vec2::new(x, -y)));
+            WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. } => {
+                ctx.input.point_at(running.pointed_at(&event));
             }
-            WindowEvent::CursorLeft { .. } => ctx.input.point_at(None),
             WindowEvent::MouseWheel { delta, .. } if !used_by_ui => {
                 ctx.input.mouse_wheel(match delta {
                     MouseScrollDelta::LineDelta(_, lines) => lines,
@@ -405,19 +575,29 @@ impl<G: Game> ApplicationHandler for Windowed<G> {
                     MouseScrollDelta::PixelDelta(pixels) => pixels.y as f32 / 50.0,
                 });
             }
-            WindowEvent::Focused(false) => ctx.input.clear(),
+            WindowEvent::Focused(false) => {
+                ctx.input.clear();
+                let result = self.rest();
+                self.stop_on_error(event_loop, result);
+            }
             _ => {}
         }
     }
 
     /// Asks for the next frame. Asking while one is drawn is not safe: Windows can send a second
     /// paint message in the middle of the first, which swallows the request and freezes the picture.
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        // While minimised, nothing is drawn. Restoring sends events, and that starts it again.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        event_loop.set_control_flow(ControlFlow::Wait);
+        // While minimised or resting, nothing is drawn. Restoring sends events, and that starts it again.
         if let Some(running) = &self.running
             && running.window.is_minimized() != Some(true)
+            && !(self.runner.is_resting() && running.has_drawn)
         {
-            running.window.request_redraw();
+            let limit = self.runner.ctx.screen.frame_limit;
+            match self.pace.wait(Instant::now(), limit) {
+                None => running.window.request_redraw(),
+                Some(next) => event_loop.set_control_flow(ControlFlow::WaitUntil(next)),
+            }
         }
     }
 
@@ -445,6 +625,8 @@ mod tests {
         assert_eq!(options.scene, Some("demo".into()));
         assert_eq!(parse("").unwrap(), Options::default());
         assert!(parse("--timings --frame 3").unwrap().timings);
+        let small = parse("--timings --size 640x360").unwrap();
+        assert_eq!(small.size, Some((640, 360)));
         assert!(parse("--awake").unwrap().flags.contains("awake"));
     }
 
@@ -454,6 +636,9 @@ mod tests {
             "--shot",
             "--frame x --shot a.png",
             "--frame 5",
+            "--size 640x360",
+            "--timings --size 640",
+            "--timings --size 0x360",
             "--nope",
             "awake",
             "--scene",

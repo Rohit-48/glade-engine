@@ -40,7 +40,8 @@ struct PostUniform {
     blur_limit: f32,
     sharp_range: f32,
     near_plane: f32,
-    padding: [f32; 2],
+    resolution: f32,
+    padding: f32,
 }
 
 /// What a pass reads. The numbers are the bindings in the shaders.
@@ -385,7 +386,8 @@ impl PostUniform {
             blur_limit: focus.limit,
             sharp_range: focus.range,
             near_plane: NEAR,
-            padding: [0.0; 2],
+            resolution: view.resolution,
+            padding: 0.0,
         }
     }
 }

@@ -1,13 +1,50 @@
 // Rules of the shop. Changes show up while the game runs.
 (
+    // What is different between the two ways to play. Everything below this is the same for both.
+    modes: {
+        // For a few minutes in between. Nothing gets lost, and nobody is in a hurry.
+        Cosy: (
+            // A day is over after this many customers. With None it ends with the clock, see day_seconds.
+            customers: 6,
+            // Whether they go when they have waited too long.
+            customers_leave: false,
+            // Whether anybody in the queue can be served, or only the first.
+            any_order: true,
+            // Whether bad decisions cost stars.
+            stars_fall: false,
+            // Rent on the first evening, and how much more it is each day. Whoever can't pay is bankrupt.
+            rent: 0,
+            rent_rise: 0,
+            // How far plants can wilt. 1 is dead. Below 0.5 they can still be sold.
+            most_wilt: 0.45,
+            // Whether plants can get too much water. If not, the can always gives just enough.
+            can_drown: false,
+            // This seed is free for somebody who has nothing left to go on with.
+            gift: "moon_fern",
+            // Pictures per second, unless the player chooses something else.
+            frames: 30,
+        ),
+        Classic: (
+            customers: None,
+            customers_leave: true,
+            any_order: false,
+            stars_fall: true,
+            rent: 15,
+            rent_rise: 5,
+            most_wilt: 1.0,
+            can_drown: true,
+            gift: None,
+            frames: 60,
+        ),
+    },
+    // Seconds between two automatic saves. A crash costs no more than this.
+    save_every: 4.0,
+
     // A day in seconds. After that nobody comes in any more, but those in the queue can still be served.
     day_seconds: 240.0,
     start_money: 30,
     // Seeds in the cabinet on the first day.
     start_seeds: {"moon_fern": 3},
-    // Rent on the first evening, and how much more it is each day. Whoever can't pay is bankrupt.
-    rent: 15,
-    rent_rise: 5,
 
     // Stars, from 0 to 5.
     start_reputation: 1.0,

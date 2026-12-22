@@ -22,7 +22,7 @@ const OVERHEAD: f32 = 1.85;
 impl PlantShop {
     pub fn draw(&mut self, ui: &Ui, world: &World, ctx: &mut Context) {
         let style = ctx.style.get::<PanelStyle>().clone();
-        self.status(ui, &style);
+        self.status(ui, world, &style);
         if ctx.is_menu_open() {
             return;
         }
@@ -36,7 +36,7 @@ impl PlantShop {
     }
 
     /// Money, the clock and the stars, along the upper edge.
-    fn status(&self, ui: &Ui, style: &PanelStyle) {
+    fn status(&self, ui: &Ui, world: &World, style: &PanelStyle) {
         let rent = self.data.rules.rent_on(self.books.day);
         style.board(ui, "money", (Align2::LEFT_TOP, [20.0; 2]), false, |ui| {
             ui.horizontal(|ui| {
@@ -45,7 +45,7 @@ impl PlantShop {
                 ui.painter()
                     .circle(coin.center(), 9.0, gold, style.stroke());
                 ui.label(style.title(self.books.money.to_string(), 24.0));
-                if self.books.phase == Phase::Open {
+                if self.books.phase == Phase::Open && rent > 0 {
                     ui.label(
                         style
                             .text(format!("rent tonight {rent}"), 15.0)
@@ -60,6 +60,14 @@ impl PlantShop {
                 ui.label(style.title(format!("Day {}", self.books.day), 20.0));
                 let share = self.left() / self.data.rules.day_seconds;
                 match self.books.phase {
+                    Phase::Open if let Some(all) = self.data.rules.mode.customers => {
+                        let mut here = world.query::<&Customer>();
+                        let here = here.iter().filter(|c| c.doing != Doing::Leaving);
+                        let done = self.books.door.came - here.count() as u32;
+                        for n in 0..all {
+                            dot(ui, style, n < done);
+                        }
+                    }
                     Phase::Open if share > 0.0 => {
                         let color = if share < 0.15 {
                             style.bad
@@ -151,6 +159,7 @@ impl PlantShop {
 
     /// What customers want, what they say, and how long they will still wait.
     fn bubbles(&self, ui: &Ui, world: &World, ctx: &Context, style: &PanelStyle) {
+        let mode = &self.data.rules.mode;
         let first = self.line.first(world);
         let mut all = world.query::<(Entity, &Customer, &Transform, &Person)>();
         let mut all: Vec<_> = all.iter().collect();
@@ -159,8 +168,9 @@ impl PlantShop {
         for (entity, customer, place, _) in all {
             let asks = customer.place().is_some()
                 && (first == Some(entity) || self.hovered == Some(entity));
-            let waits = matches!(customer.doing, Doing::Queuing(_));
-            if !waits && customer.says.is_none() {
+            let is_queuing = matches!(customer.doing, Doing::Queuing(_));
+            let waits = is_queuing && mode.customers_leave;
+            if !is_queuing && customer.says.is_none() {
                 continue;
             }
             let over = place.position + Vec3::Y * OVERHEAD * place.scale.y;
@@ -172,6 +182,9 @@ impl PlantShop {
                             ui.label(style.text(words, 18.0));
                         } else if asks {
                             ui.label(style.title(customer.want.text(&self.data), 19.0));
+                        } else if !waits {
+                            // Pointing at them shows what they want.
+                            ui.label(style.title("...", 15.0));
                         }
                         if waits {
                             let share = customer.patience / customer.longest;
@@ -246,6 +259,9 @@ impl PlantShop {
         let grown = pot.growth * 100.0;
         let (state, color) = match pot {
             _ if pot.is_dead() => ("Dead. The compost takes it".into(), style.bad),
+            _ if pot.water < plant.comfort.0 && self.data.rules.mode.most_wilt < 1.0 => {
+                ("Sleepy. Some water wakes it up".into(), style.bad)
+            }
             _ if pot.water < plant.comfort.0 => ("Too dry".into(), style.bad),
             _ if pot.water > plant.comfort.1 => ("Too wet".into(), style.bad),
             _ if pot.is_ready() => ("Ready to sell".into(), style.good),
@@ -268,6 +284,18 @@ impl PlantShop {
             Some(plant.comfort),
         );
     }
+}
+
+/// One customer of the day, full when they have been helped.
+fn dot(ui: &mut Ui, style: &PanelStyle, is_full: bool) {
+    let (place, _) = ui.allocate_exact_size([16.0; 2].into(), egui::Sense::hover());
+    let color = if is_full {
+        Color::hex(GOLD)
+    } else {
+        style.empty
+    };
+    let ink = Stroke::new(1.5, style.border);
+    ui.painter().circle(place.center(), 6.5, color, ink);
 }
 
 /// A star that is full at 1.

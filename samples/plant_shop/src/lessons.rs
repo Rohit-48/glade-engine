@@ -77,8 +77,16 @@ impl PlantShop {
             Lesson::Water => ("Water it", self.how_to_water(world)),
             Lesson::Sell => ("Sell a plant", self.how_to_sell(world)),
             Lesson::Goodbye => {
-                let text = "Point at a plant to see what it needs. Keep growing and selling until the shop \
-                            closes. The rent is due every evening.";
+                let text = match self.data.rules.mode.rent {
+                    0 => {
+                        "Point at a plant to see what it needs. Nobody here is in a hurry, and you can leave at \
+                         any time: the shop waits for you."
+                    }
+                    _ => {
+                        "Point at a plant to see what it needs. Keep growing and selling until the shop \
+                         closes. The rent is due every evening."
+                    }
+                };
                 return Some(Advice {
                     title: "Well done!".into(),
                     text: text.into(),

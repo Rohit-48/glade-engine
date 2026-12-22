@@ -79,6 +79,11 @@ impl WindowRenderer {
         self.ui.on_event(&self.window, event)
     }
 
+    /// Whether somebody is changing the look with the F1 panel.
+    pub fn is_panel_open(&self) -> bool {
+        self.panel_open
+    }
+
     pub fn toggle_panel(&mut self) {
         self.panel_open = !self.panel_open;
         // Measuring only runs while someone is looking. A GPU that can't leaves the times out.

@@ -692,3 +692,31 @@ What makes the look, most important first:
   - Biggest gaps to `docs/shop_reference.webp`: (1) detail and wear: hull, walls and floor are clean and plain. (2) Light: the reference has one warm patch
     in a dark, cool room, here the floor is lit evenly. (3) People are small in the picture and simple, without folds in their clothes.
   - Screenshot: `docs/shots/shop4.png`.
+- 22 Dec 2026: **Cosy mode of the plant shop, C1 done: safe to leave.** The shop stops, saves and falls silent when another window is in front, and goes on
+  exactly there. Cosy mode: 6 customers a day in any order, nobody leaves, nothing dies, no rent. Classic is unchanged apart from stopping and saving at any
+  time. What the engine gained and what is missing is in `docs/ENGINE_PLAN.md`.
+  - Checked: fmt, clippy, 162 tests (98 engine, 30 glade, 34 shop), no wgpu errors. The classic tests kept every assertion. The glade's frames 0, 120 and 400
+    (awake) and the template's picture are pixel for pixel the same as before.
+  - Played by script: two days with 263 focus changes end in the same world and the same saved game as two days without. At 192 random moments in cosy and
+    classic the saved game had the same money, seeds, pots and customers after loading, with a pot in the hands too. Ten minutes without doing anything
+    cost nothing.
+  - In a window: 0 steps and 0 pictures while resting, 0.62% of one processor (11.7% while playing). Pictures per second: 30.1 in cosy, 60.0 in
+    classic, 120.8 without a limit on a 120 Hz screen. The file is written the moment the
+    focus goes. After killing the program 12 times it was at most 3.8 s old. The first click after coming back does nothing. Also tried: switching modes with
+    a saved game each, the evening and `Continue` in classic, resolution, on top, a window of 640x360, the remembered place, glade and template.
+  - Saving holds the game up for 1.0 ms in a full shop. With the file it took up to 3.5 ms, so the file is written on another thread now.
+  - **Found while testing:** the first version of `--busy` promised 4 billion customers, and the display drew a dot for each.
+  - GPU time at 1920x1080 on the RTX 3050, median of 200 frames, and CPU time per step (600) and per save (40). The shop has every upgrade and 8 customers.
+    A normal shop in a window of 960x540 needs 1.96 ms:
+
+    | Game | Shadow | Shapes | Opaque | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest | Save |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop | 0.41 | 0.57 | 2.31 | 0.42 | | 0.49 | 0.26 | | 0.19 | 0.12 | 4.83 ms | 0.02 ms | 0.10 ms | 0.96 ms |
+    | glade | 0.23 | | 0.54 | 0.91 | 0.85 | | 0.33 | 1.15 | 0.20 | 0.12 | 4.37 ms | 0.11 ms | 0.31 ms | 0.48 ms |
+    | template | 0.03 | | 0.38 | | | | | 1.05 | 0.17 | 0.11 | 1.77 ms | under 0.01 ms | 0.01 ms | 0.04 ms |
+
+  - An even frame limit: the next picture is due at `last due time + 1/30 s`, not at `now + 1/30 s`. Otherwise every small delay would add up, and it would
+    never quite reach 30.
+  - Resolution: 75% in both directions is 0.75 * 0.75 = 56% of the pixels, and 50% is only a quarter.
+  - Why a game must not catch up after a pause: steps have a fixed length, so 10 minutes away would be 36,000 steps at once. The clock starts anew instead.
+  - Screenshot: `docs/shots/shop_c1.png`.

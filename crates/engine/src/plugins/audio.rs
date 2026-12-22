@@ -29,6 +29,8 @@ use crate::{
 const WIDTH: f32 = 0.6;
 /// Loops start softly over this many seconds.
 const FADE_IN: u64 = 2;
+/// How long all sound takes to fade out and in again when the game rests, in milliseconds.
+const REST_FADE: u64 = 300;
 /// Pitches of a sound that is played again and again, as shares of its variation. A fixed list that
 /// doesn't seem to follow a pattern is enough.
 const PITCHES: [f32; 5] = [0.0, -0.86, 1.0, -0.29, 0.43];
@@ -198,6 +200,12 @@ impl Plugin for Player {
             sounds.played.push((name, place));
         }
     }
+
+    fn rest(&mut self, is_resting: bool) {
+        if let Some(output) = &mut self.output {
+            output.rest(is_resting);
+        }
+    }
 }
 
 impl Player {
@@ -268,6 +276,21 @@ impl Output {
                     self.channels.insert(name.clone(), channel);
                 }
                 Err(error) => log::warn!("the channel {name} stays silent: {error}"),
+            }
+        }
+    }
+
+    /// Fades everything out and holds it, or goes on from the same place. This happens on the thread of the
+    /// sound device, so the game doesn't have to run meanwhile.
+    fn rest(&mut self, is_resting: bool) {
+        let fade = Tween {
+            duration: Duration::from_millis(REST_FADE),
+            ..Default::default()
+        };
+        for channel in self.channels.values_mut() {
+            match is_resting {
+                true => channel.track.pause(fade),
+                false => channel.track.resume(fade),
             }
         }
     }
@@ -417,5 +440,27 @@ mod tests {
         assert!(side(&camera, Vec3::new(4.0, 0.0, 0.0)) > 0.1);
         assert!(side(&camera, Vec3::new(-4.0, 0.0, 0.0)) < -0.1);
         assert!(side(&camera, Vec3::ZERO).abs() < 0.001);
+    }
+
+    /// Needs a sound device. Nothing is played.
+    #[test]
+    fn sound_fades_out_while_the_game_rests() {
+        use kira::track::TrackPlaybackState as State;
+        let Ok(mut output) = Output::open(&["Effects".into()], &Settings::default()) else {
+            return eprintln!("there is no sound device");
+        };
+        let waits_for = |output: &mut Output, wanted: State| {
+            let began = std::time::Instant::now();
+            while output.channels["Effects"].track.state() != wanted {
+                assert!(began.elapsed().as_secs() < 5, "never {wanted:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            began.elapsed()
+        };
+        output.rest(true);
+        let fade = waits_for(&mut output, State::Paused);
+        assert!(fade >= Duration::from_millis(REST_FADE / 2), "{fade:?}");
+        output.rest(false);
+        waits_for(&mut output, State::Playing);
     }
 }

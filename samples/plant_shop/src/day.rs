@@ -6,7 +6,8 @@ use engine::{Start, prelude::*};
 
 use crate::{
     PlantShop,
-    data::{Adds, Rules, Upgrade},
+    customers::Door,
+    data::{Adds, Mode, Rules, Upgrade},
     hands::Hands,
     lessons::Lesson,
     people::Person,
@@ -45,10 +46,12 @@ pub struct Ledger {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Books {
+    pub mode: Mode,
     /// 0 until a new game has begun.
     pub day: u32,
     /// Seconds since the shop has opened.
     pub time: f32,
+    pub door: Door,
     pub phase: Phase,
     pub ledger: Ledger,
     pub money: i32,
@@ -66,9 +69,11 @@ pub struct Books {
 }
 
 impl Books {
-    pub fn new(rules: &Rules) -> Self {
+    pub fn new(mode: Mode, rules: &Rules) -> Self {
         Self {
+            mode,
             day: 1,
+            door: opening(rules),
             ledger: Ledger {
                 stars_before: rules.start_reputation,
                 ..Default::default()
@@ -78,6 +83,14 @@ impl Books {
             seeds: rules.start_seeds.clone(),
             ..Default::default()
         }
+    }
+}
+
+/// In the morning.
+fn opening(rules: &Rules) -> Door {
+    Door {
+        next: rules.first_customer,
+        came: 0,
     }
 }
 
@@ -93,14 +106,26 @@ pub struct ForSale {
 
 impl PlantShop {
     pub fn add_stars(&mut self, stars: f32) {
+        if stars < 0.0 && !self.data.rules.mode.stars_fall {
+            return;
+        }
         let goal = self.data.rules.goal;
         self.books.stars = (self.books.stars + stars).clamp(0.0, goal);
         self.books.reached_goal |= self.books.stars >= goal;
     }
 
-    /// Seconds until the shop closes.
+    /// Seconds until the shop closes. Without a clock it never does.
     pub fn left(&self) -> f32 {
-        (self.data.rules.day_seconds - self.books.time).max(0.0)
+        match self.data.rules.mode.customers {
+            Some(_) => f32::INFINITY,
+            None => (self.data.rules.day_seconds - self.books.time).max(0.0),
+        }
+    }
+
+    /// Whether more customers come today.
+    pub fn is_open(&self) -> bool {
+        let customers = self.data.rules.mode.customers;
+        customers.is_none_or(|all| self.books.door.came < all) && self.left() > 0.0
     }
 
     /// Pays the rent once everybody has left.
@@ -152,7 +177,7 @@ impl PlantShop {
             stars_before: self.books.stars,
             ..Default::default()
         };
-        self.line.next = self.data.rules.first_customer;
+        self.books.door = opening(&self.data.rules);
         self.enter(Phase::Open);
         // Something new may stand where the keeper was.
         let keeper = world.query_one_mut::<(&mut Person, &mut Transform, &Start)>(self.keeper);
@@ -233,7 +258,7 @@ mod tests {
         for thing in game.world.query::<&ForSale>().iter() {
             waiting.push(thing.upgrade.clone());
         }
-        let data = Data::load().unwrap();
+        let data = Data::load(Mode::Classic).unwrap();
         for upgrade in data.upgrades.iter().filter(|u| u.adds == Adds::Things) {
             assert!(waiting.contains(&upgrade.id), "{}", upgrade.id);
         }

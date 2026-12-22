@@ -21,9 +21,11 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 - `cargo run -p plant_shop` (click things to use them or the floor to walk, WASD walks, E uses, Q puts away, number
   keys or arrows and Enter choose from a list, right mouse drag turns a little, wheel zooms, T skips the tutorial, Esc menu). `--play` starts without the menu. `--busy` builds every upgrade and fills the
   queue with 8 customers, for measuring. `--evening` starts after the first day. These three never load or save a game.
+  They play the cosy mode, and with `--classic` the classic one.
 - `--ui` next to `--shot` draws the user interface into the picture too.
 - `cargo run -p glade -- --frame 120 --shot out.png`, for every game. `--awake` is the glade's own option.
-- `cargo run -p glade -- --timings` prints the median GPU time per pass and the CPU time per step
+- `cargo run -p glade -- --timings` prints the median GPU time per pass and the CPU time per step and per save. `--size 960x540` works with it
+  and with `--shot`.
 - `powershell.exe -ExecutionPolicy Bypass -File tools/package.ps1 samples/glade` builds the zip for other computers in
   `target/dist`. It takes the folder of any game.
 - `cargo fmt --all --check`
@@ -87,8 +89,14 @@ the user replaces placeholders with finished models.
 - Sounds are listed in the game's `assets/audio.ron` and played with `ctx.play(name, place)`. Each channel there gets a slider.
 - A saved game holds the differences from the scene file, for components marked with `App::saves`, by the object's name in the
   layout. Raise `App::save_version` and extend its convert function when old files no longer fit.
-- Spawned objects are saved if they have a marked component besides `Transform`, and layout objects that are gone are listed. Children
-  are not saved: the game puts them back in `loaded` or when `ctx.ready()` lists the object.
+- Spawned objects are saved if they have a marked component besides `Transform`, and layout objects that are gone are listed. Spawned
+  children are saved too, but come back without their parent: the game puts them back in `loaded` or when `ctx.ready()` lists the object.
+  `Unsaved` keeps an object and everything that belongs to it out.
+- With `App::rest_without_focus` a game stops when another window is in front: no steps, no pictures, no sound. It saves in
+  `Game::resting`. The time away never counts as steps. Not while the F1 panel is open, so files can be edited next to a running game.
+- `App::choice` puts a choice on the settings page, and `ctx.screen` limits frames and resolution. Follow both in `Game::ui`, because a
+  menu can stop the steps.
+- Files of saved games are written on another thread. Use `SaveFiles::finish` before reading one.
 - `Menu::pauses` stops the game's steps while the menu is open. Plugins go on. The menu only opens in a window or with `--ui`.
 - `ClipPlayer` blends clips: `play` starts one, `vary` changes to a variant without losing the beat, `passed(0.25)` is true in the step
   in which that share of the clip goes by.
@@ -102,7 +110,8 @@ the user replaces placeholders with finished models.
 - Assets and engine shaders reload while running. A failed reload logs and keeps the old version.
 - Test the window as well as headless mode: the panel only exists there. Play one window at a time, with the window on top:
   Windows draws no covered window, and egui needs the focus. Scripted windows go off the screen (x = -4000), so that the user's
-  own mouse can't get in the way. Send move, press and release of a click together, because Windows reports that the mouse left at once.
+  own mouse can't get in the way. A resting game needs the messages for focus (`WM_NCACTIVATE`, `WM_SETFOCUS`) first. Close it by its first window
+  handle, because `MainWindowHandle` changes when the window goes behind others. Clicking twice needs two places, or winit ignores the move. Send move, press and release of a click together, because Windows reports that the mouse left at once.
 - Any wgpu error is a bug. They are logged and make the program exit with a failure code.
 - +Y up, right-handed.
 
@@ -120,7 +129,11 @@ the user replaces placeholders with finished models.
   there, `a_careful_shopkeeper_wins` and `a_lazy_shopkeeper_goes_bankrupt...` show whether the game can still be won and lost.
 - Upgrades are markers in the layout. `for_sale` in the scene file says which prefab appears there once it is bought.
 - `Books` (`day.rs`) holds everything about the business. The keeper carries a copy, which is what gets saved. New values that must survive a
-  restart go there. It is saved in the evening, after buying something and at the start of a day.
+  restart go there. It is saved every `save_every` seconds, after buying something, and when the player leaves.
+- `modes` in `shop.ron` holds only what differs between cosy and classic. Code asks for a rule (`rules.mode.customers_leave`), never for the
+  mode's name. Each mode has its own saved game: `cosy.ron`, and `shop.ron` for classic, as before there were modes.
+- Whatever a customer or the keeper is in the middle of must survive a save. `load_many_moments` in `play.rs` checks that at many moments, and
+  `a_hundred_focus_changes_change_nothing` that leaving changes nothing.
 - `lessons.rs` is the tutorial: it looks at the hands and says what comes next. `the_tutorial_leads_to_the_first_sale` only does what it says.
 - 1 unit = 1 metre. The brief, its rules and stages are in `docs/ENGINE_PLAN.md`.
 

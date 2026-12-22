@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{files, ron_fields::parse};
+use crate::{files, ron_fields::parse, screen::Place};
 
 const DEFAULT_VOLUME: f32 = 0.8;
 /// Dragging a slider changes a setting in every frame. It is written after this many quiet steps.
@@ -20,6 +20,8 @@ pub struct Settings {
     values: Values,
     /// The audio channels, in the order of the game's `audio.ron`.
     pub(crate) channels: Vec<String>,
+    /// What else can be chosen, in the order of the settings page.
+    pub(crate) choices: Vec<Choice>,
     /// None in tests and screenshots, which must not depend on what someone has chosen.
     path: Option<PathBuf>,
     /// What the file contains.
@@ -29,11 +31,23 @@ pub struct Settings {
     quiet: u32,
 }
 
+/// Something that a game lets the player choose, see `App::choice`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Choice {
+    pub name: &'static str,
+    /// The first one is the default.
+    pub options: &'static [&'static str],
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Values {
     /// Sliders from 0 to 1, by the name of the audio channel.
     volumes: BTreeMap<String, f32>,
+    /// The options, by the name of the choice. As text, so that a later version can have others.
+    choices: BTreeMap<String, String>,
+    /// Where the window was.
+    window: Option<Place>,
 }
 
 impl Settings {
@@ -68,6 +82,42 @@ impl Settings {
             let volume = volume.clamp(0.0, 1.0);
             self.values.volumes.insert(channel.to_owned(), volume);
         }
+    }
+
+    /// The option that the player has chosen. It has to be registered with `App::choice`.
+    pub fn choice(&self, name: &str) -> &'static str {
+        let choice = self.choices.iter().find(|choice| choice.name == name);
+        let choice = choice.unwrap_or_else(|| panic!("App::choice has not registered {name}"));
+        let chosen = self.values.choices.get(name);
+        let known = choice
+            .options
+            .iter()
+            .find(|o| chosen.is_some_and(|c| c == *o));
+        known.unwrap_or(&choice.options[0])
+    }
+
+    /// Chooses one of the options. Anything else counts as the first one.
+    pub fn choose(&mut self, name: &str, option: &str) {
+        if self.choice(name) != option {
+            let choices = &mut self.values.choices;
+            choices.insert(name.to_owned(), option.to_owned());
+        }
+    }
+
+    /// Goes on to the next option, and from the last to the first.
+    pub(crate) fn choose_next(&mut self, choice: Choice) {
+        let now = self.choice(choice.name);
+        let place = choice.options.iter().position(|option| *option == now);
+        let next = place.map_or(0, |place| (place + 1) % choice.options.len());
+        self.choose(choice.name, choice.options[next]);
+    }
+
+    pub(crate) fn window(&self) -> Option<Place> {
+        self.values.window
+    }
+
+    pub(crate) fn set_window(&mut self, place: Place) {
+        self.values.window = Some(place);
     }
 
     /// Once per step: writes the file when a change is over.
@@ -139,6 +189,43 @@ mod tests {
         settings.set_volume("Music", 7.0);
         settings.write();
         assert_eq!(Settings::load(&folder.0).volume("Music"), 1.0);
+    }
+
+    #[test]
+    fn choices_and_the_place_of_the_window_are_kept() {
+        const SPEED: Choice = Choice {
+            name: "Speed",
+            options: &["Slow", "Fast"],
+        };
+        let folder = TestFolder::new("choices");
+        let load = || Settings {
+            choices: vec![SPEED],
+            ..Settings::load(&folder.0)
+        };
+        let mut settings = load();
+        assert_eq!(settings.choice("Speed"), "Slow");
+        settings.choose_next(SPEED);
+        let place = Place {
+            x: -1200,
+            width: 640,
+            ..Default::default()
+        };
+        settings.set_window(place);
+        settings.write();
+        let mut settings = load();
+        assert_eq!(settings.choice("Speed"), "Fast");
+        assert_eq!(settings.window(), Some(place));
+        settings.choose_next(SPEED);
+        assert_eq!(settings.choice("Speed"), "Slow");
+
+        // Another version may not have the same options.
+        settings.choose("Speed", "Very fast");
+        assert_eq!(settings.choice("Speed"), "Slow");
+        // The file of an older version knows nothing of all this.
+        std::fs::write(folder.0.join("settings.ron"), "(volumes: {\"Music\": 0.5})").unwrap();
+        let settings = load();
+        assert_eq!((settings.volume("Music"), settings.window()), (0.5, None));
+        assert_eq!(settings.choice("Speed"), "Slow");
     }
 
     #[test]

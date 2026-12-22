@@ -7,7 +7,7 @@ The glade stays as the first sample game and as a visual regression test.
 This file replaces the "what comes next" part of `PLAN.md` after milestone 10.
 
 **Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. All 4 stages of the plant shop
-are finished, and stage 4 waits for review.**
+are finished. Of the shop's cosy mode, C1 is finished and waits for review. C2 is approved, and what follows depends on a test with people.**
 
 ## Instructions for Claude
 
@@ -319,6 +319,76 @@ Timers were planned here but not built: a number that counts down was enough eve
 - **Maths of stage 2:** places inside places, a ray against a turned box, A*. See the log in `PLAN.md`.
 - **Maths of stage 1:** finding lines in a picture of normals and distances, lamp falloff. See the log in `PLAN.md`.
 
+### Cosy mode of the plant shop: C1 finished, C2 next
+For the 1 to 5 minutes in which people queue for a match in another game. The promise: **leave at any second, never lose anything.** The idea,
+the loops and the lines not to cross are in `samples/plant_shop/docs/COSY_PLAN.md`. This section says what the engine gets, and wins where the two
+disagree. Each stage ends with the usual checks, a commit and a stop for review.
+
+| Stage | The game gets | The engine gets | Pulled forward from |
+|---|---|---|---|
+| **C0** Always able to help (proposed by the user after C1 was planned, not approved yet) | Roof farm, order slips, offers that fit, demand that follows what is ripe | Probably nothing: beds are more `Spot`s | |
+| **C1** Safe to leave - finished | Cosy and classic rules, customers who stay, plants that never die, saving in the middle of a day | A game can ask to stop without focus: no steps, no frames, sound faded out, and a hook to save | new |
+| | | Frame limit, resolution scale | 14 |
+| | | Settings beyond volumes: on/off, a choice, a number, registered by the game | 13 and 14 |
+| | | The window remembers its size and place, and can stay on top | new |
+| **C2** Glad to return | Growing while away, welcome card, one glowing next step, shop level | `ctx.away()`: real seconds since the last save, given from outside in tests | new |
+| **C3** Small goals | Three wishes, plant book, rare colours | Probably nothing: rare colours are prefabs with other `colors` | |
+| **C4** Sound of calm | Radio, song line, credits, streamer mode, larger text | Playlist, crossfade, stop and fade a sound, long files streamed from disk, `ogg` | shop 4's gap |
+| | | `package.ps1` stops if a listed track has no licence file | 20 |
+| **C5** Yours | Regulars, decoration, cat, weekly card, breathing | Whatever placing things freely needs. Undo stays in the game | |
+
+C6 (names from a stream's chat) needs networking, which the rules exclude. It is not planned.
+
+**Already there, so don't build it again:** a crash while saving never costs the old file (`files::write` swaps two files). Added and removed objects are
+saved. The menu can hold the game (`ctx.paused`). Customers browse with their own clip. Nothing is drawn while the window is minimised.
+
+**Corrections to `COSY_PLAN.md`**
+
+| The plan says | In the code | So |
+|---|---|---|
+| Saving at any moment builds on what exists | Customers, hands and the queue are not saved, and an added pot that somebody holds is skipped as a child | The biggest part of C1. In memory nothing changes on leaving. The file holds a tidy version: a held pot stands where it came from, a seed is back in the cabinet, customers who are leaving are gone |
+| One watering wakes a sleepy plant | Too much water makes plants wilt as well, and more water can't help those | In cosy mode the can and the sprinkler stop at the plant's upper limit |
+| No bankruptcy | Somebody without money, seeds and plants could never go on | In cosy mode a moon fern seed is free when nothing is growing |
+| Customers never leave | Only the first in the queue can be served, so one wish for a plant that takes 460 s blocks everybody | See the open question about the order |
+| Modes in `shop.ron` | Only about ten values differ | `modes` holds just those. Everything else stays shared, so the balance is not written twice |
+| Coming back needs no thought | The click that brings the window back would also use whatever is under the mouse. A long pause would be caught up with 15 steps at once | The first click only wakes the window, and the clock starts again at that moment |
+| 30 frames a second | Today it draws as often as the screen does, 144 times on a 144 Hz screen | The limit is also right for classic mode |
+| | The tutorial and `README.txt` talk about rent and bankruptcy | Own words for each mode |
+
+**Decided:** cosy and classic have saved games of their own, and today's saved game counts as classic. Classic stops without focus
+too, because losing a day to alt+tab helps nobody. The glade and template don't ask for it and stay as they are.
+
+In cosy mode waiting customers can be served in any order (user, 22 Dec).
+
+**C1 is done when:** 100 focus changes at random moments give the same world as none. Loading the file written at each of them gives a shop with the same money,
+seeds, pots and customers. Killing the program costs at most 5 seconds. Without focus: 0 steps, no frames except when Windows asks for one, under 1% of a
+processor. Saving is measured, and moves to another thread if it takes longer than 2 ms. Classic passes all its tests unchanged. The user
+measures the frame rate of the other game.
+
+**Result of C1:** all of it holds, except that the frame rate of the other game is still to be measured by the user. Numbers are in the log in `PLAN.md`.
+
+| The engine now has | How a game uses it |
+|---|---|
+| Resting without focus | `App::rest_without_focus`, and `Game::resting` to save. `Runner::rest` and `wake` do the same in tests |
+| Choices on the settings page | `App::choice("Mode", &["Cosy", "Classic"])`, then `ctx.settings.choice("Mode")` |
+| Frame limit, resolution, window on top | `ctx.screen` |
+| The window remembers size and place | Every game, without asking |
+| Keeping something out of a saved game | The component `Unsaved`. What belongs to it stays out too |
+| Saved games are written on another thread | `ctx.save` as before. Leaving, closing and loading wait for the file |
+| Smaller interface in small windows | Every game, below a height of 620 |
+
+What C1 was missing or had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| Settings are only sliders for volume and choices with a click. A number with a slider was planned, but nothing needed one | when a sample needs it |
+| A game reads its choices in every `ui` call. There is no event when one changes | when it bothers someone |
+| `ctx.screen` can only be followed in `ui`, because the menu stops the steps | stays |
+| A saved child loses its parent. The shop notes where a held pot came from and puts it back itself | 16, if a second game needs it |
+| The sound device stays open while resting. That is probably most of the 0.6% of a processor | when it bothers someone |
+| In cosy mode only the first wish is written above the queue. The others show one when the mouse points at them | C0, with the offers |
+| Customers who are leaving are gone after loading, together with the plant they bought | stays: the sale is done |
+
 ### 12. Entities, components and prefabs - done by the shop
 Registering components came with 11. The shop's stage 2 built the rest: prefab patches, changes for single objects, `Ready`, parents
 and children, spawning, removing and random numbers. Events and timers were not needed. **Skip 12** unless a sample asks for them.
@@ -326,7 +396,7 @@ and children, spawning, removing and random numbers. Events and timers were not 
 ### 13. Input actions and gamepad
 - A RON file maps keys, mouse and gamepad to actions such as `move`, `jump`, `interact`.
 - The mouse position and clicks exist (shop, stage 2). They become actions too.
-- Remapping while running, dead zones, pressed / held / released, hints that show the right button.
+- Settings of a game's own exist since C1 (`App::choice`). Remapping while running, dead zones, pressed / held / released, hints that show the right button.
 - **Maths:** round dead zones and response curves.
 
 ### 14. A general renderer
@@ -335,8 +405,8 @@ and children, spawning, removing and random numbers. Events and timers were not 
   game chooses its look in its style file.
 - Animated characters are culled by their current pose, so a raised arm does not vanish at the edge
   of the screen.
-- Culling and automatic instancing for everything, not only grass. A quality preset and a resolution
-  scale.
+- Culling and automatic instancing for everything, not only grass. A quality preset. Frame limit and
+  resolution exist since C1 (`ctx.screen`).
 - **Samples:** marble starts here with its look (standard material, sky, following shadows). `ruins` starts here as
   one indoor room with lamps and several characters, because nothing else needs many lights yet.
 - **Maths:** Cook-Torrance shading, light falloff, shadow cascades.
@@ -403,6 +473,7 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
+- C1 of the cosy mode is done. Next is C2, or C0 before it if the user approves it. Then a test with people decides between C3 to C5 and 13.
 - The order is 11, 10b and the plant shop (all done), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.
@@ -412,5 +483,5 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Prompt for the next session
 
-Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do milestone 13 only, and stop for review.`
+Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do C2 of the cosy mode only, and stop for review.`
 For each later one: `Read docs/ENGINE_PLAN.md and do the next stage or milestone.`

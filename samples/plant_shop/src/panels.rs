@@ -97,7 +97,7 @@ impl PlantShop {
     pub fn list(&self, world: &World) -> Option<List> {
         match (self.books.phase, self.open) {
             (Phase::Open, None) => None,
-            (Phase::Open, Some(Open::Seeds)) => Some(self.seed_list()),
+            (Phase::Open, Some(Open::Seeds)) => Some(self.seed_list(world)),
             (Phase::Open, Some(Open::Price)) => self.price_list(world),
             (Phase::Open, Some(Open::Talk)) => self.talk(world),
             (Phase::Summary, _) => Some(self.summary()),
@@ -121,20 +121,23 @@ impl PlantShop {
         }
     }
 
-    fn seed_list(&self) -> List {
+    fn seed_list(&self, world: &World) -> List {
+        let gift = self.gift(world);
         let mut entries: Vec<_> = self
             .data
             .plants_on(self.books.day)
             .map(|plant| {
                 let left = self.books.seeds.get(&plant.id).copied().unwrap_or(0);
                 let price = self.data.express_price(plant);
+                let is_gift = gift == Some(plant.id.as_str());
                 Entry {
                     text: format!("{}, for {}", plant.name, plant.light_words()),
                     note: match left {
+                        0 if is_gift => "a gift for you".into(),
                         0 => format!("buy for {price}"),
                         _ => format!("{left} left"),
                     },
-                    enabled: left > 0 || price <= self.books.money,
+                    enabled: left > 0 || is_gift || price <= self.books.money,
                     pick: Pick::Seed(plant.id.clone()),
                 }
             })
@@ -181,12 +184,15 @@ impl PlantShop {
     }
 
     fn talk(&self, world: &World) -> Option<List> {
-        let customer = world.get::<&Customer>(self.line.first(world)?).ok()?;
+        let customer = world.get::<&Customer>(self.served(world)?).ok()?;
         Some(List {
             title: customer.want.text(&self.data),
             lines: vec![line(
                 &customer.kind,
-                format!("waits {:.0} s more", customer.patience),
+                match self.data.rules.mode.customers_leave {
+                    true => format!("waits {:.0} s more", customer.patience),
+                    false => "in no hurry".into(),
+                },
                 Tone::Normal,
             )],
             entries: vec![
@@ -209,7 +215,9 @@ impl PlantShop {
             let seeds = format!("-{}", ledger.express);
             lines.push(line("Seeds bought in a hurry", seeds, Tone::Bad));
         }
-        lines.push(line("Rent", format!("-{}", ledger.rent), Tone::Bad));
+        if ledger.rent > 0 {
+            lines.push(line("Rent", format!("-{}", ledger.rent), Tone::Bad));
+        }
         if ledger.lost > 0 {
             lines.push(line("Customers who gave up", ledger.lost, Tone::Bad));
         }
@@ -261,10 +269,10 @@ impl PlantShop {
             Pick::NextDay,
         ));
         let rent = self.data.rules.rent_on(self.books.day + 1);
-        let mut lines = vec![
-            line("Your money", self.books.money, Tone::Normal),
-            line("Rent tomorrow", rent, Tone::Normal),
-        ];
+        let mut lines = vec![line("Your money", self.books.money, Tone::Normal)];
+        if rent > 0 {
+            lines.push(line("Rent tomorrow", rent, Tone::Normal));
+        }
         if self.books.day == 1 {
             let words = "Seeds are cheaper now than during the day.";
             lines.push(line(words, "", Tone::Good));

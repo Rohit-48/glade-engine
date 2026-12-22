@@ -152,3 +152,19 @@ fn there_are_enough_plants_to_measure() {
         .unwrap();
     assert!(plants >= 60, "{plants}");
 }
+
+/// Fewer pixels for the scene, but the words stay sharp.
+#[test]
+fn a_lower_resolution_shows_the_same_shop() {
+    let mut game = shop();
+    let full = shoot(&game);
+    game.ctx.screen.resolution = 0.5;
+    let half = shoot(&game);
+    assert_eq!((half.width(), half.height()), (full.width(), full.height()));
+    assert!(changed(&full, &half) > 500);
+    // A little brighter, because the thinnest outlines get lost.
+    let (a, b) = (brightness(&full), brightness(&half));
+    assert!(a.abs_diff(b) < a / 25, "{a} {b}");
+    game.ctx.screen.resolution = 1.0;
+    assert!(shoot(&game) == full);
+}

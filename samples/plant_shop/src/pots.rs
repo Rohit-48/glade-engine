@@ -31,6 +31,13 @@ pub struct Pot {
     pub light: Light,
 }
 
+/// Where something in the keeper's hands came from. A saved game puts it back there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Held {
+    pub from: Vec3,
+}
+
 impl Pot {
     pub fn is_ready(&self) -> bool {
         self.plant.is_some() && self.growth >= 1.0 && self.wilt < 0.5
@@ -51,6 +58,9 @@ impl Pot {
         }
         self.water = (self.water - plant.thirst / 60.0 * dt).max(0.0);
         let (least, most) = plant.comfort;
+        if !rules.mode.can_drown {
+            self.water = self.water.min(most);
+        }
         if (least..=most).contains(&self.water) {
             self.wilt = (self.wilt - dt / rules.recover_seconds).max(0.0);
             // It has to get well before it goes on.
@@ -62,7 +72,7 @@ impl Pot {
                 self.growth = (self.growth + dt * speed / plant.seconds).min(1.0);
             }
         } else {
-            self.wilt = (self.wilt + dt / rules.wilt_seconds).min(1.0);
+            self.wilt = (self.wilt + dt / rules.wilt_seconds).min(rules.mode.most_wilt);
         }
     }
 }
@@ -217,24 +227,31 @@ pub fn place_for_new(world: &World) -> Option<Vec3> {
     first.map(|(_, place)| place)
 }
 
-/// Puts every pot that hangs in the air on a free place. That happens when the scene is loaded again while
-/// somebody holds one.
+/// Puts every pot that hangs in the air on a free place, if possible where it came from. That happens
+/// when the scene is loaded again while somebody holds one.
 pub fn tidy(world: &mut World) {
     let mut spots = Vec::new();
     for (_, start) in world.query_mut::<(&Spot, &Start)>() {
         spots.push(start.0.position);
     }
+    let is_spot = |place: Vec3| spots.iter().any(|s| s.distance(place) < ON_SPOT);
     let mut pots = world
-        .query::<(Entity, &Pot, &Transform)>()
+        .query::<(Entity, &Pot, &Transform, Option<&Held>)>()
         .without::<&ChildOf>();
     let lost: Vec<_> = pots
         .iter()
-        .filter(|(.., place)| !spots.iter().any(|s| s.distance(place.position) < ON_SPOT))
-        .map(|(entity, ..)| entity)
+        .filter(|(.., place, held)| held.is_some() || !is_spot(place.position))
+        .map(|(entity, .., held)| (entity, held.map(|held| held.from)))
         .collect();
     drop(pots);
-    for pot in lost {
-        if let Some(spot) = place_for_new(world) {
+    for (pot, from) in lost {
+        // Its own place in the air must not count as taken.
+        let _ = world.remove_one::<Held>(pot);
+        let is_free = |from: &Vec3| {
+            let mut free = free_spots(world).into_iter();
+            free.any(|(_, spot)| spot.distance(*from) < ON_SPOT)
+        };
+        if let Some(spot) = from.filter(is_free).or_else(|| place_for_new(world)) {
             let _ = world.insert_one(pot, Transform::at(spot));
         }
     }
@@ -264,10 +281,11 @@ pub fn free_spots(world: &World) -> Vec<(Entity, Vec3)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::Mode;
 
     /// How a pot does after some seconds, with water added whenever it falls below `refill`.
     fn after(seconds: f32, start: f32, refill: f32) -> Pot {
-        let data = Data::load().unwrap();
+        let data = Data::load(Mode::Classic).unwrap();
         let fern = data.plant("moon_fern").unwrap();
         let mut pot = Pot {
             soil: true,
@@ -302,7 +320,7 @@ mod tests {
 
     #[test]
     fn plants_grow_slowly_in_the_wrong_light() {
-        let data = Data::load().unwrap();
+        let data = Data::load(Mode::Classic).unwrap();
         let fern = data.plant("moon_fern").unwrap();
         let grown = |light| {
             let mut pot = Pot {

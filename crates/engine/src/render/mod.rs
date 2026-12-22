@@ -14,6 +14,7 @@ mod shadow;
 mod shapes;
 mod timing;
 mod ui;
+pub(crate) use ui::zoom as ui_zoom;
 mod window;
 
 use anyhow::{Result, anyhow};
@@ -23,6 +24,7 @@ use crate::{
     camera::Camera,
     game::Setup,
     scene::Scene,
+    screen::Screen,
     style::{Fog, Style},
 };
 use frame::Frame;
@@ -66,6 +68,8 @@ pub(crate) struct View<'a> {
     pub focus_distance: f32,
     /// Simulated seconds since the start.
     pub time: f32,
+    /// Size of the scene's picture compared to the finished one.
+    pub resolution: f32,
 }
 
 /// When a feature draws.
@@ -331,6 +335,8 @@ impl Renderer {
         size: (u32, u32),
         view: &View,
     ) {
+        // Only the last pass works at full size.
+        let size = Screen::scaled(size, view.resolution);
         let needs_shapes = self.needs_shapes();
         let Some(scene) = &mut self.scene else { return };
         let (device, queue) = (&self.shared.gpu.device, &self.shared.gpu.queue);
@@ -577,6 +583,7 @@ mod tests {
             camera,
             focus_distance: 3.0,
             time: 0.0,
+            resolution: 1.0,
         };
         let target = target.create_view(&Default::default());
         renderer.draw(&mut encoder, &target, (64, 32), &view);

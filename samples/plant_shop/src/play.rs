@@ -2,22 +2,52 @@
 
 use std::collections::BTreeSet;
 
-use engine::{Runner, prelude::*};
+use engine::{Runner, SavedGame, Start, prelude::*, random::Random};
 
 use crate::{
     PlantShop, Shop, app,
-    customers::{Customer, Match, Want},
-    data::{Adds, Light},
-    day::Phase,
+    customers::{Customer, Doing, Match, Want},
+    data::{Adds, Light, Mode},
+    day::{Books, Phase},
     hands::{Hands, Usable, What},
     lessons::Lesson,
     panels::{Open, Pick},
     people::Person,
-    pots::{Pot, Spot, free_spots},
+    pots::{Held, Pot, Spot, free_spots},
 };
 
-/// The game, and the names of all sounds so far.
-struct Player(Runner<Shop>, BTreeSet<String>);
+/// The game, the names of all sounds so far, and what may happen in between.
+struct Player(Runner<Shop>, BTreeSet<String>, Interruptions);
+
+/// Something that happens after some steps, chosen by chance.
+#[derive(Default)]
+struct Interruptions {
+    /// Share of the steps.
+    often: f32,
+    random: Option<Random>,
+    kind: Interruption,
+    /// Where the player points, which the window says again when it is back.
+    pointer: Option<Vec2>,
+    count: usize,
+    moments: Vec<Moment>,
+}
+
+#[derive(Default, PartialEq)]
+enum Interruption {
+    /// The window loses the focus and gets it back.
+    #[default]
+    Rest,
+    /// Only notes what a saved game would contain.
+    Save,
+}
+
+/// A saved game, and what the shop looked like then.
+struct Moment {
+    game: SavedGame,
+    books: Books,
+    pots: Vec<Pot>,
+    customers: Vec<Customer>,
+}
 
 impl Player {
     fn new() -> Self {
@@ -27,8 +57,15 @@ impl Player {
     }
 
     fn with(flag: &'static str) -> Self {
-        let game = app().headless(Shop::default(), &[flag]).unwrap();
-        Self(game, BTreeSet::new())
+        let game = app().headless(Shop::default(), &[flag, "classic"]);
+        Self(game.unwrap(), BTreeSet::new(), Interruptions::default())
+    }
+
+    fn cosy() -> Self {
+        let game = app().headless(Shop::default(), &["play"]).unwrap();
+        let mut player = Self(game, BTreeSet::new(), Interruptions::default());
+        player.wait(0.1);
+        player
     }
 
     fn shop(&self) -> &PlantShop {
@@ -40,7 +77,61 @@ impl Player {
             self.0.step().unwrap();
             let played = self.0.ctx.played().iter();
             self.1.extend(played.map(|(name, _)| name.clone()));
+            // Full hands are rare, and the most likely moment to lose something.
+            let is_holding = matches!(self.shop().hands, Hands::Pot(_));
+            let often = self.2.often * if is_holding { 6.0 } else { 1.0 };
+            let random = self.2.random.as_mut();
+            if random.is_some_and(|random| random.unit() < often) {
+                self.interrupt();
+            }
         }
+    }
+
+    /// Lets something happen after about this share of all steps.
+    fn interrupt_often(&mut self, often: f32, kind: Interruption) {
+        (self.2.often, self.2.kind) = (often, kind);
+        self.2.random = Some(Random::new(7));
+    }
+
+    fn interrupt(&mut self) {
+        self.2.count += 1;
+        if self.2.kind == Interruption::Save {
+            let moment = self.moment();
+            return self.2.moments.push(moment);
+        }
+        self.0.rest().unwrap();
+        self.0.wake();
+        self.0.ctx.input.point_at(self.2.pointer);
+    }
+
+    fn moment(&self) -> Moment {
+        let mut books = self.shop().books.clone();
+        if let Hands::Seed(id, _) = &self.shop().hands {
+            *books.seeds.entry(id.clone()).or_default() += 1;
+        }
+        let customers = self.customers();
+        // A pot that somebody carries out is sold.
+        let mut pots = self.0.world.query::<(&Pot, Option<&ChildOf>)>();
+        let is_here =
+            |child: Option<&ChildOf>| child.is_none_or(|child| child.parent == self.shop().keeper);
+        let pots = pots.iter().filter(|(_, child)| is_here(*child));
+        let mut pots: Vec<_> = pots.map(|(pot, _)| pot.clone()).collect();
+        sort_pots(&mut pots);
+        Moment {
+            game: self.0.saved_game().unwrap(),
+            books,
+            pots,
+            customers,
+        }
+    }
+
+    /// Everybody who is not on the way out, in a fixed order.
+    fn customers(&self) -> Vec<Customer> {
+        let mut all = self.0.world.query::<&Customer>();
+        let here = all.iter().filter(|c| c.doing != Doing::Leaving);
+        let mut here: Vec<_> = here.cloned().collect();
+        here.sort_by(|a, b| a.longest.total_cmp(&b.longest));
+        here
     }
 
     /// Waits until something is true. Fails if that takes too long.
@@ -66,6 +157,7 @@ impl Player {
 
     fn point_at(&mut self, place: Vec3) {
         let pointer = self.0.ctx.on_screen(place);
+        self.2.pointer = pointer;
         self.0.ctx.input.point_at(pointer);
         self.wait(0.05);
     }
@@ -375,10 +467,32 @@ impl Player {
     fn play_day(&mut self) {
         while self.shop().books.phase == Phase::Open {
             self.turn();
+            let (shop, time) = (self.shop(), self.shop().books.time);
+            assert!(
+                time < 1500.0,
+                "the day never ends: {:?} {:?} {:?}",
+                shop.hands,
+                self.customers(),
+                self.pots()
+            );
         }
     }
 
     fn turn(&mut self) {
+        // Without patience, whoever finds the lowest price too high would stand there for ever.
+        let first = self.shop().line.first(&self.0.world);
+        let is_too_much = |customer: &Customer| customer.refused.is_some_and(|share| share <= 0.8);
+        if !self.shop().data.rules.mode.customers_leave
+            && let Some(first) = first
+            && is_too_much(&self.0.world.get::<&Customer>(first).unwrap())
+        {
+            if let Hands::Pot(_) = self.shop().hands {
+                return self.put_down();
+            }
+            self.try_to_use(first);
+            self.pick(&Pick::Decline);
+            return;
+        }
         if let Some(pot) = self.pot_for_customer() {
             return self.serve(pot);
         }
@@ -773,4 +887,226 @@ fn changing_the_layout_does_not_restart_the_day() {
         let place = player.place(pot);
         assert!(spots.iter().any(|s| s.distance(place) < 0.1), "{place}");
     }
+}
+
+fn sort_pots(pots: &mut [Pot]) {
+    pots.sort_by(|a, b| {
+        let by_plant = a.plant.cmp(&b.plant).then(a.soil.cmp(&b.soil));
+        by_plant
+            .then(a.growth.total_cmp(&b.growth))
+            .then(a.water.total_cmp(&b.water))
+    });
+}
+
+#[test]
+fn a_cosy_shop_waits_for_its_keeper() {
+    let mut player = Player::cosy();
+    let books = player.shop().books.clone();
+    assert_eq!(books.mode, Mode::Cosy);
+    // Ten minutes in which nobody does anything.
+    player.wait(600.0);
+    let now = player.shop().books.clone();
+    assert_eq!(now.phase, Phase::Open);
+    assert_eq!((now.money, now.stars), (books.money, books.stars));
+    assert_eq!(now.ledger.lost, 0);
+    let waiting = player.shop().line.waiting(&player.0.world);
+    assert_eq!(waiting.len(), player.shop().data.rules.most_customers);
+    let pots = player.pots();
+    let sleepy = pots.iter().find(|(_, pot)| pot.wilt > 0.0).unwrap().0;
+    assert!(pots.iter().all(|(_, pot)| !pot.is_dead()));
+
+    // One watering is enough for every plant.
+    let can = player.find(What::Can);
+    player.use_thing(can);
+    player.use_thing(sleepy);
+    player.wait(15.0);
+    let pot = player.pot(sleepy);
+    assert!(pot.wilt == 0.0, "{pot:?}");
+
+    // Saying no costs nothing, and anybody can be served.
+    player.press(KeyCode::KeyQ);
+    let last = *waiting.last().unwrap();
+    player.use_thing(last);
+    assert!(player.pick(&Pick::Decline));
+    player.wait_for("leaving", 20.0, |p| !p.0.world.contains(last));
+    assert_eq!(player.shop().books.stars, books.stars);
+}
+
+#[test]
+fn cosy_customers_can_be_served_in_any_order() {
+    let mut player = Player::cosy();
+    player.wait_for("three customers", 120.0, |p| {
+        p.shop().line.waiting(&p.0.world).len() == 3
+    });
+    let waiting = player.shop().line.waiting(&player.0.world);
+    let (cactus, pot) = player.pots()[0].clone();
+    assert!(pot.is_ready());
+    for (entity, plant) in waiting
+        .iter()
+        .zip(["moon_fern", "moon_fern", "star_cactus"])
+    {
+        let mut customer = player.0.world.get::<&mut Customer>(*entity).unwrap();
+        (customer.want, customer.pays) = (Want::Plant(plant.into()), 1.1);
+    }
+    let money = player.shop().books.money;
+    player.use_thing(cactus);
+    // The first one wants something else, but the counter knows who it is for.
+    let counter = player.find(What::Counter);
+    let guest = |player: &Player, target| player.shop().guest(&player.0.world, target);
+    assert_eq!(guest(&player, counter), Some(waiting[2]));
+    assert_eq!(guest(&player, waiting[1]), Some(waiting[1]));
+    player.use_thing(waiting[2]);
+    assert_eq!(player.shop().served(&player.0.world), Some(waiting[2]));
+    assert!(player.pick(&Pick::Price(1.0)));
+    assert!(player.shop().books.money > money);
+    player.wait_for("leaving", 20.0, |p| !p.0.world.contains(waiting[2]));
+    assert_eq!(
+        player.shop().line.waiting(&player.0.world)[..2],
+        waiting[..2]
+    );
+}
+
+#[test]
+fn cosy_days_end_after_six_customers_and_cost_nothing() {
+    let mut player = Player::cosy();
+    for day in 1..4 {
+        let before = player.shop().books.money;
+        player.play_day();
+        println!("{}", player.report());
+        let books = &player.shop().books;
+        assert_eq!((books.day, books.door.came), (day, 6));
+        let ledger = &books.ledger;
+        assert_eq!((ledger.rent, ledger.lost), (0, 0));
+        assert_eq!(
+            books.money,
+            before + ledger.income + ledger.tips - ledger.express
+        );
+        assert!(ledger.sold > 0);
+        player.spend_evening();
+    }
+}
+
+#[test]
+fn a_cosy_shop_never_ends_with_empty_hands() {
+    let mut player = Player::cosy();
+    for pot in player.0.world.query_mut::<&mut Pot>() {
+        *pot = Pot::default();
+    }
+    let shop = player.0.game.shop.as_mut().unwrap();
+    (shop.books.money, shop.books.seeds) = (3, Default::default());
+    let cabinet = player.find(What::Seeds);
+    player.use_thing(cabinet);
+    assert!(!player.pick(&Pick::Seed("star_cactus".into())));
+    assert!(player.pick(&Pick::Seed("moon_fern".into())));
+    assert!(matches!(player.shop().hands, Hands::Seed(..)));
+    assert_eq!(player.shop().books.money, 3);
+    // One is enough.
+    assert_eq!(player.shop().gift(&player.0.world), None);
+}
+
+#[test]
+fn a_hundred_focus_changes_change_nothing() {
+    let play = |often| {
+        let mut player = Player::cosy();
+        player.interrupt_often(often, Interruption::Rest);
+        for _ in 0..2 {
+            player.play_day();
+            player.spend_evening();
+        }
+        player.wait(20.0);
+        player
+    };
+    let (calm, restless) = (play(0.0), play(0.01));
+    println!("{} focus changes", restless.2.count);
+    assert!(restless.2.count >= 100);
+    let end = |player: &Player| (player.shop().books.clone(), player.0.saved_game().unwrap());
+    assert!(end(&calm) == end(&restless), "{}", restless.report());
+}
+
+/// Loads the game that was saved at many moments, with full hands or in the middle of a sale too.
+fn load_many_moments(mut player: Player) {
+    player.interrupt_often(0.005, Interruption::Save);
+    player.play_day();
+    player.spend_evening();
+    player.wait(30.0);
+    println!("{} moments", player.2.moments.len());
+    let (mut count, mut hands) = (0, 0);
+    for moment in std::mem::take(&mut player.2.moments) {
+        count += 1;
+        player.2.often = 0.0;
+        player.0.load_game(moment.game).unwrap();
+        let shop = player.shop();
+        assert_eq!((&shop.books, &shop.hands), (&moment.books, &Hands::Empty));
+        assert_eq!(
+            format!("{:?}", player.customers()),
+            format!("{:?}", moment.customers)
+        );
+        let mut pots: Vec<_> = player.pots().into_iter().map(|(_, pot)| pot).collect();
+        sort_pots(&mut pots);
+        // Where it stands is not a part of what is in it.
+        let contents = |pots: &[Pot]| -> Vec<_> {
+            let pots = pots.iter().cloned();
+            pots.map(|pot| Pot {
+                light: Light::Half,
+                ..pot
+            })
+            .collect()
+        };
+        assert_eq!(contents(&pots), contents(&moment.pots));
+        let mut held = player.0.world.query::<&Held>();
+        hands += held.iter().count();
+        drop(held);
+
+        // Every pot has a place of its own, the can stands on the floor, and the game goes on.
+        player.wait(0.1);
+        let spots = |p: &Player| p.0.world.query::<&Spot>().iter().count();
+        assert_eq!(
+            free_spots(&player.0.world).len() + pots.len(),
+            spots(&player)
+        );
+        assert_eq!(player.0.world.query::<&Held>().iter().count(), 0);
+        let can = player.find(What::Can);
+        let start = player.0.world.get::<&Start>(can).unwrap().0;
+        assert_eq!(player.place(can), start.position);
+        player.wait(1.0);
+    }
+    assert!(count >= 50, "only {count} moments");
+    assert!(hands > 3, "only {hands} times with a pot in the hands");
+}
+
+#[test]
+fn nothing_is_lost_whenever_a_cosy_shop_was_saved() {
+    load_many_moments(Player::cosy());
+}
+
+#[test]
+fn nothing_is_lost_whenever_a_classic_shop_was_saved() {
+    load_many_moments(Player::new());
+}
+
+#[test]
+fn both_modes_can_be_chosen_in_the_settings() {
+    let mut player = Player::cosy();
+    let mode = |player: &Player| player.shop().books.mode;
+    let choose = |player: &mut Player, mode| {
+        player.0.ctx.settings.choose(crate::MODE, mode);
+        // The first picture asks for the other shop, and the second one shows it.
+        for _ in 0..2 {
+            engine::headless::render_with_ui(&mut player.0, 64, 36).unwrap();
+            player.wait(0.1);
+        }
+    };
+    choose(&mut player, "Classic");
+    assert_eq!(
+        (mode(&player), player.0.ctx.screen.frame_limit),
+        (Mode::Classic, Some(60))
+    );
+    assert_eq!(player.shop().data.rules.mode.rent, 15);
+    choose(&mut player, "Cosy");
+    player.0.ctx.settings.choose(crate::RESOLUTION, "75 %");
+    player.0.ctx.settings.choose(crate::FRAMES, "No limit");
+    choose(&mut player, "Cosy");
+    assert_eq!(mode(&player), Mode::Cosy);
+    let screen = &player.0.ctx.screen;
+    assert_eq!((screen.frame_limit, screen.resolution), (None, 0.75));
 }

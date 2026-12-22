@@ -9,7 +9,13 @@ const PIVOT = 0.18;
 // Turns linear light of any brightness into the final 8-bit colour.
 @fragment
 fn fs_main(in: ScreenOut) -> @location(0) vec4f {
-    var color = textureLoad(picture, vec2i(in.pixel.xy), 0).rgb;
+    var color: vec3f;
+    if post.resolution < 1.0 {
+        // Stretched, with soft steps between the larger pixels.
+        color = textureSampleLevel(picture, smooth_sampler, in.uv, 0.0).rgb;
+    } else {
+        color = textureLoad(picture, vec2i(in.pixel.xy), 0).rgb;
+    }
     color = mix(color, textureSampleLevel(bloom, smooth_sampler, in.uv, 0.0).rgb, post.bloom);
     color *= post.exposure * vignette(in.uv);
     color = to_srgb(tonemap(grade(color)));

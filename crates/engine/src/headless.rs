@@ -7,7 +7,7 @@ use image::RgbaImage;
 
 use crate::{
     game::Game,
-    render::{Painter, Renderer, Timer, Times, create_instance, median},
+    render::{Painter, Renderer, Timer, Times, create_instance, median, ui_zoom},
     runner::Runner,
 };
 
@@ -33,9 +33,11 @@ pub fn render_with_ui<G: Game>(
     (runner.ctx.drawn, runner.ctx.aspect) = (view.camera, view.aspect);
     let mut painter = Painter::new(stage.renderer.gpu(), FORMAT);
     let context = painter.context.clone();
+    let zoom = ui_zoom(height as f32);
+    context.options_mut(|options| options.zoom_factor = zoom);
     let mut textures = egui::TexturesDelta::default();
     let mut frame = |number: u32| {
-        let screen = egui::vec2(width as f32, height as f32);
+        let screen = egui::vec2(width as f32, height as f32) / zoom;
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
             time: Some(f64::from(number) / 60.0),
@@ -65,6 +67,7 @@ pub fn timings<G: Game>(runner: &mut Runner<G>, width: u32, height: u32) -> Resu
     // wgpu allows 4096 timestamps, and each pass takes two per frame.
     const MEASURED: u32 = 200;
     const STEPS: usize = 600;
+    const SAVES: usize = 40;
     let mut stage = Stage::new(runner, width, height)?;
     let passes = stage.renderer.passes();
     let timer = Timer::new(stage.renderer.gpu(), passes, WARM_UP, MEASURED)?;
@@ -92,11 +95,25 @@ pub fn timings<G: Game>(runner: &mut Runner<G>, width: u32, height: u32) -> Resu
         steps.push(start.elapsed().as_secs_f32() * 1000.0);
     }
     let slowest = steps.iter().copied().fold(0.0, f32::max);
+    // This much is done between two steps when a game saves. The rest happens on another thread.
+    let mut saves = Vec::with_capacity(SAVES);
+    for _ in 0..SAVES {
+        let start = Instant::now();
+        runner.saved_game()?;
+        saves.push(start.elapsed().as_secs_f32() * 1000.0);
+    }
+    let first_save = saves[0];
     report += &format!(
         "\nCPU time per step, median of {STEPS} steps:\n  {:<10}{:6.3} ms\n  {:<10}{slowest:6.3} ms",
         "step",
         median(steps),
         "slowest"
+    );
+    report += &format!(
+        "\nCPU time per save, median of {SAVES}:\n  {:<10}{:6.3} ms\n  {:<10}{first_save:6.3} ms",
+        "save",
+        median(saves),
+        "first"
     );
     Ok(report)
 }

@@ -10,7 +10,7 @@ use crate::{
     lessons::Lesson,
     panels::Open,
     people::Person,
-    pots::{Pot, place_for_new},
+    pots::{Held, Pot, place_for_new},
 };
 
 /// Something that can be clicked.
@@ -149,7 +149,7 @@ impl PlantShop {
             },
             (What::Compost, _) => no("Bring a pot to empty it"),
             (What::Counter | What::Customer, Hands::Pot(held)) => {
-                let (Some(customer), Ok(pot)) = (self.line.first(world), pot(*held)) else {
+                let (Some(customer), Ok(pot)) = (self.guest(world, target), pot(*held)) else {
                     return no("Nobody is waiting");
                 };
                 let Some(plant) = pot.plant.as_deref().and_then(|id| self.data.plant(id)) else {
@@ -161,7 +161,7 @@ impl PlantShop {
                     Ok(_) => Ok(Action::Offer),
                 }
             }
-            (What::Counter | What::Customer, _) => match self.line.first(world) {
+            (What::Counter | What::Customer, _) => match self.guest(world, target) {
                 Some(_) => Ok(Action::Talk),
                 None => no("Nobody is waiting"),
             },
@@ -170,6 +170,41 @@ impl PlantShop {
             (What::Soil, _) => Ok(Action::TakeSoil),
             (What::Seeds, _) => Ok(Action::ChooseSeed),
         }
+    }
+
+    /// Who is meant by the counter or a customer. In a strict queue that is always the first one. Otherwise
+    /// it is the one that was clicked, and at the counter whoever likes the plant in the keeper's hands best.
+    pub fn guest(&self, world: &World, target: Entity) -> Option<Entity> {
+        if !self.data.rules.mode.any_order {
+            return self.line.first(world);
+        }
+        let waiting = self.line.waiting(world);
+        if world.satisfies::<&Customer>(target) {
+            return waiting.into_iter().find(|entity| *entity == target);
+        }
+        let held = match self.hands {
+            Hands::Pot(pot) => world.get::<&Pot>(pot).ok(),
+            _ => None,
+        };
+        let plant = held.and_then(|pot| self.data.plant(pot.plant.as_deref()?));
+        let find = |wanted: Match| {
+            waiting.iter().copied().find(|entity| {
+                let customer = world.get::<&Customer>(*entity);
+                plant.is_some_and(|p| customer.is_ok_and(|c| c.want.fits(p) == wanted))
+            })
+        };
+        find(Match::Good)
+            .or_else(|| find(Match::Poor))
+            .or(waiting.first().copied())
+    }
+
+    /// The customer that the open list is about, if they are still there.
+    pub fn served(&self, world: &World) -> Option<Entity> {
+        if !self.data.rules.mode.any_order {
+            return self.line.first(world);
+        }
+        let waiting = self.line.waiting(world);
+        self.served.filter(|entity| waiting.contains(entity))
     }
 
     /// Sends the keeper to something. What they do is decided when they get there.
@@ -256,8 +291,13 @@ impl PlantShop {
             Action::AddSoil | Action::Plant | Action::Water | Action::EmptyPot => {
                 self.change_pot(world, ctx, action, target);
             }
-            Action::Offer => self.open(Open::Price),
-            Action::Talk => self.open(Open::Talk),
+            Action::Offer | Action::Talk => {
+                self.served = self.guest(world, target);
+                self.open(match action {
+                    Action::Offer => Open::Price,
+                    _ => Open::Talk,
+                });
+            }
         }
     }
 
@@ -283,7 +323,11 @@ impl PlantShop {
                 self.hold(world, Hands::Empty);
             }
             (Action::Water, _) => {
-                pot.water = (pot.water + self.data.rules.watering).min(1.0);
+                pot.water = match self.data.rules.mode.can_drown {
+                    true => (pot.water + self.data.rules.watering).min(1.0),
+                    // What is too much for the plant runs off.
+                    false => 1.0,
+                };
                 self.books.learnt.insert(Lesson::Water);
             }
             (Action::EmptyPot, _) => *pot = Pot::default(),
@@ -297,8 +341,10 @@ impl PlantShop {
             return;
         };
         self.put_away(world, ctx);
+        let is_gift = self.gift(world) == Some(id);
         match self.books.seeds.get_mut(id).filter(|left| **left > 0) {
             Some(left) => *left -= 1,
+            None if is_gift => {}
             None => {
                 let price = self.data.express_price(&plant);
                 if price > self.books.money {
@@ -312,12 +358,24 @@ impl PlantShop {
         self.hold(world, Hands::Seed(plant.id, bag));
     }
 
+    /// The free seed for somebody who has no seeds, no plants and no money for one.
+    pub fn gift(&self, world: &World) -> Option<&str> {
+        let gift = self.data.rules.mode.gift.as_deref()?;
+        let known = self.data.plants_on(self.books.day);
+        let cheapest = known.map(|plant| self.data.express_price(plant)).min()?;
+        let has_seed = self.books.seeds.values().any(|left| *left > 0)
+            || matches!(self.hands, Hands::Seed(..));
+        let mut pots = world.query::<&Pot>();
+        let has_plant = pots.iter().any(|pot| pot.plant.is_some());
+        (!has_seed && !has_plant && self.books.money < cheapest).then_some(gift)
+    }
+
     /// Who gets the plant in the keeper's hands, how well it fits, and its usual price.
     pub fn deal(&self, world: &World) -> Option<(Entity, Match, i32)> {
         let Hands::Pot(pot) = self.hands else {
             return None;
         };
-        let customer = self.line.first(world)?;
+        let customer = self.served(world)?;
         let id = world.get::<&Pot>(pot).ok()?.plant.clone()?;
         let plant = self.data.plant(&id)?;
         let fits = world.get::<&Customer>(customer).ok()?.want.fits(plant);
@@ -381,20 +439,26 @@ impl PlantShop {
         }
     }
 
-    /// There is nothing for the first customer, and they would rather know than wait.
+    /// There is nothing for this customer, and they would rather know than wait.
     pub fn decline(&mut self, world: &mut World) {
         self.close();
-        let Some(first) = self.line.first(world) else {
+        let Some(served) = self.served(world) else {
             return;
         };
-        if let Ok(customer) = world.query_one_mut::<&mut Customer>(first) {
+        if let Ok(customer) = world.query_one_mut::<&mut Customer>(served) {
             customer.say("Another time, then");
         }
         self.add_stars(self.data.rules.reputation.declined);
-        self.line.leave(world, &self.paths, first, false);
+        self.line.leave(world, &self.paths, served, false);
     }
 
     fn take(&mut self, world: &mut World, thing: Entity, what: What) {
+        let from = world.get::<&Transform>(thing).map(|place| place.position);
+        if let Ok(from) = from
+            && what == What::Pot
+        {
+            let _ = world.insert_one(thing, Held { from });
+        }
         let _ = world.insert_one(thing, held(self.keeper, what));
         self.hold(
             world,
@@ -407,6 +471,7 @@ impl PlantShop {
 
     pub fn put_down(&mut self, world: &mut World, thing: Entity, place: Transform) {
         let _ = world.remove_one::<ChildOf>(thing);
+        let _ = world.remove_one::<Held>(thing);
         let _ = world.insert_one(thing, place);
         self.hold(world, Hands::Empty);
     }

@@ -23,17 +23,16 @@ use engine::{Hidden, Start, paths::Paths, pick::pick, prelude::*};
 
 use camera::{ShopCamera, View};
 use customers::{Browse, Customer, Entrance, Inside, Line, Queue, Today};
-use data::{Adds, Data};
+use data::{Adds, Data, Mode};
 use day::{Books, ForSale, Phase};
 use hands::{Hands, Plan, Usable, What};
 use panels::Open;
 use people::{BODY, Person, Slide};
-use pots::{GrowLamp, Pot, Spot, Sprinkler};
+use pots::{GrowLamp, Held, Pot, Spot, Sprinkler};
 
 const SCENE: &str = "shop";
-/// Name of the only saved game.
-const SLOT: &str = "shop";
-const HELP: &str = "Your shop is saved every evening
+const HELP: &str = "Your shop is always saved.
+You can leave at any time.
 
 Click or E   use things
 Q   put away
@@ -46,6 +45,13 @@ const FLOOR: (Vec3, Vec3) = (Vec3::new(-5.4, 0.0, -2.8), Vec3::new(5.4, 0.0, 2.8
 const REACH: f32 = 1.5;
 /// How long a message stays, in seconds.
 const NOTICE: f32 = 2.5;
+
+/// What can be chosen in the settings.
+const MODE: &str = "Mode";
+const FRAMES: &str = "Frames per second";
+const AUTOMATIC: &str = "Automatic";
+const RESOLUTION: &str = "Resolution";
+const ON_TOP: &str = "Keep on top";
 
 /// Marks the shopkeeper.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -60,12 +66,16 @@ struct PlantShop {
     books: Books,
     /// Something happened that should not get lost.
     changed: bool,
+    /// Seconds since the game was saved.
+    unsaved: f32,
     /// Something new stands in the shop since the last step.
     rebuilt: bool,
     hands: Hands,
     /// What the keeper is on the way to.
     plan: Option<Plan>,
     line: Line,
+    /// Who the open list is about, if they don't have to be first in the queue.
+    served: Option<Entity>,
     /// Whoever was at the counter in the last step.
     welcomed: Option<Entity>,
     /// Seconds since the last lesson.
@@ -82,10 +92,13 @@ struct PlantShop {
 }
 
 impl PlantShop {
-    fn new(world: &mut World, ctx: &mut Context) -> Result<Self> {
-        let keeper = world.query::<(Entity, &Keeper, &Transform)>();
-        let mut keeper = keeper;
-        let (keeper, _, place) = keeper.iter().next().context("the layout has no keeper")?;
+    /// `mode` is for a new game. A saved one knows its own.
+    fn new(world: &mut World, ctx: &mut Context, mode: Mode) -> Result<Self> {
+        let (keeper, place) = {
+            let mut keepers = world.query::<(Entity, &Keeper, &Transform)>();
+            let keeper = keepers.iter().next().context("the layout has no keeper")?;
+            (keeper.0, *keeper.2)
+        };
         let paths = paths(ctx, place.position);
         let limits = world.query::<&ShopCamera>().iter().next().cloned();
         let counter = world
@@ -93,19 +106,25 @@ impl PlantShop {
             .iter()
             .find(|(usable, _)| usable.what == What::Counter)
             .map(|(_, place)| place.position);
-        let data = Data::load()?;
         let mut books = Books::clone(&*world.get::<&Books>(keeper)?);
-        if books.day == 0 {
-            books = Books::new(&data.rules);
+        let is_new = books.day == 0;
+        let data = Data::load(if is_new { mode } else { books.mode })?;
+        if is_new {
+            books = Books::new(mode, &data.rules);
+        }
+        // Whatever was in the hands when the game was saved is back in its place. Pots follow in `tidy`.
+        for (usable, place, Start(start)) in world.query_mut::<(&Usable, &mut Transform, &Start)>()
+        {
+            if usable.what == What::Can {
+                *place = *start;
+            }
         }
         let mut shop = Self {
             view: View::new(ctx.camera, ctx.focus, limits.unwrap_or_default()),
-            line: Line::new(
-                world,
-                counter.unwrap_or_default(),
-                data.rules.first_customer,
-            )?,
+            line: Line::new(world, counter.unwrap_or_default())?,
+            served: None,
             changed: false,
+            unsaved: 0.0,
             rebuilt: false,
             welcomed: None,
             goodbye: 0.0,
@@ -137,7 +156,7 @@ impl PlantShop {
 
     fn step(&mut self, world: &mut World, ctx: &mut Context) {
         if ctx.asset_changed("data") {
-            match Data::load() {
+            match Data::load(self.books.mode) {
                 Ok(data) => self.data = data,
                 Err(error) => log::error!("{error:#}"),
             }
@@ -168,10 +187,13 @@ impl PlantShop {
             }
         }
         ctx.camera = self.view.step(&mut ctx.input);
-        if let Ok(mut copy) = world.get::<&mut Books>(self.keeper)
-            && *copy != self.books
-        {
+        self.unsaved += ctx.dt();
+        if let Ok(mut copy) = world.get::<&mut Books>(self.keeper) {
             copy.clone_from(&self.books);
+            // The hands are not saved, so a seed in them counts as put back.
+            if let Hands::Seed(id, _) = &self.hands {
+                *copy.seeds.entry(id.clone()).or_default() += 1;
+            }
         }
     }
 
@@ -182,10 +204,12 @@ impl PlantShop {
         self.work(world, ctx);
         let today = Today {
             day: self.books.day,
-            is_open: self.left() > 0.0,
+            is_open: self.is_open(),
+            is_closing: self.left() == 0.0,
             fame: self.books.stars / self.data.rules.goal,
         };
-        let gone = self.line.step(world, ctx, &self.data, &self.paths, &today);
+        let (paths, door) = (&self.paths, &mut self.books.door);
+        let gone = self.line.step(world, ctx, &self.data, paths, &today, door);
         if gone > 0 {
             self.books.ledger.lost += gone;
             self.add_stars(self.data.rules.reputation.left * gone as f32);
@@ -349,19 +373,73 @@ fn paths(ctx: &Context, inside: Vec3) -> Paths {
 #[derive(Default)]
 struct Shop {
     shop: Option<PlantShop>,
+    mode: Mode,
     /// There is a game to go back to.
     has_game: bool,
     /// Started with an option for measuring or trying something, which must not touch the saved game.
     is_trial: bool,
 }
 
-impl Game for Shop {
-    fn start(&mut self, _: &mut World, ctx: &mut Context) {
-        self.is_trial = TRIALS.iter().any(|flag| ctx.flag(flag));
-        self.has_game = self.is_trial || ctx.load(SLOT);
+/// Each mode has its own saved game. The older one keeps its name.
+fn slot(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Cosy => "cosy",
+        Mode::Classic => "shop",
+    }
+}
+
+fn chosen_mode(ctx: &Context) -> Mode {
+    match ctx.settings.choice(MODE) {
+        _ if ctx.flag("classic") => Mode::Classic,
+        "Classic" => Mode::Classic,
+        _ => Mode::Cosy,
+    }
+}
+
+impl Shop {
+    /// Goes on with the saved game of a mode, or prepares a new one.
+    fn enter(&mut self, ctx: &mut Context, mode: Mode) {
+        self.mode = mode;
+        self.has_game = self.is_trial || ctx.load(slot(mode));
         if self.is_trial || !self.has_game {
             ctx.load_scene(SCENE);
         }
+    }
+
+    fn save(&mut self, ctx: &mut Context) {
+        if self.has_game && !self.is_trial {
+            ctx.save(slot(self.mode));
+        }
+        if let Some(shop) = &mut self.shop {
+            (shop.changed, shop.unsaved) = (false, 0.0);
+        }
+    }
+
+    /// Does what the player has chosen in the settings.
+    fn follow_settings(&mut self, ctx: &mut Context) {
+        let mode = chosen_mode(ctx);
+        if mode != self.mode {
+            self.save(ctx);
+            self.enter(ctx, mode);
+        }
+        let Some(shop) = &self.shop else {
+            return;
+        };
+        ctx.screen.frame_limit = match ctx.settings.choice(FRAMES) {
+            AUTOMATIC => Some(shop.data.rules.mode.frames),
+            // "No limit" is no number.
+            other => other.parse().ok(),
+        };
+        let percent = ctx.settings.choice(RESOLUTION).trim_end_matches(" %");
+        ctx.screen.resolution = percent.parse().map_or(1.0, |percent: f32| percent / 100.0);
+        ctx.screen.on_top = ctx.settings.choice(ON_TOP) == "Yes";
+    }
+}
+
+impl Game for Shop {
+    fn start(&mut self, _: &mut World, ctx: &mut Context) {
+        self.is_trial = TRIALS.iter().any(|flag| ctx.flag(flag));
+        self.enter(ctx, chosen_mode(ctx));
         if !self.is_trial {
             ctx.open_menu();
         }
@@ -369,7 +447,7 @@ impl Game for Shop {
     }
 
     fn loaded(&mut self, world: &mut World, ctx: &mut Context) -> Result<()> {
-        let mut shop = PlantShop::new(world, ctx)?;
+        let mut shop = PlantShop::new(world, ctx, self.mode)?;
         if ctx.flag("busy") {
             // For measuring: as many customers as there are places, all at once, and everything that can
             // be bought.
@@ -377,7 +455,9 @@ impl Game for Shop {
             rules.most_customers = usize::MAX;
             rules.customer_every = (0.4, 0.5);
             rules.looks_around = (0.0, 0.0);
-            shop.line.next = 0.0;
+            shop.books.door.next = 0.0;
+            // More people than on any cosy day, so the clock closes the shop.
+            shop.data.rules.mode.customers = None;
             shop.skip_lessons();
             for upgrade in shop.data.upgrades.clone() {
                 if upgrade.adds == Adds::Things {
@@ -397,13 +477,23 @@ impl Game for Shop {
             return;
         };
         shop.step(world, ctx);
-        // Customers and what they want are not saved, so this only happens between days.
-        if std::mem::take(&mut shop.changed) && !self.is_trial {
-            ctx.save(SLOT);
+        // The evening stands still, so there is only something to save when something was bought.
+        let is_due = shop.books.phase == Phase::Open && shop.unsaved >= shop.data.rules.save_every;
+        if shop.changed || is_due {
+            self.save(ctx);
         }
     }
 
+    fn resting(&mut self, _: &mut World, ctx: &mut Context) {
+        self.save(ctx);
+    }
+
+    fn closing(&mut self, _: &World, ctx: &mut Context) {
+        self.save(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, world: &World, ctx: &mut Context) {
+        self.follow_settings(ctx);
         if let Some(shop) = &mut self.shop {
             shop.draw(ui, world, ctx);
         }
@@ -448,15 +538,26 @@ fn app() -> App {
         .component::<ForSale>("for_sale")
         .component::<GrowLamp>("grow_lamp")
         .component::<Sprinkler>("sprinkler")
+        .component::<Customer>("customer")
+        .component::<Held>("held")
         .saves::<Transform>()
         .saves::<Books>()
         .saves::<Pot>()
+        .saves::<Customer>()
+        .saves::<Held>()
+        .choice(MODE, &["Cosy", "Classic"])
+        .choice(FRAMES, &[AUTOMATIC, "30", "60", "No limit"])
+        .choice(RESOLUTION, &["100 %", "75 %", "50 %"])
+        .choice(ON_TOP, &["No", "Yes"])
+        .rest_without_focus()
         // Eight customers and every upgrade, for measuring.
         .flag("busy")
         // Starts after the first day.
         .flag("evening")
         // Starts without the menu.
         .flag("play")
+        // Plays the classic mode, whatever the settings say.
+        .flag("classic")
 }
 
 fn main() -> ExitCode {

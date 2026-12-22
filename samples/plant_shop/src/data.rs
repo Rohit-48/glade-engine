@@ -3,7 +3,18 @@
 
 use std::collections::BTreeMap;
 
+use anyhow::Context as _;
 use engine::{prelude::*, read_asset};
+
+/// The two ways to play.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Mode {
+    /// No hurry and nothing to lose.
+    Cosy,
+    /// With rent, patience, and plants that die. Games saved before there were modes are like this.
+    #[default]
+    Classic,
+}
 
 /// How much light a place gets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +86,7 @@ pub struct Kind {
 }
 
 /// A wish that several plants can fulfil.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Hint {
     pub text: String,
@@ -117,15 +128,34 @@ pub struct Reputation {
     pub left: f32,
 }
 
+/// What is different between the modes. Explained in `shop.ron`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeRules {
+    pub customers: Option<u32>,
+    pub customers_leave: bool,
+    pub any_order: bool,
+    pub stars_fall: bool,
+    pub rent: i32,
+    pub rent_rise: i32,
+    pub most_wilt: f32,
+    pub can_drown: bool,
+    pub gift: Option<String>,
+    pub frames: u32,
+}
+
 /// Explained in `shop.ron`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
+    modes: BTreeMap<Mode, ModeRules>,
+    /// Those of the mode that is played.
+    #[serde(skip)]
+    pub mode: ModeRules,
+    pub save_every: f32,
     pub day_seconds: f32,
     pub start_money: i32,
     pub start_seeds: BTreeMap<String, u32>,
-    pub rent: i32,
-    pub rent_rise: i32,
     pub start_reputation: f32,
     pub goal: f32,
     pub reputation: Reputation,
@@ -151,7 +181,7 @@ pub struct Rules {
 
 impl Rules {
     pub fn rent_on(&self, day: u32) -> i32 {
-        self.rent + self.rent_rise * (day as i32 - 1)
+        self.mode.rent + self.mode.rent_rise * (day as i32 - 1)
     }
 
     /// The stars that a sale brings. `share` is the price compared to the usual one.
@@ -173,12 +203,15 @@ pub struct Data {
 }
 
 impl Data {
-    pub fn load() -> Result<Self> {
+    pub fn load(mode: Mode) -> Result<Self> {
+        let mut rules: Rules = read_asset("data/shop.ron")?;
+        let own = rules.modes.get(&mode).cloned();
+        rules.mode = own.with_context(|| format!("shop.ron has no mode {mode:?}"))?;
         Ok(Self {
             plants: read_asset("data/plants.ron")?,
             customers: read_asset("data/customers.ron")?,
             upgrades: read_asset("data/upgrades.ron")?,
-            rules: read_asset("data/shop.ron")?,
+            rules,
         })
     }
 
@@ -204,7 +237,7 @@ mod tests {
 
     #[test]
     fn every_plant_in_the_data_makes_sense() {
-        let data = Data::load().unwrap();
+        let data = Data::load(Mode::Classic).unwrap();
         assert_eq!(data.plants.len(), 6);
         for plant in &data.plants {
             let (least, most) = plant.comfort;
@@ -215,14 +248,15 @@ mod tests {
             assert!(least + data.rules.watering <= most + 0.01, "{id}");
             assert!(!plant.light.is_empty(), "{id}");
         }
-        for id in data.rules.start_seeds.keys() {
+        let gifts = data.rules.modes.values().filter_map(|m| m.gift.as_ref());
+        for id in data.rules.start_seeds.keys().chain(gifts) {
             assert!(data.plant(id).is_some(), "{id}");
         }
     }
 
     #[test]
     fn every_wish_can_be_fulfilled() {
-        let data = Data::load().unwrap();
+        let data = Data::load(Mode::Classic).unwrap();
         for hint in &data.customers.hints {
             let wish = Want::Hint(hint.clone());
             let good = data.plants.iter().filter(|p| wish.fits(p) == Match::Good);
@@ -237,7 +271,7 @@ mod tests {
 
     #[test]
     fn low_prices_and_good_matches_bring_stars() {
-        let rules = Data::load().unwrap().rules;
+        let rules = Data::load(Mode::Classic).unwrap().rules;
         let stars = |share| rules.stars_for(share, true);
         assert!(stars(0.8) > stars(1.0) && stars(1.0) > 0.0);
         assert!(stars(1.25).abs() < 1e-6 && stars(1.6) < 0.0);

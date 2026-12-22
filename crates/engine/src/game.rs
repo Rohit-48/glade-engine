@@ -22,7 +22,8 @@ use crate::{
     ron_fields::parse,
     save::{SaveFiles, SavedGame, SavedKind, SavedKinds},
     scene::{Hidden, Tint},
-    settings::Settings,
+    screen::Screen,
+    settings::{Choice, Settings},
     style::{Section, Style},
     time::STEP,
     transform::{Blend, Transform, remember},
@@ -48,6 +49,10 @@ pub trait Game: 'static {
     /// twice to find the right layout, but reports each key and click only once.
     fn ui(&mut self, ui: &mut egui::Ui, world: &World, ctx: &mut Context) {}
 
+    /// The window has lost the focus, and the game rests until it is back. Called right away, so this is
+    /// the moment to save. Only with `App::rest_without_focus`.
+    fn resting(&mut self, world: &mut World, ctx: &mut Context) {}
+
     /// Once, before the window closes. The last chance to save.
     fn closing(&mut self, world: &World, ctx: &mut Context) {}
 }
@@ -62,6 +67,9 @@ pub trait Plugin: 'static {
 
     /// After each step of the game, in the order in which the plugins were added.
     fn step(&mut self, world: &mut World, ctx: &mut Context) {}
+
+    /// The game rests from now on, or goes on. There are no steps while it rests.
+    fn rest(&mut self, is_resting: bool) {}
 }
 
 /// One plugin or several, in brackets.
@@ -115,6 +123,7 @@ pub struct Setup {
     /// The audio channels. None without the plugin `Audio`.
     pub(crate) channels: Option<Vec<String>>,
     pub(crate) post: PostOptions,
+    pub(crate) choices: Vec<Choice>,
     /// Names of the plugins.
     pub(crate) plugins: Vec<&'static str>,
 }
@@ -192,6 +201,8 @@ pub struct Context {
     pub style: Style,
     /// What the player has chosen. Kept between runs.
     pub settings: Settings,
+    /// Frame limit, resolution, and whether the window stays in front.
+    pub screen: Screen,
     /// Starts with another number each time, except in tests and screenshots.
     pub random: Random,
     pub(crate) physics: Option<Solids>,
@@ -316,9 +327,9 @@ impl Context {
 
     /// Saves what has changed in the scene, at the end of this step. That is every component that
     /// was marked with `App::saves`, and which objects of the layout are gone. An object that was spawned
-    /// is saved too if it has such a component, apart from its `Transform`. What it can't save are its
-    /// children and components that no scene file could attach: put those back in `Game::loaded` or when
-    /// the object is in `ready`. Tests and screenshots write nothing.
+    /// is saved too if it has such a component, apart from its `Transform`. `Unsaved` keeps something out.
+    /// What it can't save is who is whose child, and components that no scene file could attach: put those
+    /// back in `Game::loaded` or when the object is in `ready`. Tests and screenshots write nothing.
     pub fn save(&mut self, slot: &str) {
         self.save_as = Some(slot.to_owned());
     }

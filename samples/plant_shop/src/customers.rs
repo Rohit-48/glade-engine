@@ -1,6 +1,6 @@
 //! Customers come in, look around, queue at the counter, and leave with a plant or without.
 
-use engine::{Start, paths::Paths, prelude::*, random::Random};
+use engine::{Start, Unsaved, paths::Paths, prelude::*, random::Random};
 
 use crate::{
     data::{Data, Hint, Plant},
@@ -36,7 +36,7 @@ pub struct Inside {}
 #[serde(default, deny_unknown_fields)]
 pub struct Browse {}
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Want {
     /// `Plant::id`.
     Plant(String),
@@ -76,7 +76,7 @@ impl Want {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Doing {
     /// At this place, for so many seconds more.
     Looking(usize, f32),
@@ -85,7 +85,9 @@ pub enum Doing {
     Leaving,
 }
 
-#[derive(Debug, Clone)]
+/// A saved game contains everybody but those who are leaving.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Customer {
     /// `Kind::name`.
     pub kind: String,
@@ -100,6 +102,21 @@ pub struct Customer {
     pub refused: Option<f32>,
     /// Words above their head, and the seconds that they stay.
     pub says: Option<(String, f32)>,
+}
+
+impl Default for Customer {
+    fn default() -> Self {
+        Self {
+            kind: String::new(),
+            want: Want::Plant(String::new()),
+            pays: 1.0,
+            patience: 0.0,
+            longest: 0.0,
+            doing: Doing::Leaving,
+            refused: None,
+            says: None,
+        }
+    }
 }
 
 impl Customer {
@@ -118,12 +135,25 @@ impl Customer {
 /// What customers know of the shop.
 pub struct Today {
     pub day: u32,
+    /// Somebody may still come in.
     pub is_open: bool,
+    /// Whoever only looks around has to go.
+    pub is_closing: bool,
     /// From 0 to 1, where 1 is the goal.
     pub fame: f32,
 }
 
-/// The queue, and who comes next.
+/// Who comes next. A part of the books, so it is saved.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Door {
+    /// Seconds until the next customer.
+    pub next: f32,
+    /// How many have come today.
+    pub came: u32,
+}
+
+/// The queue.
 #[derive(Default)]
 pub struct Line {
     /// Where people stand, the first one at the counter.
@@ -134,14 +164,10 @@ pub struct Line {
     inside: Vec3,
     /// What the first one looks at.
     counter: Vec3,
-    /// Seconds until the next customer comes.
-    pub next: f32,
-    /// How many have come since the scene was loaded.
-    came: u32,
 }
 
 impl Line {
-    pub fn new(world: &World, counter: Vec3, first: f32) -> Result<Self> {
+    pub fn new(world: &World, counter: Vec3) -> Result<Self> {
         let mut places: Vec<_> = world
             .query::<(&Queue, &Start)>()
             .iter()
@@ -166,8 +192,6 @@ impl Line {
             entrance: entrance.0.position,
             inside: inside.0.position,
             counter,
-            next: first,
-            came: 0,
         })
     }
 
@@ -181,29 +205,43 @@ impl Line {
         first.map(|(entity, ..)| entity)
     }
 
+    /// Everybody who stands in the queue, from the first to the last.
+    pub fn waiting(&self, world: &World) -> Vec<Entity> {
+        let mut all = world.query::<(Entity, &Customer, &Person)>();
+        let mut waiting: Vec<_> = all
+            .iter()
+            .filter(|(.., person)| person.is_idle())
+            .filter_map(|(entity, customer, _)| Some((customer.place()?, entity)))
+            .collect();
+        waiting.sort_unstable();
+        waiting.into_iter().map(|(_, entity)| entity).collect()
+    }
+
     /// Everybody goes on with what they are doing. Returns how many have lost their patience.
     pub fn step(
-        &mut self,
+        &self,
         world: &mut World,
         ctx: &mut Context,
         data: &Data,
         paths: &Paths,
         today: &Today,
+        door: &mut Door,
     ) -> u32 {
         self.greet(world, ctx, paths);
         self.look_around(world, ctx.dt(), paths, today);
         self.move_up(world, paths);
-        let gone = self.wait(world, ctx.dt(), paths);
-        self.next -= ctx.dt();
+        let gone = self.wait(world, ctx.dt(), paths, data.rules.mode.customers_leave);
+        door.next -= ctx.dt();
         let customers = world.query_mut::<&Customer>().into_iter();
         let here = customers.filter(|c| c.doing != Doing::Leaving).count();
         let most = data.rules.most_customers.min(self.places.len());
-        if today.is_open && self.next <= 0.0 && here < most {
+        if today.is_open && door.next <= 0.0 && here < most {
             let (least, longest) = data.rules.customer_every;
             let rush = 1.0 + (data.rules.rush - 1.0) * today.fame;
-            self.next = ctx.random.range(least..longest) * rush;
-            self.come_in(world, ctx, data, today);
-            self.came += 1;
+            door.next = ctx.random.range(least..longest) * rush;
+            let is_first = today.day == 1 && door.came == 0;
+            self.come_in(world, ctx, data, today, is_first);
+            door.came += 1;
         }
         for (entity, customer, person) in world.query::<(Entity, &Customer, &Person)>().iter() {
             if customer.doing == Doing::Leaving && person.is_idle() {
@@ -213,7 +251,14 @@ impl Line {
         gone
     }
 
-    fn come_in(&self, world: &World, ctx: &mut Context, data: &Data, today: &Today) {
+    fn come_in(
+        &self,
+        world: &World,
+        ctx: &mut Context,
+        data: &Data,
+        today: &Today,
+        is_first: bool,
+    ) {
         let random = &mut ctx.random;
         let often = |kind: &crate::data::Kind| match kind.from_day <= today.day {
             true => kind.often,
@@ -261,7 +306,7 @@ impl Line {
             refused: None,
             says: None,
         };
-        if today.day == 1 && self.came == 0 {
+        if is_first {
             customer.want = Want::Plant(data.rules.first_wish.clone());
             customer.pays = customer.pays.max(1.0);
             let patience = data.rules.first_patience;
@@ -275,18 +320,24 @@ impl Line {
         ctx.spawn(world, prefab, (start, customer));
     }
 
-    /// Sends everybody on who has just appeared. `Person` comes from their prefab, so it was not there
-    /// before.
+    /// Sends everybody on who has just appeared: from outside, or from a saved game, where they can be
+    /// anywhere. `Person` comes from their prefab, so it was not there before.
     fn greet(&self, world: &World, ctx: &Context, paths: &Paths) {
         for entity in ctx.ready() {
-            if let Ok((customer, person)) =
-                world.query_one::<(&Customer, &mut Person)>(*entity).get()
-            {
+            type Someone<'a> = (&'a Customer, &'a mut Person, &'a Transform);
+            if let Ok((customer, person, at)) = world.query_one::<Someone>(*entity).get() {
+                // The layout may have changed since the game was saved.
                 let goal = match customer.doing {
-                    Doing::Looking(place, _) => self.browse[place].0,
-                    Doing::Queuing(place) => self.places[place],
-                    Doing::Leaving => self.entrance,
+                    Doing::Looking(place, _) => self.browse.get(place).map(|(at, _)| *at),
+                    Doing::Queuing(place) => self.places.get(place).copied(),
+                    Doing::Leaving => Some(self.entrance),
                 };
+                let goal = goal.unwrap_or(self.inside);
+                let width = self.entrance.distance(self.inside);
+                if at.position.distance(self.entrance) >= width {
+                    person.go(paths, at.position, goal);
+                    continue;
+                }
                 person.go(paths, self.inside, goal);
                 person.way.push_front(self.inside);
                 // The door needs a moment.
@@ -300,19 +351,18 @@ impl Line {
     fn look_around(&self, world: &mut World, dt: f32, paths: &Paths, today: &Today) {
         let customers = world.query_mut::<&Customer>().into_iter();
         let mut queue = customers.filter(|c| c.place().is_some()).count();
-        for (customer, person, at) in world.query_mut::<(&mut Customer, &mut Person, &Transform)>()
-        {
+        let mut gone = Vec::new();
+        type Someone<'a> = (Entity, &'a mut Customer, &'a mut Person, &'a Transform);
+        for (entity, customer, person, at) in world.query_mut::<Someone>() {
             let Doing::Looking(place, left) = customer.doing else {
                 continue;
             };
-            if !today.is_open {
-                customer.doing = Doing::Leaving;
-                person.go(paths, at.position, self.inside);
-                person.way.push_back(self.entrance);
+            if today.is_closing {
+                gone.push(entity);
             } else if !person.is_idle() {
                 // Still on the way.
             } else if left > 0.0 || queue >= self.places.len() {
-                person.look_at = Some(self.browse[place].1);
+                person.look_at = self.browse.get(place).map(|(_, there)| *there);
                 person.gesture = Some(("look", 0.1));
                 customer.doing = Doing::Looking(place, left - dt);
             } else {
@@ -320,6 +370,9 @@ impl Line {
                 person.go(paths, at.position, self.places[queue]);
                 queue += 1;
             }
+        }
+        for entity in gone {
+            self.leave(world, paths, entity, false);
         }
     }
 
@@ -358,7 +411,8 @@ impl Line {
         }
     }
 
-    fn wait(&self, world: &mut World, dt: f32, paths: &Paths) -> u32 {
+    /// Words fade, and patience runs out if there is an end to it.
+    fn wait(&self, world: &mut World, dt: f32, paths: &Paths, is_limited: bool) -> u32 {
         let mut gone = Vec::new();
         for (entity, customer) in world.query_mut::<(Entity, &mut Customer)>() {
             if let Some((_, left)) = &mut customer.says {
@@ -367,7 +421,7 @@ impl Line {
                     customer.says = None;
                 }
             }
-            if customer.place().is_some() {
+            if is_limited && customer.place().is_some() {
                 customer.patience -= dt;
                 if customer.patience <= 0.0 {
                     customer.say("I can't wait any longer");
@@ -392,6 +446,8 @@ impl Line {
             person.carries = carries;
             person.go(paths, at.position, self.inside);
             person.way.push_back(self.entrance);
+            // What they carry goes with them.
+            let _ = world.insert_one(entity, Unsaved);
         }
     }
 }
@@ -427,10 +483,11 @@ fn wish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::Mode;
 
     #[test]
     fn hints_can_be_met_fully_or_partly() {
-        let data = Data::load().unwrap();
+        let data = Data::load(Mode::Classic).unwrap();
         let hint = |traits: &[&str]| {
             Want::Hint(Hint {
                 text: String::new(),
@@ -447,7 +504,7 @@ mod tests {
 
     #[test]
     fn people_ask_for_known_plants_and_mostly_for_those_in_the_shop() {
-        let data = Data::load().unwrap();
+        let data = Data::load(Mode::Classic).unwrap();
         let mut random = Random::new(5);
         let growing = ["star_cactus".to_owned()];
         let mut cactus = 0;

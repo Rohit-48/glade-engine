@@ -11,6 +11,17 @@ use crate::{
     style::{RampStop, Style},
 };
 
+/// Boards and menus may be this high, in egui's units. In a window that is less high, everything is drawn
+/// smaller.
+const FULL_HEIGHT: f32 = 620.0;
+/// Below this nobody could read it.
+const SMALLEST: f32 = 0.5;
+
+/// How much smaller than usual the interface is for a window of this height, in egui's units.
+pub fn zoom(height: f32) -> f32 {
+    (height / FULL_HEIGHT).clamp(SMALLEST, 1.0)
+}
+
 /// Draws what egui has laid out.
 pub struct Painter {
     pub context: egui::Context,
@@ -136,6 +147,11 @@ impl Ui {
         size: (u32, u32),
         contents: impl FnMut(&mut egui::Ui),
     ) {
+        let height = size.1 as f32 / window.scale_factor() as f32;
+        let zoom = zoom(height);
+        let context = &self.painter.context;
+        // Setting it like this changes this picture too, and not only the next one.
+        context.options_mut(|options| options.zoom_factor = zoom);
         let input = self.state.take_egui_input(window);
         let mut output = self.painter.context.run_ui(input, contents);
         let platform = std::mem::take(&mut output.platform_output);

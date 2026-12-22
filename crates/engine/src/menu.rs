@@ -149,7 +149,11 @@ impl Page {
                         ui.vertical_centered(|ui| {
                             click = match self {
                                 Self::Settings => settings_page(ui, settings, style),
-                                _ => main_page(ui, menu, !settings.channels.is_empty(), style),
+                                _ => {
+                                    let has_settings = !settings.channels.is_empty()
+                                        || !settings.choices.is_empty();
+                                    main_page(ui, menu, has_settings, style)
+                                }
                             };
                         });
                     });
@@ -216,6 +220,17 @@ fn settings_page(
             let slider = egui::Slider::new(&mut volume, 0.0..=1.0);
             ui.add(slider.show_value(false).trailing_fill(true));
             settings.set_volume(&channel, volume);
+            ui.end_row();
+        }
+        for choice in settings.choices.clone() {
+            let name = RichText::new(choice.name).size(16.0);
+            ui.label(name.color(color(style.text)));
+            let option = RichText::new(settings.choice(choice.name)).size(16.0);
+            let button = egui::Button::new(option.color(color(style.text)));
+            // As wide as the sliders. A click goes on to the next option.
+            if ui.add(button.min_size(vec2(160.0, 28.0))).clicked() {
+                settings.choose_next(choice);
+            }
             ui.end_row();
         }
     });
