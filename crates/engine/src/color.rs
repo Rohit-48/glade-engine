@@ -31,6 +31,14 @@ impl Color {
     }
 }
 
+/// For the user interface.
+impl From<Color> for egui::Color32 {
+    fn from(color: Color) -> Self {
+        let [r, g, b] = color.to_srgb8();
+        Self::from_rgb(r, g, b)
+    }
+}
+
 impl Serialize for Color {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.to_hex())

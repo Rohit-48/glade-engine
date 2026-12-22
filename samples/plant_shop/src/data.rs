@@ -1,6 +1,31 @@
-//! What can be changed without writing Rust: plants and the rules of the shop, from `assets/data`.
+//! What can be changed without writing Rust: plants, customers, upgrades and the rules of the shop, from
+//! `assets/data`.
+
+use std::collections::BTreeMap;
 
 use engine::{prelude::*, read_asset};
+
+/// How much light a place gets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Light {
+    Shade,
+    #[default]
+    Half,
+    Sun,
+    /// Under a grow lamp, which suits every plant.
+    Lamp,
+}
+
+impl Light {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shade => "shade",
+            Self::Half => "half shade",
+            Self::Sun => "sun",
+            Self::Lamp => "grow lamp",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -8,33 +33,140 @@ pub struct Plant {
     /// Its prefabs are called like this, with the growth stage at the end.
     pub id: String,
     pub name: String,
-    pub seed_price: u32,
-    pub price: u32,
+    pub seed_price: i32,
+    pub price: i32,
     /// Until it is fully grown.
     pub seconds: f32,
     /// Share of a full pot of water that it uses up in a minute.
     pub thirst: f32,
     /// The water that it likes, from 0 to 1.
     pub comfort: (f32, f32),
+    /// The light that it likes.
+    pub light: Vec<Light>,
+    /// What customers can ask for.
+    pub traits: Vec<String>,
+    pub from_day: u32,
+}
+
+impl Plant {
+    pub fn likes(&self, light: Light) -> bool {
+        light == Light::Lamp || self.light.contains(&light)
+    }
+
+    /// Such as "shade or half shade".
+    pub fn light_words(&self) -> String {
+        let names: Vec<_> = self.light.iter().map(|light| light.name()).collect();
+        names.join(" or ")
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Kind {
+    pub name: String,
+    /// Prefabs.
+    pub looks: Vec<String>,
+    pub size: f32,
+    pub often: f32,
+    pub patience: (f32, f32),
+    pub pays: (f32, f32),
+    pub hints: f32,
+    pub from_day: u32,
+}
+
+/// A wish that several plants can fulfil.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hint {
+    pub text: String,
+    pub traits: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Customers {
+    pub kinds: Vec<Kind>,
+    pub hints: Vec<Hint>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub enum Adds {
+    Pot,
+    /// Whatever waits for it in the layout, see `ForSale`.
+    Things,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Upgrade {
+    pub id: String,
+    pub name: String,
+    pub text: String,
+    pub price: i32,
+    pub adds: Adds,
+}
+
+/// How many stars are gained or lost.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reputation {
+    pub sale: f32,
+    pub neutral_price: f32,
+    pub poor_match: f32,
+    pub declined: f32,
+    pub left: f32,
+}
+
+/// Explained in `shop.ron`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rules {
-    pub start_money: u32,
+    pub day_seconds: f32,
+    pub start_money: i32,
+    pub start_seeds: BTreeMap<String, u32>,
+    pub rent: i32,
+    pub rent_rise: i32,
+    pub start_reputation: f32,
+    pub goal: f32,
+    pub reputation: Reputation,
+    pub prices: Vec<(String, f32)>,
+    pub tip: f32,
+    pub poor_match_pays: f32,
+    pub refusal: f32,
     pub watering: f32,
+    pub sprinkler: f32,
     pub wilt_seconds: f32,
     pub recover_seconds: f32,
+    pub wrong_light: f32,
+    pub express: f32,
     pub first_customer: f32,
     pub customer_every: (f32, f32),
+    pub rush: f32,
+    pub looks_around: (f32, f32),
     pub most_customers: usize,
-    /// Prefabs.
-    pub customers: Vec<String>,
+    pub favour_growing: f32,
+}
+
+impl Rules {
+    pub fn rent_on(&self, day: u32) -> i32 {
+        self.rent + self.rent_rise * (day as i32 - 1)
+    }
+
+    /// The stars that a sale brings. `share` is the price compared to the usual one.
+    pub fn stars_for(&self, share: f32, is_good_match: bool) -> f32 {
+        let rules = &self.reputation;
+        // 1 at the usual price, 0 at the neutral one, and on along the same line.
+        let fairness = (rules.neutral_price - share) / (rules.neutral_price - 1.0);
+        let poor = if is_good_match { 0.0 } else { rules.poor_match };
+        rules.sale * fairness + poor
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Data {
     pub plants: Vec<Plant>,
+    pub customers: Customers,
+    pub upgrades: Vec<Upgrade>,
     pub rules: Rules,
 }
 
@@ -42,11 +174,71 @@ impl Data {
     pub fn load() -> Result<Self> {
         Ok(Self {
             plants: read_asset("data/plants.ron")?,
+            customers: read_asset("data/customers.ron")?,
+            upgrades: read_asset("data/upgrades.ron")?,
             rules: read_asset("data/shop.ron")?,
         })
     }
 
     pub fn plant(&self, id: &str) -> Option<&Plant> {
         self.plants.iter().find(|plant| plant.id == id)
+    }
+
+    /// The plants that are known on a day.
+    pub fn plants_on(&self, day: u32) -> impl Iterator<Item = &Plant> {
+        self.plants.iter().filter(move |p| p.from_day <= day)
+    }
+
+    /// What a seed costs in the middle of the day.
+    pub fn express_price(&self, plant: &Plant) -> i32 {
+        (plant.seed_price as f32 * self.rules.express).ceil() as i32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::customers::{Match, Want};
+
+    #[test]
+    fn every_plant_in_the_data_makes_sense() {
+        let data = Data::load().unwrap();
+        assert_eq!(data.plants.len(), 6);
+        for plant in &data.plants {
+            let (least, most) = plant.comfort;
+            let id = &plant.id;
+            assert!(plant.price > data.express_price(plant), "{id}");
+            assert!(0.0 <= least && least < most && most <= 1.0, "{id}");
+            // One watering of a plant that is just thirsty is never too much.
+            assert!(least + data.rules.watering <= most + 0.01, "{id}");
+            assert!(!plant.light.is_empty(), "{id}");
+        }
+        for id in data.rules.start_seeds.keys() {
+            assert!(data.plant(id).is_some(), "{id}");
+        }
+    }
+
+    #[test]
+    fn every_wish_can_be_fulfilled() {
+        let data = Data::load().unwrap();
+        for hint in &data.customers.hints {
+            let wish = Want::Hint(hint.clone());
+            let good = data.plants.iter().filter(|p| wish.fits(p) == Match::Good);
+            assert!(good.count() > 0, "{}", hint.text);
+        }
+        for kind in &data.customers.kinds {
+            // Everybody can be made happy with the lowest price.
+            let lowest = data.rules.prices.iter().map(|p| p.1).fold(9.0, f32::min);
+            assert!(kind.pays.0 >= lowest, "{}", kind.name);
+        }
+    }
+
+    #[test]
+    fn low_prices_and_good_matches_bring_stars() {
+        let rules = Data::load().unwrap().rules;
+        let stars = |share| rules.stars_for(share, true);
+        assert!(stars(0.8) > stars(1.0) && stars(1.0) > 0.0);
+        assert!(stars(1.25).abs() < 1e-6 && stars(1.6) < 0.0);
+        assert!(rules.stars_for(1.0, false) < stars(1.0));
     }
 }

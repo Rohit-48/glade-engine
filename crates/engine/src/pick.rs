@@ -1,5 +1,7 @@
 //! What is under the mouse.
 
+use std::sync::Arc;
+
 use glam::Vec3;
 use hecs::{Entity, World};
 
@@ -56,16 +58,67 @@ impl Bounds {
     }
 }
 
-/// The nearest object that the ray goes through, and how far away it is. Things that are not `wanted`
-/// are never in the way.
+/// The triangles that a click can hit, in the space of the model. Meshes whose name starts with `col_`
+/// replace the visible ones. That helps with thin things, which are hard to click.
+#[derive(Debug, Clone)]
+pub(crate) struct Surface(Arc<Vec<[Vec3; 3]>>);
+
+impl Surface {
+    /// None for a model with a skeleton. Its box has to do, because its triangles move.
+    pub fn of_model(model: &Model) -> Option<Self> {
+        if model.skeleton.is_some() {
+            return None;
+        }
+        let visible = || model.meshes.iter().map(|m| (&m.positions, &m.indices));
+        let hidden = || model.colliders.iter().map(|(points, i)| (points, i));
+        let parts: Vec<_> = match model.colliders.is_empty() {
+            true => visible().collect(),
+            false => hidden().collect(),
+        };
+        let corners = |(points, indices): (&Vec<Vec3>, &Vec<u32>)| {
+            let triangles = indices.as_chunks::<3>().0.iter();
+            let triangles = triangles.map(|t| t.map(|i| points[i as usize]));
+            triangles.collect::<Vec<_>>()
+        };
+        Some(Self(Arc::new(
+            parts.into_iter().flat_map(corners).collect(),
+        )))
+    }
+
+    fn hit(&self, ray: &Ray) -> Option<f32> {
+        let hits = self.0.iter().filter_map(|corners| meet(corners, ray));
+        hits.min_by(f32::total_cmp)
+    }
+}
+
+/// How far along the ray it goes through a triangle, from either side.
 ///
-/// It tests boxes instead of the exact shapes, because thin things would be hard to click.
+/// Every point of the triangle's plane is `a + u * ab + v * ac`, and every point of the ray is
+/// `origin + t * direction`. Setting them equal gives three equations, one per axis, for u, v and t. The
+/// point is inside the triangle if u and v are not negative and add up to 1 at most.
+fn meet([a, b, c]: &[Vec3; 3], ray: &Ray) -> Option<f32> {
+    let (ab, ac) = (*b - *a, *c - *a);
+    let across = ray.direction.cross(ac);
+    let scale = ab.dot(across);
+    if scale == 0.0 {
+        return None;
+    }
+    let from = ray.origin - *a;
+    let u = from.dot(across) / scale;
+    let along = from.cross(ab);
+    let v = ray.direction.dot(along) / scale;
+    let t = ac.dot(along) / scale;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0).then_some(t)
+}
+
+/// The nearest object that the ray hits, and how far away it is. Things that are not `wanted` are
+/// never in the way. Objects with a skeleton count as a box.
 pub fn pick(world: &World, ray: &Ray, wanted: impl Fn(Entity) -> bool) -> Option<(Entity, f32)> {
     world
-        .query::<(Entity, &Bounds, &Transform)>()
+        .query::<(Entity, &Bounds, &Transform, Option<&Surface>)>()
         .iter()
         .filter(|(entity, ..)| wanted(*entity))
-        .filter_map(|(entity, bounds, place)| {
+        .filter_map(|(entity, bounds, place, surface)| {
             // Turning the ray instead of the box keeps the box's sides along the axes. The direction
             // is not made one unit long again, so distances stay those of the world.
             let inverse = place.matrix().inverse();
@@ -73,7 +126,10 @@ pub fn pick(world: &World, ray: &Ray, wanted: impl Fn(Entity) -> bool) -> Option
                 origin: inverse.transform_point3(ray.origin),
                 direction: inverse.transform_vector3(ray.direction),
             };
-            Some((entity, bounds.hit(&local)?))
+            // Most rays miss the box, and testing that is much quicker.
+            let box_hit = bounds.hit(&local)?;
+            let hit = surface.map_or(Some(box_hit), |surface| surface.hit(&local))?;
+            Some((entity, hit))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
@@ -119,6 +175,28 @@ mod tests {
             ..RAY
         };
         assert_eq!(pick(&world, &away, |_| true), None, "behind the start");
+    }
+
+    #[test]
+    fn only_the_surface_can_be_hit_not_the_empty_part_of_the_box() {
+        let mut world = World::new();
+        let corners = [Vec3::ZERO, Vec3::X * 2.0, Vec3::Z * 2.0];
+        let bounds = Bounds {
+            min: Vec3::ZERO,
+            max: Vec3::new(2.0, 0.0, 2.0),
+        };
+        let surface = Surface(Arc::new(vec![corners]));
+        let place = Transform::at(Vec3::Y);
+        let half = world.spawn((place, bounds, surface));
+        for direction in [Vec3::NEG_Y, Vec3::Y] {
+            let hit = |x, z| {
+                let origin = Vec3::new(x, 1.0, z) - direction * 3.0;
+                pick(&world, &Ray { origin, direction }, |_| true)
+            };
+            assert_eq!(hit(0.5, 0.5), Some((half, 3.0)));
+            assert_eq!(hit(1.5, 1.5), None);
+            assert_eq!(hit(-0.1, 0.5), None);
+        }
     }
 
     #[test]

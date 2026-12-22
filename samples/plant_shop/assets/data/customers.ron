@@ -1,0 +1,53 @@
+// Who comes into the shop, and what they ask for. Changes show up while the game runs.
+(
+    kinds: [
+        (
+            name: "Neighbour",
+            // Prefabs in scenes/shop.ron.
+            looks: ["customer_a", "customer_a_green", "customer_a_yellow", "customer_a_violet"],
+            // 1 is as tall as the model.
+            size: 1.0,
+            // How often they come, compared to the others.
+            often: 5.0,
+            // Seconds that they wait in the queue (at least, at most).
+            patience: (75.0, 100.0),
+            // The most that they pay, as a share of the usual price.
+            pays: (1.05, 1.4),
+            // How many of them give a hint instead of naming a plant.
+            hints: 0.25,
+            from_day: 1,
+        ),
+        (
+            name: "Traveller",
+            looks: ["customer_c", "customer_c_red"],
+            size: 1.06,
+            often: 2.0,
+            patience: (100.0, 130.0),
+            pays: (0.9, 1.2),
+            hints: 0.9,
+            from_day: 1,
+        ),
+        (
+            name: "Collector",
+            looks: ["customer_b", "customer_b_teal"],
+            size: 0.93,
+            often: 2.0,
+            patience: (55.0, 75.0),
+            pays: (1.35, 1.8),
+            hints: 0.1,
+            from_day: 2,
+        ),
+    ],
+    // A plant with all of the traits is a good match, one with only some of them is worth less.
+    hints: [
+        (text: "Something small that likes shade", traits: ["small", "shade"]),
+        (text: "Something small for a sunny sill", traits: ["small", "sun"]),
+        (text: "Something I can forget to water", traits: ["dry"]),
+        (text: "Lots of leaves for a dark corner", traits: ["leafy", "shade"]),
+        (text: "Something with flowers", traits: ["flowers"]),
+        (text: "Something that creeps over my desk", traits: ["creeping"]),
+        (text: "A big one for a dark hall", traits: ["large", "shade"]),
+        (text: "A big one for my sunny deck", traits: ["large", "sun"]),
+        (text: "Something colourful", traits: ["colourful"]),
+    ],
+)

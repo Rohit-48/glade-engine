@@ -91,6 +91,7 @@ plugins_in_brackets!(A B C);
 plugins_in_brackets!(A B C D);
 plugins_in_brackets!(A B C D E);
 plugins_in_brackets!(A B C D E F);
+plugins_in_brackets!(A B C D E F G);
 
 /// Data on an entity that a scene file can fill in. Fields that the file leaves out keep their
 /// default.

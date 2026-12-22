@@ -4,10 +4,13 @@ use engine::{Runner, prelude::*};
 
 use crate::{
     PlantShop, Shop, app,
-    customers::Customer,
+    customers::{Customer, Match, Want},
+    data::{Adds, Light},
+    day::Phase,
     hands::{Hands, Usable, What},
+    panels::Pick,
     people::Person,
-    pots::Pot,
+    pots::{Pot, Spot, free_spots},
 };
 
 struct Player(Runner<Shop>);
@@ -64,6 +67,49 @@ impl Player {
     /// Clicks on something and waits until the keeper is done with it.
     #[track_caller]
     fn use_thing(&mut self, thing: Entity) {
+        self.point_at_thing(thing);
+        let hovered = self.shop().hovered;
+        let hit = hovered.map(|e| self.0.world.get::<&Usable>(e).unwrap().what);
+        assert_eq!(hovered, Some(thing), "{hit:?} is in the way");
+        self.click();
+        self.wait_for("using it", 12.0, Self::is_done);
+    }
+
+    /// The same, but somebody may be in the way, or the customer may have left.
+    fn try_to_use(&mut self, thing: Entity) {
+        if self.0.world.contains(thing) {
+            self.point_at_thing(thing);
+            if self.shop().hovered == Some(thing) {
+                self.click();
+                self.wait_for("using it", 15.0, Self::is_done);
+                return;
+            }
+        }
+        self.wait(0.3);
+    }
+
+    fn is_done(&self) -> bool {
+        let keeper = self.0.world.get::<&Person>(self.shop().keeper).unwrap();
+        self.shop().plan.is_none() && keeper.is_idle()
+    }
+
+    /// Leaves of the plant next to it may hide the middle, so it looks for a part that can be seen.
+    fn point_at_thing(&mut self, thing: Entity) {
+        for aside in [0.0, -0.1, 0.1] {
+            for higher in [0.0, 0.08, 0.2] {
+                // A customer may have left in the meantime.
+                if !self.0.world.contains(thing) {
+                    return;
+                }
+                self.point_beside(thing, Vec3::new(aside, higher, 0.0));
+                if self.shop().hovered == Some(thing) {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn point_beside(&mut self, thing: Entity, offset: Vec3) {
         let height = match self.0.world.get::<&Usable>(thing).unwrap().what {
             What::Pot => 0.1,
             What::Spot => 0.005,
@@ -71,17 +117,26 @@ impl Player {
             What::Customer => 1.4,
             _ => 0.6,
         };
-        self.point_at(self.place(thing) + Vec3::Y * height);
-        let hit = self
-            .shop()
-            .hovered
-            .map(|e| self.0.world.get::<&Usable>(e).unwrap().what);
-        assert_eq!(self.shop().hovered, Some(thing), "{hit:?} is in the way");
-        self.click();
-        self.wait_for("using it", 12.0, |p| {
-            let keeper = p.0.world.get::<&Person>(p.shop().keeper).unwrap();
-            p.shop().plan.is_none() && keeper.is_idle()
-        });
+        self.point_at(self.place(thing) + Vec3::Y * height + offset);
+    }
+
+    /// Chooses from the open list with the arrow keys and Enter. False if that can't be chosen.
+    fn pick(&mut self, wanted: &Pick) -> bool {
+        let list = |p: &Self| p.shop().list(&p.0.world);
+        let Some(open) = list(self) else {
+            return false;
+        };
+        let Some(index) = open.entries.iter().position(|e| e.pick == *wanted) else {
+            return false;
+        };
+        for _ in 0..open.entries.len() {
+            if self.shop().selected == index {
+                self.press(KeyCode::Enter);
+                return true;
+            }
+            self.press(KeyCode::ArrowDown);
+        }
+        false
     }
 
     fn find(&self, what: What) -> Entity {
@@ -118,12 +173,34 @@ impl Player {
         assert!(self.pot(pot).water > before + 0.2);
     }
 
+    fn everybody_is_easy(&mut self) {
+        for customer in self.0.world.query_mut::<&mut Customer>() {
+            (customer.patience, customer.longest) = (500.0, 500.0);
+            customer.pays = 1.3;
+        }
+    }
+
     /// Makes everybody who comes want the same plant.
     fn everybody_wants(&mut self, plant: &str) {
         for customer in self.0.world.query_mut::<&mut Customer>() {
-            customer.wants = plant.into();
+            customer.want = Want::Plant(plant.into());
         }
     }
+}
+
+#[test]
+fn a_customer_can_be_told_that_there_is_nothing_for_them() {
+    let mut player = Player::new();
+    player.wait_for("a customer", 60.0, |p| {
+        p.shop().line.first(&p.0.world).is_some()
+    });
+    let customer = player.shop().line.first(&player.0.world).unwrap();
+    let stars = player.shop().stars;
+    player.use_thing(customer);
+    assert!(player.pick(&Pick::Decline));
+    let lost = stars - player.shop().stars;
+    assert!(lost > 0.0 && lost < 0.1, "{lost}");
+    player.wait_for("leaving", 20.0, |p| !p.0.world.contains(customer));
 }
 
 #[test]
@@ -142,9 +219,18 @@ fn plant_grow_and_sell_a_fern() {
 
     let cabinet = player.find(What::Seeds);
     player.use_thing(cabinet);
-    assert!(player.shop().choosing);
+    assert_eq!(player.shop().seeds["moon_fern"], 3);
     player.press(KeyCode::Digit1);
-    assert_eq!(player.shop().money, money - 4);
+    assert_eq!(player.shop().seeds["moon_fern"], 2);
+    // Putting it away gives it back, and a kind that has run out can be bought.
+    player.press(KeyCode::KeyQ);
+    assert_eq!(player.shop().seeds["moon_fern"], 3);
+    player.use_thing(cabinet);
+    player.press(KeyCode::Digit2);
+    assert_eq!(player.shop().money, money - 11);
+    player.use_thing(cabinet);
+    player.press(KeyCode::Digit1);
+    assert_eq!(player.shop().seeds["star_cactus"], 1);
     player.use_thing(pot);
     assert_eq!(player.pot(pot).plant.as_deref(), Some("moon_fern"));
 
@@ -173,7 +259,17 @@ fn plant_grow_and_sell_a_fern() {
     let pots = player.pots().len();
     let customer = player.shop().line.first(&player.0.world).unwrap();
     player.use_thing(customer);
-    assert_eq!(player.shop().money, money - 4 + 14);
+    // The highest price is too much, but the usual one brings a tip and stars.
+    player.everybody_is_easy();
+    let stars = player.shop().stars;
+    player.press(KeyCode::Digit4);
+    assert_eq!(player.shop().hands, Hands::Pot(pot));
+    assert_eq!(player.shop().stars, stars);
+    // Too much stays too much, so this does nothing.
+    player.press(KeyCode::Digit4);
+    player.press(KeyCode::Digit2);
+    assert_eq!(player.shop().money, money - 11 + 14 + 2);
+    assert!((player.shop().stars - stars - 0.1).abs() < 1e-5);
     assert_eq!(player.shop().hands, Hands::Empty);
 
     // The customer carries it out, and there is a new empty pot.
@@ -254,11 +350,294 @@ fn customers_queue_and_move_up() {
         .world
         .query_mut::<(&Customer, &Transform)>()
         .into_iter()
-        .map(|(customer, place)| (customer.place.unwrap(), place.position))
+        .map(|(customer, place)| (customer.place().unwrap(), place.position))
         .collect();
     places.sort_by_key(|(place, _)| *place);
     for pair in places.windows(2) {
         assert_eq!(pair[0].0 + 1, pair[1].0);
         assert!(pair[0].1.distance(pair[1].1) > 0.4, "{pair:?}");
     }
+}
+
+/// Somebody who looks after everything, sells for the usual price, and saves for the next upgrade.
+impl Player {
+    fn play_day(&mut self) {
+        while self.shop().phase == Phase::Open {
+            self.turn();
+        }
+    }
+
+    fn turn(&mut self) {
+        if let Some(pot) = self.pot_for_customer() {
+            return self.serve(pot);
+        }
+        if let Hands::Pot(_) = self.shop().hands {
+            return self.put_down();
+        }
+        let pots = self.pots();
+        if let Some(customer) = self.hopeless_customer(&pots) {
+            self.press(KeyCode::KeyQ);
+            self.try_to_use(customer);
+            self.pick(&Pick::Decline);
+            return;
+        }
+        let dry = |pot: &Pot| {
+            let plant = pot
+                .plant
+                .as_deref()
+                .and_then(|id| self.shop().data.plant(id));
+            plant.is_some_and(|plant| !pot.is_dead() && pot.water < plant.comfort.0 + 0.08)
+        };
+        if let Some((dead, _)) = pots.iter().find(|(_, pot)| pot.is_dead()) {
+            self.try_to_use(*dead);
+            let compost = self.find(What::Compost);
+            self.try_to_use(compost);
+        } else if let Some((thirsty, _)) = pots.iter().find(|(_, pot)| dry(pot)) {
+            let can = self.find(What::Can);
+            if self.shop().hands != Hands::Can(can) {
+                self.try_to_use(can);
+            }
+            self.try_to_use(*thirsty);
+        } else if let Some((bare, _)) = pots.iter().find(|(_, pot)| !pot.soil) {
+            let soil = self.find(What::Soil);
+            self.try_to_use(soil);
+            self.try_to_use(*bare);
+        } else if let Some((empty, seed)) = self.next_seed(&pots) {
+            let cabinet = self.find(What::Seeds);
+            self.try_to_use(cabinet);
+            if self.pick(&Pick::Seed(seed)) {
+                self.try_to_use(empty);
+            }
+        } else {
+            self.wait(0.5);
+        }
+    }
+
+    /// Whoever is first, if nothing that they want will be ready in time.
+    fn hopeless_customer(&self, pots: &[(Entity, Pot)]) -> Option<Entity> {
+        let first = self.shop().line.first(&self.0.world)?;
+        let customer = self.0.world.get::<&Customer>(first).ok()?;
+        let in_time = |(_, pot): &(Entity, Pot)| {
+            let plant = pot
+                .plant
+                .as_deref()
+                .and_then(|id| self.shop().data.plant(id));
+            plant.is_some_and(|plant| {
+                let left = (1.0 - pot.growth) * plant.seconds;
+                customer.want.fits(plant) != Match::No && left < customer.patience - 10.0
+            })
+        };
+        (!pots.iter().any(in_time)).then_some(first)
+    }
+
+    /// The pot that the first customer likes best.
+    fn pot_for_customer(&self) -> Option<Entity> {
+        let first = self.shop().line.first(&self.0.world)?;
+        let customer = self.0.world.get::<&Customer>(first).ok()?;
+        let fits = |pot: &Pot| {
+            let plant = self.shop().data.plant(pot.plant.as_deref()?)?;
+            pot.is_ready().then(|| customer.want.fits(plant))
+        };
+        let pots = self.pots();
+        let find = |wanted| pots.iter().find(|(_, pot)| fits(pot) == Some(wanted));
+        find(Match::Good).or(find(Match::Poor)).map(|(pot, _)| *pot)
+    }
+
+    /// Anywhere but on the counter, because customers stand in front of that.
+    fn put_down(&mut self) {
+        let spots = free_spots(&self.0.world).into_iter();
+        let on_counter = |e| self.0.world.get::<&Spot>(e).unwrap().counter;
+        let spot = spots.map(|(e, _)| e).find(|e| !on_counter(*e));
+        self.try_to_use(spot.unwrap());
+    }
+
+    fn serve(&mut self, pot: Entity) {
+        if self.shop().hands != Hands::Pot(pot) {
+            if let Hands::Pot(_) = self.shop().hands {
+                self.put_down();
+            }
+            self.press(KeyCode::KeyQ);
+            self.try_to_use(pot);
+        }
+        let Some(customer) = self.shop().line.first(&self.0.world) else {
+            return;
+        };
+        self.try_to_use(customer);
+        for price in [1.0, 0.8] {
+            self.pick(&Pick::Price(price));
+        }
+        self.pick(&Pick::Close);
+    }
+
+    /// An empty pot, and what suits its place. Grows a bit of everything.
+    fn next_seed(&self, pots: &[(Entity, Pot)]) -> Option<(Entity, String)> {
+        let shop = self.shop();
+        let (entity, pot) = pots.iter().find(|(_, pot)| pot.plant.is_none())?;
+        let growing = |id: &str| {
+            let same = |(_, pot): &&(Entity, Pot)| pot.plant.as_deref() == Some(id);
+            pots.iter().filter(same).count()
+        };
+        let can_have = |id: &str| {
+            let price = shop.data.express_price(shop.data.plant(id).unwrap());
+            shop.seeds.get(id).is_some_and(|left| *left > 0) || price <= shop.money
+        };
+        let known = shop.data.plants_on(shop.day);
+        let plant = known
+            .filter(|plant| plant.likes(pot.light) && can_have(&plant.id))
+            .min_by_key(|plant| growing(&plant.id))?;
+        Some((*entity, plant.id.clone()))
+    }
+
+    fn spend_evening(&mut self) {
+        self.pick(&Pick::KeepPlaying);
+        assert!(self.pick(&Pick::GoShopping));
+        let reserve = self.shop().data.rules.rent_on(self.shop().day + 1) + 15;
+        for upgrade in self.shop().data.upgrades.clone() {
+            let id = upgrade.id;
+            while self.shop().money >= reserve + upgrade.price {
+                let money = self.shop().money;
+                let again = self.pick(&Pick::BuyUpgrade(id.clone()));
+                if !again || self.shop().money == money || upgrade.adds == Adds::Things {
+                    break;
+                }
+            }
+        }
+        for plant in self.shop().data.plants.clone() {
+            let has = |p: &Self| p.shop().seeds.get(&plant.id).copied().unwrap_or(0);
+            while has(self) < 3 && self.shop().money >= reserve + plant.seed_price {
+                if !self.pick(&Pick::BuySeed(plant.id.clone())) {
+                    break;
+                }
+            }
+        }
+        assert!(self.pick(&Pick::NextDay));
+    }
+
+    fn report(&self) -> String {
+        let (shop, day) = (self.shop(), &self.shop().ledger);
+        format!(
+            "day {}: sold {}, lost {}, income {}, tips {}, express {}, rent {}, money {}, stars {:.1}, pots {}",
+            shop.day,
+            day.sold,
+            day.lost,
+            day.income,
+            day.tips,
+            day.express,
+            day.rent,
+            shop.money,
+            shop.stars,
+            self.pots().len()
+        )
+    }
+}
+
+#[test]
+fn a_careful_shopkeeper_wins() {
+    let mut player = Player::new();
+    while player.shop().phase != Phase::Won {
+        let before = player.shop().money;
+        player.play_day();
+        println!("{}", player.report());
+        let (shop, day) = (player.shop(), &player.shop().ledger);
+        assert_ne!(shop.phase, Phase::Lost);
+        let booked = day.income + day.tips - day.express - day.rent;
+        assert_eq!(shop.money, before + booked);
+        assert!(shop.day < 15, "it takes too long");
+        if shop.phase != Phase::Won {
+            player.spend_evening();
+        }
+    }
+    assert!(player.shop().day >= 4, "it is too easy");
+    // The game goes on after that, and only celebrates once.
+    let day = player.shop().day;
+    player.spend_evening();
+    assert_eq!(
+        (player.shop().day, player.shop().phase),
+        (day + 1, Phase::Open)
+    );
+    player.play_day();
+    assert_eq!(player.shop().phase, Phase::Summary);
+}
+
+#[test]
+fn a_lazy_shopkeeper_goes_bankrupt_and_can_start_again() {
+    let mut player = Player::new();
+    while player.shop().phase != Phase::Lost {
+        player.wait_for("the evening", 500.0, |p| p.shop().phase != Phase::Open);
+        println!("{}", player.report());
+        assert!(player.shop().ledger.lost > 0);
+        assert_eq!(player.shop().stars, 0.0);
+        assert!(player.shop().day < 6);
+        if player.shop().phase == Phase::Summary {
+            player.pick(&Pick::GoShopping);
+            player.pick(&Pick::NextDay);
+        }
+    }
+    assert!(player.shop().money < 0);
+    assert!(player.pick(&Pick::StartAgain));
+    let shop = player.shop();
+    assert_eq!((shop.day, shop.phase), (1, Phase::Open));
+    assert_eq!(shop.money, shop.data.rules.start_money);
+}
+
+#[test]
+fn upgrades_appear_and_work() {
+    let mut player = Player(app().headless(Shop::default(), &["evening"]).unwrap());
+    player.0.game.0.as_mut().unwrap().money = 1000;
+    player.pick(&Pick::GoShopping);
+    let spots = |p: &Player| p.0.world.query::<&Spot>().iter().count();
+    let before = spots(&player);
+    for id in [
+        "sunny_stand_a",
+        "shady_shelf",
+        "sprinkler_bench",
+        "sprinkler_window",
+        "pot",
+    ] {
+        assert!(player.pick(&Pick::BuyUpgrade(id.into())), "{id}");
+        // Nothing but pots can be bought twice.
+        assert_eq!(
+            player.pick(&Pick::BuyUpgrade(id.into())),
+            id == "pot",
+            "{id}"
+        );
+    }
+    assert_eq!(spots(&player), before + 8);
+    let bought = [40, 40, 70, 110, 8, 8].iter().sum::<i32>();
+    assert_eq!(player.shop().money, 1000 - bought);
+    player.pick(&Pick::NextDay);
+
+    // The new stand is in the way, so the keeper walks around it to a pot that stands on it.
+    let stand = Vec3::new(-2.4, 0.0, 1.15);
+    assert!(!player.shop().paths.is_free(stand));
+    let mut pots = player.pots();
+    let (cactus, _) = pots.remove(0);
+    player.use_thing(cactus);
+    let lit = |light| {
+        let mut all = player.0.world.query::<(Entity, &Spot)>();
+        let spot = all.iter().find(|(_, spot)| spot.light == light);
+        spot.unwrap().0
+    };
+    let (sunny, shady) = (lit(Light::Sun), lit(Light::Shade));
+    player.use_thing(sunny);
+    assert_eq!(player.pot(cactus).light, Light::Sun);
+    player.use_thing(cactus);
+    player.use_thing(shady);
+    assert_eq!(player.pot(cactus).light, Light::Shade);
+
+    // The sprinkler keeps the fern on the bench alive without any help.
+    let is_fern = |(_, pot): &(Entity, Pot)| pot.plant.as_deref() == Some("moon_fern");
+    let fern = pots.into_iter().find(is_fern).unwrap().0;
+    player.wait(100.0);
+    let pot = player.pot(fern);
+    assert!(
+        pot.water > 0.4 && pot.wilt == 0.0 && pot.is_ready(),
+        "{pot:?}"
+    );
+
+    // Under the lamp every plant feels well.
+    let shop = player.0.game.0.as_mut().unwrap();
+    shop.build(&player.0.world, &mut player.0.ctx, "grow_lamp");
+    player.wait(0.1);
+    assert_eq!(player.pot(fern).light, Light::Lamp);
 }

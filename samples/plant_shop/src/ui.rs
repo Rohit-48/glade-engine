@@ -1,123 +1,146 @@
-//! What is drawn over the shop: money, hints, and bubbles above things.
+//! What is drawn over the shop: money, stars, the clock, hints, and bubbles above things.
 
-use engine::egui::{self, Align2, Color32, CornerRadius, Frame, RichText, Stroke};
+use std::f32::consts::{PI, TAU};
+
+use engine::egui::{self, Align2, Color32, Mesh, Shape, Stroke, pos2, vec2};
 use engine::prelude::*;
 
 use crate::{
     PlantShop,
-    customers::Customer,
-    data::Plant,
+    customers::{Customer, Doing},
+    day::Phase,
     hands::{Hands, Usable, What},
-    pots::Pot,
+    people::Person,
+    pots::{Pot, Spot},
 };
 
-const PAPER: Color32 = Color32::from_rgb(0xf7, 0xf0, 0xe2);
-const INK: Color32 = Color32::from_rgb(0x2a, 0x24, 0x30);
-const FAINT: Color32 = Color32::from_rgb(0x7d, 0x74, 0x78);
-const GOOD: Color32 = Color32::from_rgb(0x4d, 0x83, 0x3f);
-const BAD: Color32 = Color32::from_rgb(0xb8, 0x4a, 0x36);
-const WATER: Color32 = Color32::from_rgb(0x4f, 0x86, 0xa3);
-
-fn paper() -> Frame {
-    Frame::new()
-        .fill(PAPER)
-        .stroke(Stroke::new(2.0, INK))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(12, 7))
-}
-
-fn text(words: impl Into<String>, size: f32, color: Color32) -> RichText {
-    RichText::new(words).size(size).color(color)
-}
+const GOLD: u32 = 0xe6b54a;
+const WATER: u32 = 0x4f86a3;
+/// Above the head of a customer as tall as the model.
+const OVERHEAD: f32 = 1.85;
 
 impl PlantShop {
     pub fn draw(&mut self, ui: &Ui, world: &World, ctx: &mut Context) {
-        self.money(ui);
-        self.hint(ui);
-        self.wish(ui, world, ctx);
-        self.label(ui, world, ctx);
-        if self.choosing {
-            self.seeds(ui);
+        let style = ctx.style.get::<PanelStyle>().clone();
+        self.status(ui, &style);
+        if self.phase == Phase::Open {
+            self.hint(ui, &style);
+            self.bubbles(ui, world, ctx, &style);
+            self.label(ui, world, ctx, &style);
         }
+        self.draw_list(ui, world, &style);
     }
 
-    fn money(&self, ui: &Ui) {
-        egui::Area::new(egui::Id::unique("money"))
-            .anchor(Align2::LEFT_TOP, (20.0, 20.0))
-            .interactable(false)
-            .show(ui.ctx(), |ui| {
-                paper().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let (coin, _) =
-                            ui.allocate_exact_size([20.0; 2].into(), egui::Sense::hover());
-                        let gold = Color32::from_rgb(0xe6, 0xb5, 0x4a);
-                        let rim = Stroke::new(2.0, INK);
-                        ui.painter().circle(coin.center(), 9.0, gold, rim);
-                        ui.label(text(self.money.to_string(), 24.0, INK).strong());
-                    });
-                });
+    /// Money, the clock and the stars, along the upper edge.
+    fn status(&self, ui: &Ui, style: &PanelStyle) {
+        let rent = self.data.rules.rent_on(self.day);
+        style.board(ui, "money", (Align2::LEFT_TOP, [20.0; 2]), false, |ui| {
+            ui.horizontal(|ui| {
+                let (coin, _) = ui.allocate_exact_size([20.0; 2].into(), egui::Sense::hover());
+                let gold = Color::hex(GOLD);
+                ui.painter()
+                    .circle(coin.center(), 9.0, gold, style.stroke());
+                ui.label(style.title(self.money.to_string(), 24.0));
+                if self.phase == Phase::Open {
+                    ui.label(
+                        style
+                            .text(format!("rent tonight {rent}"), 15.0)
+                            .color(style.faint),
+                    );
+                }
             });
+        });
+        let place = (Align2::CENTER_TOP, [0.0, 20.0]);
+        style.board(ui, "clock", place, false, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(style.title(format!("Day {}", self.day), 20.0));
+                let share = self.left() / self.data.rules.day_seconds;
+                match self.phase {
+                    Phase::Open if share > 0.0 => {
+                        let color = if share < 0.15 {
+                            style.bad
+                        } else {
+                            Color::hex(GOLD)
+                        };
+                        style.bar(ui, [150.0, 12.0], share, color, None);
+                    }
+                    Phase::Open => _ = ui.label(style.text("closed", 17.0).color(style.bad)),
+                    _ => _ = ui.label(style.text("evening", 17.0).color(style.faint)),
+                }
+            });
+        });
+        let place = (Align2::RIGHT_TOP, [-20.0, 20.0]);
+        style.board(ui, "stars", place, false, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for n in 0..self.data.rules.goal as u32 {
+                    star(ui, style, self.stars - n as f32);
+                }
+            });
+        });
     }
 
     /// What the keeper holds and what the player could do next, or a message for a moment.
-    fn hint(&self, ui: &Ui) {
-        let name = |id: &str| {
-            self.data
-                .plant(id)
-                .map_or(id, |plant| &plant.name)
-                .to_owned()
-        };
+    fn hint(&self, ui: &Ui, style: &PanelStyle) {
         let hint = match (&self.notice, &self.hands) {
             (Some((notice, _)), _) => notice.clone(),
             (_, Hands::Empty) => "Click things to use them, or the floor to walk".into(),
             (_, Hands::Can(_)) => "Watering can: water a pot. Q puts it away".into(),
             (_, Hands::Soil(_)) => "Soil: fill an empty pot. Q puts it away".into(),
             (_, Hands::Seed(id, _)) => {
-                format!(
-                    "{} seed: plant it in a pot with soil. Q gives it back",
-                    name(id)
-                )
+                let name = self.data.plant(id).map_or(id, |plant| &plant.name);
+                format!("{name} seed: plant it in a pot with soil. Q puts it away")
             }
             (_, Hands::Pot(_)) => "Put the pot on a free place, or take it to the counter".into(),
         };
-        egui::Area::new(egui::Id::unique("hint"))
-            .anchor(Align2::CENTER_BOTTOM, (0.0, -24.0))
-            .interactable(false)
-            .show(ui.ctx(), |ui| {
-                paper().show(ui, |ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    ui.label(text(hint, 18.0, INK));
-                });
-            });
-    }
-
-    /// The bubble above whoever stands at the counter.
-    fn wish(&self, ui: &Ui, world: &World, ctx: &Context) {
-        let Some(first) = self.line.first(world) else {
-            return;
-        };
-        let (Ok(customer), Ok(place)) = (
-            world.get::<&Customer>(first),
-            world.get::<&Transform>(first),
-        ) else {
-            return;
-        };
-        let Some(plant) = self.data.plant(&customer.wants) else {
-            return;
-        };
-        ctx.label(ui, first, place.position + Vec3::Y * 1.85, |ui| {
-            paper().show(ui, |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                ui.vertical_centered(|ui| {
-                    ui.label(text(&plant.name, 20.0, INK).strong());
-                    ui.label(text(format!("for {}", plant.price), 15.0, FAINT));
-                });
-            });
+        let place = (Align2::CENTER_BOTTOM, [0.0, -24.0]);
+        style.board(ui, "hint", place, false, |ui| {
+            ui.label(style.text(hint, 18.0));
         });
     }
 
+    /// What customers want, what they say, and how long they will still wait.
+    fn bubbles(&self, ui: &Ui, world: &World, ctx: &Context, style: &PanelStyle) {
+        let first = self.line.first(world);
+        let mut all = world.query::<(Entity, &Customer, &Transform, &Person)>();
+        let mut all: Vec<_> = all.iter().collect();
+        // Large bubbles go on top of the small ones.
+        all.sort_by_key(|(entity, ..)| first == Some(*entity) || self.hovered == Some(*entity));
+        for (entity, customer, place, _) in all {
+            let asks = customer.place().is_some()
+                && (first == Some(entity) || self.hovered == Some(entity));
+            let waits = matches!(customer.doing, Doing::Queuing(_));
+            if !waits && customer.says.is_none() {
+                continue;
+            }
+            let over = place.position + Vec3::Y * OVERHEAD * place.scale.y;
+            ctx.label(ui, entity, over, |ui| {
+                style.frame().show(ui, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.vertical_centered(|ui| {
+                        if let Some((words, _)) = &customer.says {
+                            ui.label(style.text(words, 18.0));
+                        } else if asks {
+                            ui.label(style.title(customer.want.text(&self.data), 19.0));
+                        }
+                        if waits {
+                            let share = customer.patience / customer.longest;
+                            let color = match share {
+                                0.5.. => style.good,
+                                0.25.. => Color::hex(GOLD),
+                                _ => style.bad,
+                            };
+                            let width = if asks { 110.0 } else { 40.0 };
+                            style.bar(ui, [width, 7.0], share, color, None);
+                        }
+                    });
+                });
+            });
+        }
+    }
+
     /// What the mouse is on, and what a click would do.
-    fn label(&self, ui: &Ui, world: &World, ctx: &Context) {
+    fn label(&self, ui: &Ui, world: &World, ctx: &Context, style: &PanelStyle) {
         let Some(target) = self.hovered else {
             return;
         };
@@ -127,6 +150,7 @@ impl PlantShop {
         ) else {
             return;
         };
+        let light = world.get::<&Spot>(target).ok().map(|spot| spot.light);
         let (title, height) = match usable.what {
             What::Pot => ("Empty pot", 0.75),
             What::Spot => ("", 0.3),
@@ -140,85 +164,89 @@ impl PlantShop {
         };
         let pot = world.get::<&Pot>(target).ok();
         let (verb, color) = match self.action(world, target) {
-            Ok(action) => (action.text().to_owned(), GOOD),
-            Err(reason) => (reason, BAD),
+            Ok(action) => (action.text().to_owned(), style.good),
+            Err(reason) => (reason, style.bad),
         };
         ctx.label(ui, "hovered", place.position + Vec3::Y * height, |ui| {
-            paper().show(ui, |ui| {
+            style.frame().show(ui, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 ui.vertical_centered(|ui| {
-                    match &pot {
-                        Some(pot) if pot.soil => self.about(ui, pot),
-                        _ if title.is_empty() => {}
-                        _ => _ = ui.label(text(title, 18.0, INK).strong()),
+                    match (&pot, light) {
+                        (Some(pot), _) if pot.soil => self.about(ui, pot, style),
+                        (_, Some(light)) => {
+                            ui.label(style.text(light.name(), 16.0).color(style.faint));
+                        }
+                        _ => _ = ui.label(style.title(title, 18.0)),
                     }
                     if !verb.is_empty() {
-                        ui.label(text(verb, 15.0, color));
+                        ui.label(style.text(verb, 15.0).color(color));
                     }
                 });
             });
         });
     }
 
-    fn about(&self, ui: &mut Ui, pot: &Pot) {
+    fn about(&self, ui: &mut Ui, pot: &Pot, style: &PanelStyle) {
         let plant = pot.plant.as_deref().and_then(|id| self.data.plant(id));
         let Some(plant) = plant else {
-            ui.label(text("Pot with soil", 18.0, INK).strong());
+            ui.label(style.title("Pot with soil", 18.0));
             return;
         };
-        ui.label(text(&plant.name, 18.0, INK).strong());
+        ui.label(style.title(&plant.name, 18.0));
+        let grown = pot.growth * 100.0;
         let (state, color) = match pot {
-            _ if pot.is_dead() => ("Dead. The compost takes it".into(), BAD),
-            _ if pot.water < plant.comfort.0 => ("Too dry".into(), BAD),
-            _ if pot.water > plant.comfort.1 => ("Too wet".into(), BAD),
-            _ if pot.is_ready() => ("Ready to sell".into(), GOOD),
-            _ => (format!("Grown {:.0} %", pot.growth * 100.0), FAINT),
+            _ if pot.is_dead() => ("Dead. The compost takes it".into(), style.bad),
+            _ if pot.water < plant.comfort.0 => ("Too dry".into(), style.bad),
+            _ if pot.water > plant.comfort.1 => ("Too wet".into(), style.bad),
+            _ if pot.is_ready() => ("Ready to sell".into(), style.good),
+            _ if !plant.likes(pot.light) => {
+                let wish = plant.light_words();
+                (
+                    format!("Grown {grown:.0} %, slowly: it likes {wish}"),
+                    style.bad,
+                )
+            }
+            _ => (format!("Grown {grown:.0} %"), style.faint),
         };
-        ui.label(text(state, 15.0, color));
-        water_bar(ui, pot.water, plant);
-    }
-
-    /// The cabinet's drawers. The number keys work too.
-    fn seeds(&mut self, ui: &Ui) {
-        let mut open = true;
-        egui::Area::new(egui::Id::unique("seeds"))
-            .anchor(Align2::CENTER_CENTER, (0.0, 0.0))
-            .show(ui.ctx(), |ui| {
-                paper().inner_margin(20).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    ui.label(text("Which seed?", 24.0, INK).strong());
-                    for (number, plant) in (1..).zip(&self.data.plants) {
-                        let words = format!(
-                            "{number}   {}   costs {}, sells for {}",
-                            plant.name, plant.seed_price, plant.price
-                        );
-                        let enabled = plant.seed_price <= self.money;
-                        let button = egui::Button::new(text(words, 18.0, INK))
-                            .fill(Color32::from_rgb(0xea, 0xdc, 0xbf))
-                            .min_size([360.0, 36.0].into());
-                        if ui.add_enabled(enabled, button).clicked() {
-                            self.chosen = Some(plant.id.clone());
-                        }
-                    }
-                    let close = egui::Button::new(text("Close", 16.0, FAINT)).frame(false);
-                    open = !ui.add(close).clicked();
-                });
-            });
-        self.choosing &= open;
+        ui.label(style.text(state, 15.0).color(color));
+        // The part that the plant likes is marked.
+        style.bar(
+            ui,
+            [120.0, 11.0],
+            pot.water,
+            Color::hex(WATER),
+            Some(plant.comfort),
+        );
     }
 }
 
-/// The water in a pot. The part that the plant likes is marked.
-fn water_bar(ui: &mut Ui, water: f32, plant: &Plant) {
-    let (bar, _) = ui.allocate_exact_size([120.0, 10.0].into(), egui::Sense::hover());
-    let part = |from: f32, to: f32| {
-        let x = |share: f32| egui::lerp(bar.x_range(), share);
-        egui::Rect::from_x_y_ranges(x(from)..=x(to), bar.y_range())
+/// A star that is full at 1.
+fn star(ui: &mut Ui, style: &PanelStyle, share: f32) {
+    let (place, _) = ui.allocate_exact_size([26.0; 2].into(), egui::Sense::hover());
+    let middle = place.center();
+    let rim: Vec<_> = (0..10)
+        .map(|n| {
+            let angle = TAU * n as f32 / 10.0 - PI / 2.0;
+            let radius = if n % 2 == 0 { 12.0 } else { 5.5 };
+            middle + radius * vec2(angle.cos(), angle.sin())
+        })
+        .collect();
+    let fan = |color: Color32| {
+        let mut mesh = Mesh::default();
+        mesh.colored_vertex(middle, color);
+        for n in 0..10 {
+            mesh.colored_vertex(rim[n as usize], color);
+            mesh.add_triangle(0, 1 + n, 1 + (n + 1) % 10);
+        }
+        Shape::mesh(mesh)
     };
     let painter = ui.painter();
-    painter.rect_filled(bar, 4, Color32::from_rgb(0xd8, 0xcc, 0xb8));
-    let (least, most) = plant.comfort;
-    painter.rect_filled(part(least, most), 0, Color32::from_rgb(0xb5, 0xd3, 0x9c));
-    painter.rect_filled(part(0.0, water).shrink2([0.0, 2.5].into()), 2, WATER);
-    painter.rect_stroke(bar, 4, Stroke::new(1.5, INK), egui::StrokeKind::Outside);
+    painter.add(fan(style.empty.into()));
+    let edge = egui::lerp(place.x_range(), share.clamp(0.0, 1.0));
+    let filled = egui::Rect::from_min_max(place.min, pos2(edge, place.max.y));
+    painter
+        .with_clip_rect(filled)
+        .add(fan(Color::hex(GOLD).into()));
+    let ink = Stroke::new(1.5, style.border);
+    painter.add(Shape::closed_line(rim, ink));
 }

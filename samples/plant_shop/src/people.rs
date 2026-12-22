@@ -73,6 +73,11 @@ impl Person {
         self.way.is_empty() && self.busy.is_none()
     }
 
+    pub fn stop(&mut self) {
+        self.way.clear();
+        (self.busy, self.look_at) = (None, None);
+    }
+
     pub fn go(&mut self, paths: &Paths, from: Vec3, to: Vec3) {
         self.way = paths.find(from, to).into();
         self.look_at = None;

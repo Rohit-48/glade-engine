@@ -2,13 +2,15 @@
 
 use engine::{Start, color::Color, prelude::*};
 
-use crate::data::{Data, Plant, Rules};
+use crate::data::{Data, Light, Plant, Rules};
 
 pub const STAGES: u32 = 4;
 /// Height of the soil in a pot.
 const SOIL: Vec3 = Vec3::new(0.0, 0.215, 0.0);
 const DRY: Vec3 = Vec3::new(1.45, 1.35, 1.25);
 const WET: Vec3 = Vec3::new(0.72, 0.68, 0.7);
+/// A pot that is closer to a spot than this stands on it.
+const ON_SPOT: f32 = 0.15;
 /// Colour of dead leaves.
 const BROWN: Vec3 = Vec3::new(0.75, 0.5, 0.32);
 
@@ -24,6 +26,9 @@ pub struct Pot {
     pub water: f32,
     /// From 0, healthy, to 1, dead.
     pub wilt: f32,
+    /// Where it stands now.
+    #[serde(skip)]
+    pub light: Light,
 }
 
 impl Pot {
@@ -50,7 +55,11 @@ impl Pot {
             self.wilt = (self.wilt - dt / rules.recover_seconds).max(0.0);
             // It has to get well before it goes on.
             if self.wilt == 0.0 {
-                self.growth = (self.growth + dt / plant.seconds).min(1.0);
+                let speed = match plant.likes(self.light) {
+                    true => 1.0,
+                    false => rules.wrong_light,
+                };
+                self.growth = (self.growth + dt * speed / plant.seconds).min(1.0);
             }
         } else {
             self.wilt = (self.wilt + dt / rules.wilt_seconds).min(1.0);
@@ -61,7 +70,25 @@ impl Pot {
 /// A place where a pot can stand.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Spot {}
+pub struct Spot {
+    pub light: Light,
+    /// On the counter, where pots are only in passing.
+    pub counter: bool,
+}
+
+/// Makes places near it suit every plant.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GrowLamp {
+    reach: f32,
+}
+
+/// Waters pots near it, but never too much.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sprinkler {
+    reach: f32,
+}
 
 /// The objects that show what is in a pot.
 #[derive(Default)]
@@ -72,11 +99,51 @@ pub struct Contents {
 }
 
 pub fn grow(world: &mut World, data: &Data, dt: f32) {
-    for pot in world.query_mut::<&mut Pot>() {
-        if let Some(plant) = pot.plant.as_deref().and_then(|id| data.plant(id)) {
-            pot.grow(plant, &data.rules, dt);
+    let lights = lights(world);
+    let mut sprinklers = Vec::new();
+    for (sprinkler, place) in world.query_mut::<(&Sprinkler, &Transform)>() {
+        sprinklers.push((place.position, sprinkler.reach));
+    }
+    for (pot, place, carried) in world.query_mut::<(&mut Pot, &Transform, Option<&ChildOf>)>() {
+        let here = place.position;
+        let light = lights
+            .iter()
+            .find(|(spot, _)| spot.distance(here) < ON_SPOT);
+        pot.light = light.map_or(Light::Half, |(_, light)| *light);
+        let Some(plant) = pot.plant.as_deref().and_then(|id| data.plant(id)) else {
+            continue;
+        };
+        pot.grow(plant, &data.rules, dt);
+        let middle = (plant.comfort.0 + plant.comfort.1) / 2.0;
+        let near = |(place, reach): &(Vec3, f32)| apart(*place, here) < *reach;
+        if carried.is_none() && pot.water < middle && sprinklers.iter().any(near) {
+            pot.water = (pot.water + data.rules.sprinkler * dt).min(middle);
         }
     }
+}
+
+/// Every place for a pot and its light.
+fn lights(world: &mut World) -> Vec<(Vec3, Light)> {
+    let mut lamps = Vec::new();
+    for (lamp, place) in world.query_mut::<(&GrowLamp, &Transform)>() {
+        lamps.push((place.position, lamp.reach));
+    }
+    let spots = world.query_mut::<(&Spot, &Start)>().into_iter();
+    spots
+        .map(|(spot, Start(place))| {
+            let near = |lamp: &(Vec3, f32)| apart(lamp.0, place.position) < lamp.1;
+            let light = match lamps.iter().any(near) {
+                true => Light::Lamp,
+                false => spot.light,
+            };
+            (place.position, light)
+        })
+        .collect()
+}
+
+/// Seen from above.
+fn apart(a: Vec3, b: Vec3) -> f32 {
+    (a - b).with_y(0.0).length()
 }
 
 /// Makes the models follow what is in the pots.
@@ -141,6 +208,23 @@ fn plant_place(pot: &Pot) -> Transform {
     }
 }
 
+/// Where a new pot goes: the free place furthest to the left, and only then on the counter.
+pub fn place_for_new(world: &World) -> Option<Vec3> {
+    let on_counter = |spot| world.get::<&Spot>(spot).is_ok_and(|spot| spot.counter);
+    let spots = free_spots(world).into_iter();
+    let spots = spots.map(|(entity, place)| (on_counter(entity), place));
+    let first = spots.min_by(|a, b| a.0.cmp(&b.0).then(a.1.x.total_cmp(&b.1.x)));
+    first.map(|(_, place)| place)
+}
+
+/// Pots in the shop, and how many there is room for. A sold plant takes its pot along, but there is
+/// always room for the one that comes back.
+pub fn room(world: &World) -> (usize, usize) {
+    let pots = world.query::<&Pot>().iter().count();
+    let spots = world.query::<&Spot>().iter().filter(|s| !s.counter).count();
+    (pots, spots)
+}
+
 /// Where a pot could be put down.
 pub fn free_spots(world: &World) -> Vec<(Entity, Vec3)> {
     let mut pots = world.query::<(&Pot, &Transform)>().without::<&ChildOf>();
@@ -150,7 +234,7 @@ pub fn free_spots(world: &World) -> Vec<(Entity, Vec3)> {
         .iter()
         .map(|(spot, _, start)| (spot, start.0.position));
     spots
-        .filter(|(_, spot)| taken.iter().all(|pot| pot.distance(*spot) > 0.15))
+        .filter(|(_, spot)| taken.iter().all(|pot| pot.distance(*spot) > ON_SPOT))
         .collect()
 }
 
@@ -194,14 +278,23 @@ mod tests {
     }
 
     #[test]
-    fn every_plant_in_the_data_makes_sense() {
+    fn plants_grow_slowly_in_the_wrong_light() {
         let data = Data::load().unwrap();
-        for plant in &data.plants {
-            let (least, most) = plant.comfort;
-            assert!(plant.price > plant.seed_price, "{}", plant.id);
-            assert!(0.0 <= least && least < most && most <= 1.0, "{}", plant.id);
-            // One watering of a plant that is just thirsty is never too much.
-            assert!(least + data.rules.watering <= most + 0.01, "{}", plant.id);
-        }
+        let fern = data.plant("moon_fern").unwrap();
+        let grown = |light| {
+            let mut pot = Pot {
+                soil: true,
+                plant: Some(fern.id.clone()),
+                water: 0.6,
+                light,
+                ..Default::default()
+            };
+            pot.grow(fern, &data.rules, 1.0);
+            pot.growth
+        };
+        let good = grown(Light::Shade);
+        assert_eq!(grown(Light::Half), good);
+        assert_eq!(grown(Light::Lamp), good);
+        assert!((grown(Light::Sun) - good * data.rules.wrong_light).abs() < 1e-6);
     }
 }

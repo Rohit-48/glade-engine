@@ -35,7 +35,7 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `workbench` | 2.4 x 1.0 x 0.95 | Potting table, top at 0.87. Five pots stand along the back half: keep tools at the front |
 | `counter` | 1.85 x 0.96 x 0.92 | Customers stand in front (-Y) |
 | `register` | 0.36 x 0.31 x 0.31 | On the counter |
-| `shelf` | 1.5 x 1.5 x 0.42 | Three boards. Another one can be bought in stage 3 |
+| `shelf` | 1.5 x 1.5 x 0.42 | Three boards |
 | `wall_shelf` | 1.3 x 0.21 x 0.29 | Origin under the board, at the wall. Pots stand 0.035 higher |
 | `window_bench` | 3.6 x 0.49 x 0.63 | Flat top for pots |
 | `seed_cabinet` | 1.25 x 1.52 x 0.58 | Drawers with coloured labels |
@@ -48,9 +48,10 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `mat`, `rug` | 1.5 x 0.8, 2.1 x 1.7 | Flat, under 0.05 high |
 | `soil_scoop` | 0.31 x 0.12 x 0.18 | Carried, full of soil |
 | `seed_bag` | 0.16 x 0.22 x 0.07 | Carried |
-| `spot` | 0.37 x 0.01 x 0.37 | A flat ring that shows where a pot can be put down |
-| `grow_lamp` | 0.4 x 0.65 x 0.4 | Origin at the top, it hangs. Stage 3 |
-| `sprinkler` | 0.26 x 0.38 x 0.25 | Stage 3 |
+| `spot` | 0.37 x 0.01 x 0.37 | A flat ring that shows where a pot can be put down. The mesh `col_spot` is a full disc that is never drawn: clicks hit it |
+| `plant_stand` | 1.52 x 0.46 x 0.38 | Bought in the evening. Four pots stand on it at 0.45. Materials `stand_top` and `stand_side` get other colours in the shade |
+| `grow_lamp` | 2.31 x 0.66 x 0.11 | Bought. A bar of light on two posts, origin on the workbench. Keep it thin: pots behind it must stay visible. Material `glow.lamp` |
+| `sprinkler` | 0.26 x 0.38 x 0.25 | Bought. Stands between pots |
 
 ## Pots
 
@@ -77,17 +78,19 @@ those of stage 4 without the pot.
 | `cloud_leaf` | 1.24 x 0.73 x 1.31 | Few very large round leaves |
 | `ribbon_palm` | 1.05 x 0.84 x 1.04 | Long striped blades |
 | `comet_lily` | 0.69 x 0.57 x 0.68 | Orange star flowers from stage 3 on |
-| `star_ivy` | 0.52 x 0.69 x 0.53 | Hangs down from the pot |
+| `creeping_ivy` | 0.82 x 0.29 x 0.71 | The star ivy that the player grows: creeps over the rim, may hang 0.2 below the soil |
+| `star_ivy` | 0.52 x 0.69 x 0.53 | Decoration in hanging pots, hangs down |
 
 ## People
 
 The shopkeeper and all customers share **one skeleton**. Animate it once, then change bodies, clothes and colours.
-`keeper` (1.65 m without the hair) and `customer_a` (1.7 m, cap and bag) exist. `customer_b` (1.55 m, wide coat) and `customer_c`
-(1.8 m, hat) join in stage 3.
+`keeper` (1.65 m without the hair), `customer_a` (neighbour: cap and bag), `customer_b` (collector: bob, glasses, wide coat) and
+`customer_c` (traveller: straw hat, vest, rucksack) exist. Make all of them equally tall: `size` in `customers.ron` makes collectors smaller
+and travellers taller.
 
 **Only `keeper` needs clips.** The scene file gives them to everybody else (`clips: "keeper.glb"`), as long as the bones have the
 same names and rest pose. The scene file also makes several people out of one customer by changing colours, so keep these
-material names: `skin`, `hair`, `shirt`, `trousers`, `cap`.
+material names: `skin`, `hair`, `shirt`, `trousers`, and `cap`, `coat` or `hat` and `vest`.
 
 Style: head about a fifth of the height, simple hands without fingers, plain clothes. Hair must not cover the face when seen
 from above, because that is where the camera is.
@@ -114,11 +117,13 @@ Clips, 24 frames a second. All stay on the spot, the game moves the person:
 | `carry_idle` | 72 | yes | 2, exists | Arms hold a pot at `carry` |
 | `carry_walk` | 24 | yes | 2, exists | Same steps as `walk` |
 | `water` | 48 | yes | 2, exists | Leans forward and tips the can by turning `carry`. Plays for 1.6 seconds |
-| `look` | 72 | yes | 3 | A customer bends towards a shelf |
-| `happy` | 36 | no | 3 | Small jump or raised arms |
-| `annoyed` | 36 | no | 3 | Shakes the head, taps a foot |
+| `look` | 72 | yes | 4 | A customer bends towards a shelf |
+| `happy` | 36 | no | 4 | Small jump or raised arms |
+| `annoyed` | 36 | no | 4 | Shakes the head, taps a foot |
 
 ## Layout and texture
 - `layout.glb` holds only empties. Each is named after its prefab, plus a number: `pot_small.012`. Move them in Blender to
-  change the shop. `entrance`, `inside` and `queue` are places without a model: where customers appear, enter and wait.
+  change the shop. `entrance`, `inside`, `browse` and `queue` are places without a model: where customers
+  appear, enter, look around and wait. `sunny_stand_a`, `sunny_stand_b`, `shady_shelf`, their `..._spot`, `grow_lamp`, `sprinkler_bench` and
+  `sprinkler_window` are places where something appears once it is bought.
 - `leaf_mask.png`, 4096 x 4096: white lets the sun through, black is a leaf shadow.

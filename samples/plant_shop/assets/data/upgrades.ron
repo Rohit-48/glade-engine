@@ -1,0 +1,12 @@
+// What the evening shop sells next to seeds. Changes show up while the game runs.
+[
+    // Can be bought again and again, as long as there is room.
+    (id: "pot", name: "Plant pot", text: "One more pot to grow in", price: 8, adds: Pot),
+    // Everything else makes objects appear that wait in the layout, see `for_sale` in scenes/shop.ron.
+    (id: "sunny_stand_a", name: "Sunny stand", text: "4 places in the sun", price: 40, adds: Things),
+    (id: "shady_shelf", name: "Shady shelf", text: "4 places in the shade", price: 40, adds: Things),
+    (id: "sprinkler_bench", name: "Bench sprinkler", text: "Waters the workbench", price: 70, adds: Things),
+    (id: "grow_lamp", name: "Grow lamp", text: "The workbench suits every plant", price: 90, adds: Things),
+    (id: "sunny_stand_b", name: "Second sunny stand", text: "4 more places in the sun", price: 80, adds: Things),
+    (id: "sprinkler_window", name: "Window sprinkler", text: "Waters both sunny stands", price: 110, adds: Things),
+]

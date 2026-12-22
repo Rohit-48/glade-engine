@@ -160,7 +160,42 @@ def star_ivy(size, stage, rng):
     return m
 
 
-PLANTS = {f.__name__: f for f in (moon_fern, star_cactus, cloud_leaf, ribbon_palm, comet_lily, star_ivy)}
+def creeping_ivy(size, stage, rng):
+    """The star ivy again, for pots on a table: its vines fall over the rim and creep on over the table."""
+    m = Model()
+    mats = [m.mat("foliage.ivy_a", "#7fb05a"), m.mat("foliage.ivy_b", "#a5c86a"), m.mat("foliage.ivy_c", "#5f9450")]
+    vines = (3, 5, 8, 11)[stage]
+    table, rim = -0.195, 0.19
+    for i in range(vines):
+        turn = i * GOLDEN
+        length = 0.6 * size * rng.uniform(0.7, 1.0)
+        # Along the soil, over the rim, down the side, and out.
+        path = [Vector((0.03, 0, 0.0)), Vector((0.12, 0, 0.075)), Vector((rim, 0, 0.03)), Vector((rim + 0.015, 0, table)), Vector((rim + 0.2, 0, table))]
+        points, left = [path[0]], length
+        for a, b in zip(path, path[1:]):
+            steps = max(1, round((b - a).length / 0.045))
+            for k in range(steps):
+                step = (b - a) / steps
+                if left <= 0:
+                    break
+                points.append(points[-1] + step)
+                left -= step.length
+        bend = rng.uniform(-0.25, 0.25)
+        turned = []
+        for k, p in enumerate(points):
+            a = turn + bend * k / len(points)
+            turned.append(Vector((p.x * math.cos(a), p.x * math.sin(a), p.z)))
+        m.tube(turned, 0.004, mats[2], 4, lambda t: (t, 0.8, 0))
+        for k in range(1, len(turned)):
+            for side in (-1, 1):
+                m.leaf(turned[k], turn + side * rng.uniform(0.4, 1.4), 0.35, 0.065 + 0.02 * rng.random(), 0.055, 0.6, mats[(i + k + side) % 3],
+                       steps=3, stiff=1 - 0.5 * k / len(turned), widest=0.4)
+    for i in range(4 + vines):
+        m.leaf((0, 0, 0), i * GOLDEN, 0.9, 0.1 * (0.6 + 0.4 * size), 0.06, 0.8, mats[i % 3], steps=3)
+    return m
+
+
+PLANTS = {f.__name__: f for f in (moon_fern, star_cactus, cloud_leaf, ribbon_palm, comet_lily, star_ivy, creeping_ivy)}
 
 
 def plant(kind, stage):

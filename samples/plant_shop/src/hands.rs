@@ -6,9 +6,10 @@ use engine::{Start, prelude::*};
 
 use crate::{
     PlantShop,
-    customers::Customer,
+    customers::{Customer, Match},
+    panels::Open,
     people::Person,
-    pots::{Pot, free_spots},
+    pots::{Pot, place_for_new},
 };
 
 /// Something that can be clicked.
@@ -57,7 +58,8 @@ pub enum Action {
     Plant,
     Water,
     EmptyPot,
-    Sell,
+    Offer,
+    Talk,
 }
 
 impl Action {
@@ -72,7 +74,8 @@ impl Action {
             Self::Plant => "Plant the seed",
             Self::Water => "Water",
             Self::EmptyPot => "Empty the pot",
-            Self::Sell => "Sell",
+            Self::Offer => "Offer the plant",
+            Self::Talk => "Talk to the customer",
         }
     }
 
@@ -138,16 +141,19 @@ impl PlantShop {
                 let (Some(customer), Ok(pot)) = (self.line.first(world), pot(*held)) else {
                     return no("Nobody is waiting");
                 };
-                let customer = world.get::<&Customer>(customer);
-                let wanted = customer.map(|c| c.wants.clone()).unwrap_or_default();
-                match &pot.plant {
-                    Some(plant) if *plant != wanted => no("They want something else"),
-                    Some(_) if !pot.is_ready() => no("It is not ready yet"),
-                    Some(_) => Ok(Action::Sell),
-                    None => no("There is no plant in it"),
+                let Some(plant) = pot.plant.as_deref().and_then(|id| self.data.plant(id)) else {
+                    return no("There is no plant in it");
+                };
+                match world.get::<&Customer>(customer).map(|c| c.want.fits(plant)) {
+                    Err(_) | Ok(Match::No) => no("They want something else"),
+                    Ok(_) if !pot.is_ready() => no("It is not ready yet"),
+                    Ok(_) => Ok(Action::Offer),
                 }
             }
-            (What::Counter | What::Customer, _) => no("Bring the plant that they want"),
+            (What::Counter | What::Customer, _) => match self.line.first(world) {
+                Some(_) => Ok(Action::Talk),
+                None => no("Nobody is waiting"),
+            },
             (_, Hands::Pot(_)) => no("Put the pot down first"),
             (What::Can, _) => Ok(Action::TakeCan),
             (What::Soil, _) => Ok(Action::TakeSoil),
@@ -232,11 +238,12 @@ impl PlantShop {
                 let scoop = ctx.spawn(world, "soil_scoop", (held(self.keeper, What::Soil),));
                 self.hold(world, Hands::Soil(scoop));
             }
-            Action::ChooseSeed => self.choosing = true,
+            Action::ChooseSeed => self.open(Open::Seeds),
             Action::AddSoil | Action::Plant | Action::Water | Action::EmptyPot => {
                 self.change_pot(world, ctx, action, target);
             }
-            Action::Sell => self.sell(world, ctx),
+            Action::Offer => self.open(Open::Price),
+            Action::Talk => self.open(Open::Talk),
         }
     }
 
@@ -267,43 +274,98 @@ impl PlantShop {
         }
     }
 
-    /// Buys a seed. The keeper has to be at the cabinet for that.
+    /// Takes a seed, or buys one if there are none left.
     pub fn choose_seed(&mut self, world: &mut World, ctx: &mut Context, id: &str) {
         let Some(plant) = self.data.plant(id).cloned() else {
             return;
         };
         self.put_away(world, ctx);
-        self.choosing = false;
-        if plant.seed_price > self.money {
-            return self.say("You can't afford that".into());
+        match self.seeds.get_mut(id).filter(|left| **left > 0) {
+            Some(left) => *left -= 1,
+            None => {
+                let price = self.data.express_price(&plant);
+                if price > self.money {
+                    return self.say("You can't afford that".into());
+                }
+                self.money -= price;
+                self.ledger.express += price;
+            }
         }
-        self.money -= plant.seed_price;
         let bag = ctx.spawn(world, "seed_bag", (held(self.keeper, What::Seeds),));
         self.hold(world, Hands::Seed(plant.id, bag));
     }
 
-    fn sell(&mut self, world: &mut World, ctx: &mut Context) {
+    /// Who gets the plant in the keeper's hands, how well it fits, and its usual price.
+    pub fn deal(&self, world: &World) -> Option<(Entity, Match, i32)> {
         let Hands::Pot(pot) = self.hands else {
+            return None;
+        };
+        let customer = self.line.first(world)?;
+        let id = world.get::<&Pot>(pot).ok()?.plant.clone()?;
+        let plant = self.data.plant(&id)?;
+        let fits = world.get::<&Customer>(customer).ok()?.want.fits(plant);
+        (fits != Match::No).then_some((customer, fits, plant.price))
+    }
+
+    /// Asks for a price. They pay it, or find it too high and wait less patiently.
+    pub fn sell(&mut self, world: &mut World, ctx: &mut Context, share: f32) {
+        let (Hands::Pot(pot), Some((entity, fits, usual))) = (&self.hands, self.deal(world)) else {
             return;
         };
-        let Some(customer) = self.line.first(world) else {
+        let (pot, rules) = (*pot, &self.data.rules);
+        let is_good = fits == Match::Good;
+        let Ok(customer) = world.query_one_mut::<&mut Customer>(entity) else {
             return;
         };
-        let plant = world.get::<&Pot>(pot).ok().and_then(|p| p.plant.clone());
-        let Some(price) = plant.and_then(|id| Some(self.data.plant(&id)?.price)) else {
+        let limit = customer.pays * if is_good { 1.0 } else { rules.poor_match_pays };
+        if share > limit {
+            customer.refused = Some(share);
+            customer.patience -= customer.longest * rules.refusal;
+            customer.say("That is too much!");
             return;
+        }
+        let price = (usual as f32 * share).round() as i32;
+        let is_happy = is_good && share <= 1.0;
+        let tip = match is_happy {
+            true => (price as f32 * rules.tip).ceil() as i32,
+            false => 0,
         };
-        self.money += price;
-        self.say(format!("+{price}"));
-        let _ = world.insert_one(pot, held(customer, What::Pot));
+        customer.say(match (is_happy, is_good, share) {
+            (true, ..) => "Just what I wanted!",
+            (_, false, _) => "Well, it will do",
+            (_, _, share) if share <= rules.reputation.neutral_price => "Thank you",
+            _ => "Hm. That was expensive",
+        });
+        self.add_stars(self.data.rules.stars_for(share, is_good));
+        self.money += price + tip;
+        self.ledger.sold += 1;
+        self.ledger.income += price;
+        self.ledger.tips += tip;
+        self.say(match tip {
+            0 => format!("+{price}"),
+            _ => format!("+{price}, and {tip} as a tip"),
+        });
+        self.close();
+        let _ = world.insert_one(pot, held(entity, What::Pot));
         self.hold(world, Hands::Empty);
-        self.line.leave(world, &self.paths, customer);
+        self.line.leave(world, &self.paths, entity, true);
         // They bring back an old pot, so the shop doesn't run out of them.
-        // It goes to the left end of the workbench, away from the counter.
-        let spots = free_spots(world).into_iter().map(|(_, spot)| spot);
-        if let Some(spot) = spots.min_by(|a, b| a.x.total_cmp(&b.x)) {
+        if let Some(spot) = place_for_new(world) {
             ctx.spawn(world, "grow_pot", (Transform::at(spot),));
         }
+    }
+
+    /// There is nothing for the first customer, and they would rather know than wait.
+    pub fn decline(&mut self, world: &mut World) {
+        self.close();
+        let Some(first) = self.line.first(world) else {
+            return;
+        };
+        if let Ok(customer) = world.query_one_mut::<&mut Customer>(first) {
+            customer.say("Another time, then");
+        }
+        self.add_stars(self.data.rules.reputation.declined);
+        self.line.leave(world, &self.paths, first, false);
     }
 
     fn take(&mut self, world: &mut World, thing: Entity, what: What) {
@@ -323,7 +385,7 @@ impl PlantShop {
         self.hold(world, Hands::Empty);
     }
 
-    /// Empties the hands, unless there is a pot in them. A seed is given back.
+    /// Empties the hands, unless there is a pot in them. A seed goes into the cabinet.
     pub fn put_away(&mut self, world: &mut World, ctx: &mut Context) {
         match self.hands.clone() {
             Hands::Empty => {}
@@ -338,7 +400,7 @@ impl PlantShop {
             }
             Hands::Seed(id, bag) => {
                 ctx.despawn(bag);
-                self.money += self.data.plant(&id).map_or(0, |plant| plant.seed_price);
+                *self.seeds.entry(id).or_default() += 1;
                 self.hold(world, Hands::Empty);
             }
         }

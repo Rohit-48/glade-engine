@@ -115,6 +115,52 @@ def short_hair(m, hair, look):
     m.ball((0, -0.14, 1.552), (0.13, 0.11, 0.012), cap, 16, 8, (-8, 0, 0))
 
 
+def bob(m, hair, look):
+    """Hair to the chin and round glasses."""
+    m.ball((0, 0.03, 1.49), (0.178, 0.16, 0.178), hair, 18, 12, (-14, 0, 0))
+    m.lathe([(0.15, 1.36), (0.178, 1.4), (0.18, 1.5)], hair, 20, (0, 0.045, 0), squash=(1, 0.75))
+    frame = m.mat("glasses", "#3a3340")
+    for side in (-1, 1):
+        ring = [(side * 0.062 + 0.036 * math.cos(math.tau * k / 12), -0.168, 1.475 + 0.036 * math.sin(math.tau * k / 12)) for k in range(13)]
+        m.tube(ring, 0.006, frame, 5)
+    m.tube([(-0.026, -0.17, 1.478), (0.026, -0.17, 1.478)], 0.005, frame, 5)
+
+
+def wide_coat(m):
+    """A long coat that gets wider at the bottom, with a big collar and buttons."""
+    coat, trim = m.mat("coat", "#b5533f"), m.mat("coat_trim", "#e8d7b0")
+    m.bones = spine
+    m.lathe([(0.262, 0.46), (0.25, 0.5), (0.215, 0.68), (0.185, 0.86), (0.18, 1.0), (0.186, 1.12), (0.165, 1.215), (0.09, 1.26)], coat, 24, squash=(1.08, 0.88))
+    m.lathe([(0.268, 0.45), (0.27, 0.475), (0.258, 0.5)], trim, 24, squash=(1.08, 0.88))
+    for z, y in ((1.08, -0.168), (0.95, -0.163), (0.82, -0.172)):
+        m.ball((0, y, z), (0.016, 0.01, 0.016), trim, 8, 6)
+    m.bones = lambda p: {"chest": 1}
+    m.lathe([(0.085, 1.2), (0.15, 1.205), (0.135, 1.25), (0.08, 1.275)], trim, 20, squash=(1.08, 0.95))
+
+
+def sun_hat(m, hair, look):
+    """A wide straw hat, a moustache and a little grey hair."""
+    m.ball((0, 0.03, 1.47), (0.166, 0.148, 0.15), hair, 18, 12, (-10, 0, 0))
+    straw, band = m.mat("hat", look["cap"]), m.mat("hat_band", "#7a4a35")
+    m.lathe([(0.17, 1.575), (0.3, 1.55), (0.305, 1.562), (0.17, 1.592), (0.16, 1.66), (0.12, 1.705), (0.004, 1.715)], straw, 24)
+    m.lathe([(0.172, 1.588), (0.17, 1.625), (0.165, 1.63)], band, 24)
+    for side in (-1, 1):
+        m.ball((side * 0.03, -0.168, 1.405), (0.034, 0.014, 0.012), hair, 10, 6, (0, side * 14, 0))
+
+
+def travel_clothes(m):
+    """A waistcoat and a rucksack."""
+    vest, pack, strap = m.mat("vest", "#5f7a5c"), m.mat("pack", "#c08a4a"), m.mat("strap", "#5e3d2b")
+    m.bones = spine
+    m.lathe([(0.158, 0.8), (0.166, 0.84), (0.16, 0.92), (0.17, 1.03), (0.18, 1.13), (0.155, 1.215)], vest, 20, squash=(1.08, 0.84))
+    m.bones = lambda p: {"chest": 1}
+    m.box((0, 0.2, 0.86), (0.25, 0.13, 0.32), pack, 0.03)
+    m.box((0, 0.272, 0.89), (0.17, 0.04, 0.13), pack, 0.015)
+    m.tube([(-0.14, 0.2, 1.215), (0.14, 0.2, 1.215)], 0.045, m.mat("blanket", "#7d9bb5"), 10)
+    for side in (-1, 1):
+        m.tube([(side * 0.09, 0.14, 1.17), (side * 0.105, 0.0, 1.235), (side * 0.11, -0.125, 1.13), (side * 0.12, -0.12, 0.98), (side * 0.13, 0.1, 0.9)], 0.014, strap, 6)
+
+
 def customer_clothes(m):
     """An open jacket collar and a bag on a strap."""
     bag, strap = m.mat("bag", "#8a5a3c"), m.mat("strap", "#5e3d2b")
@@ -154,6 +200,8 @@ def keeper_clothes(m):
 
 
 CUSTOMER = {"skin": "#e0ab84", "hair": "#6b4a33", "shirt": "#6f8fae", "trousers": "#4c4a55", "shoes": "#37343c", "cap": "#c65b5b", "style": short_hair}
+COLLECTOR = {"skin": "#f0c5a3", "hair": "#54365a", "shirt": "#b5533f", "trousers": "#3f3b48", "shoes": "#2f2a30", "style": bob}
+TRAVELLER = {"skin": "#b97c58", "hair": "#cfc6ba", "shirt": "#e3d6bd", "trousers": "#7a6650", "shoes": "#4a3a30", "cap": "#e2c27c", "style": sun_hat}
 KEEPER = {"skin": "#c98d66", "hair": "#4a2f33", "shirt": "#f0e6d2", "trousers": "#5b6470", "shoes": "#a2583a", "style": bun}
 
 
@@ -259,10 +307,22 @@ def keeper():
         animate(rig, name, frames, pose)
 
 
-def customer_a():
+def customer(look, clothes):
     """Has no clips of its own: the scene file takes them from the keeper."""
     rig = skeleton()
     m = Model()
-    body(m, CUSTOMER)
-    customer_clothes(m)
+    body(m, look)
+    clothes(m)
     m.build("customer_body", sharp=50, rig=rig)
+
+
+def customer_a():
+    customer(CUSTOMER, customer_clothes)
+
+
+def customer_b():
+    customer(COLLECTOR, wide_coat)
+
+
+def customer_c():
+    customer(TRAVELLER, travel_clothes)

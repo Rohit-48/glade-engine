@@ -19,12 +19,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from furniture import FURNITURE  # noqa: E402
 from layout import layout  # noqa: E402
-from people import customer_a, keeper  # noqa: E402
+from people import customer_a, customer_b, customer_c, keeper  # noqa: E402
 from plants import PLANTS, plant  # noqa: E402
 from ship import door, door_panel, room, ship, ship_window  # noqa: E402
 
 ASSETS = os.path.join(HERE, "..", "assets")
-MODELS = {"ship": ship, "ship_window": ship_window, "room": room, "door": door, "door_panel": door_panel, "keeper": keeper, "customer_a": customer_a, **FURNITURE, "layout": layout}
+MODELS = {"ship": ship, "ship_window": ship_window, "room": room, "door": door, "door_panel": door_panel, "keeper": keeper, "customer_a": customer_a, "customer_b": customer_b, "customer_c": customer_c, **FURNITURE, "layout": layout}
 MODELS.update({f"{kind}_{stage + 1}": lambda kind=kind, stage=stage: plant(kind, stage) for kind in PLANTS for stage in range(4)})
 
 

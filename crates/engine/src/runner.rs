@@ -8,7 +8,7 @@ use crate::{
     app::{App, Options},
     asset_path,
     camera::Camera,
-    family::{children_first, place_children},
+    family::{ChildOf, children_first, place_children},
     files::folder,
     game::{Context, Game, Plugin, Setup},
     input::Input,
@@ -20,6 +20,7 @@ use crate::{
     scene::{Placed, Scene},
     settings::Settings,
     time::STEP,
+    transform::Transform,
 };
 
 /// The focus never comes closer than this.
@@ -278,11 +279,22 @@ fn settle(
     for mut appearing in std::mem::take(&mut ctx.appearing) {
         let (entity, prefab) = (appearing.entity, &appearing.prefab);
         scene.appear(world, entity, prefab, &mut appearing.own, setup)?;
+        if let Some(solids) = &mut ctx.physics
+            && let Some(model) = scene.solid(prefab)
+            && !world.satisfies::<&ChildOf>(entity)
+        {
+            let place = world.get::<&Transform>(entity)?.matrix();
+            let added = solids.add(model, place, entity);
+            added.with_context(|| format!("prefab {prefab} cannot be made solid"))?;
+        }
         new.push(entity);
     }
     for entity in std::mem::take(&mut ctx.disappearing) {
         // Asking twice does no harm.
         let _ = world.despawn(entity);
+        if let Some(solids) = &mut ctx.physics {
+            solids.remove(entity);
+        }
     }
     place_children(world)?;
     new.retain(|entity| world.contains(*entity));

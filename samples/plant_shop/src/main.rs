@@ -6,7 +6,9 @@
 mod camera;
 mod customers;
 mod data;
+mod day;
 mod hands;
+mod panels;
 mod people;
 #[cfg(test)]
 mod pictures;
@@ -15,15 +17,19 @@ mod play;
 mod pots;
 mod ui;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use anyhow::Context as _;
-use engine::{Hidden, paths::Paths, pick::pick, prelude::*};
+use engine::{Hidden, Start, paths::Paths, pick::pick, prelude::*};
 
 use camera::{ShopCamera, View};
-use customers::{Entrance, Inside, Line, Queue};
-use data::Data;
+use customers::{Browse, Customer, Entrance, Inside, Line, Queue, Today};
+use data::{Adds, Data};
+use day::{ForSale, Ledger, Phase};
 use hands::{Hands, Plan, Usable, What};
+use panels::Open;
 use people::{BODY, Person, Slide};
-use pots::{Pot, Spot};
+use pots::{GrowLamp, Pot, Spot, Sprinkler};
 
 const SCENE: &str = "shop";
 /// Opposite corners of the floor that people can walk on.
@@ -43,17 +49,34 @@ struct PlantShop {
     view: View,
     paths: Paths,
     keeper: Entity,
-    money: u32,
+    day: u32,
+    /// Seconds since the shop has opened.
+    time: f32,
+    phase: Phase,
+    ledger: Ledger,
+    money: i32,
+    /// Reputation.
+    stars: f32,
+    /// They had all the stars once.
+    reached_goal: bool,
+    has_won: bool,
+    /// Seeds in the cabinet, by `Plant::id`.
+    seeds: BTreeMap<String, u32>,
+    /// Upgrades that were bought, by their id.
+    owned: BTreeSet<String>,
+    /// Something new stands in the shop since the last step.
+    rebuilt: bool,
     hands: Hands,
     /// What the keeper is on the way to.
     plan: Option<Plan>,
     line: Line,
     /// What the mouse is on.
     hovered: Option<Entity>,
-    /// The seed cabinet is open.
-    choosing: bool,
-    /// The seed that was clicked in it.
-    chosen: Option<String>,
+    open: Option<Open>,
+    /// The entry of the open list that Enter chooses.
+    selected: usize,
+    /// The one that was clicked in the last picture.
+    clicked: Option<usize>,
     /// A message and the seconds left to read it.
     notice: Option<(String, f32)>,
 }
@@ -63,8 +86,7 @@ impl PlantShop {
         let keeper = world.query::<(Entity, &Keeper, &Transform)>();
         let mut keeper = keeper;
         let (keeper, _, place) = keeper.iter().next().context("the layout has no keeper")?;
-        let corners = FLOOR;
-        let paths = Paths::new(ctx.physics(), &BODY, corners, 0.1, place.position);
+        let paths = paths(ctx, place.position);
         let limits = world.query::<&ShopCamera>().iter().next().cloned();
         let counter = world
             .query::<(&Usable, &Transform)>()
@@ -79,14 +101,28 @@ impl PlantShop {
                 counter.unwrap_or_default(),
                 data.rules.first_customer,
             )?,
+            day: 1,
+            time: 0.0,
+            phase: Phase::Open,
+            ledger: Ledger {
+                stars_before: data.rules.start_reputation,
+                ..Default::default()
+            },
             money: data.rules.start_money,
+            stars: data.rules.start_reputation,
+            reached_goal: false,
+            has_won: false,
+            seeds: data.rules.start_seeds.clone(),
+            owned: BTreeSet::new(),
+            rebuilt: false,
             paths,
             keeper,
             hands: Hands::Empty,
             plan: None,
             hovered: None,
-            choosing: false,
-            chosen: None,
+            open: None,
+            selected: 0,
+            clicked: None,
             notice: None,
             data,
         })
@@ -105,13 +141,22 @@ impl PlantShop {
                 Err(error) => log::error!("{error:#}"),
             }
         }
-        self.control(world, ctx);
-        self.work(world, ctx);
-        self.line.greet(world, ctx, &self.paths);
-        self.line.step(world, ctx, &self.data, &self.paths);
+        if std::mem::take(&mut self.rebuilt)
+            && let Ok(start) = world.get::<&Start>(self.keeper)
+        {
+            self.paths = paths(ctx, start.0.position);
+        }
+        self.choose(world, ctx);
+        match self.phase {
+            Phase::Open => self.run(world, ctx),
+            // The evening stands still.
+            _ => {
+                self.hovered = None;
+                ctx.input.take_click();
+            }
+        }
         people::step(world, ctx.dt());
         people::open_doors(world);
-        pots::grow(world, &self.data, ctx.dt());
         pots::show(world, ctx);
         self.mark(world);
         if let Some((_, left)) = &mut self.notice {
@@ -123,24 +168,30 @@ impl PlantShop {
         ctx.camera = self.view.step(&mut ctx.input);
     }
 
+    /// One step of a day.
+    fn run(&mut self, world: &mut World, ctx: &mut Context) {
+        self.control(world, ctx);
+        self.work(world, ctx);
+        let today = Today {
+            day: self.day,
+            is_open: self.left() > 0.0,
+            fame: self.stars / self.data.rules.goal,
+        };
+        let gone = self.line.step(world, ctx, &self.data, &self.paths, &today);
+        if gone > 0 {
+            self.ledger.lost += gone;
+            self.add_stars(self.data.rules.reputation.left * gone as f32);
+        }
+        pots::grow(world, &self.data, ctx.dt());
+        self.time += ctx.dt();
+        let is_empty = world.query_mut::<&Customer>().into_iter().next().is_none();
+        if !today.is_open && is_empty {
+            self.end_day();
+        }
+    }
+
     /// Mouse and keys.
     fn control(&mut self, world: &mut World, ctx: &mut Context) {
-        let digits = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-        ];
-        for (key, plant) in digits.into_iter().zip(&self.data.plants) {
-            if ctx.input.take_press(key) && self.choosing {
-                self.chosen = Some(plant.id.clone());
-            }
-        }
-        if let Some(seed) = self.chosen.take() {
-            self.choose_seed(world, ctx, &seed);
-        }
         if ctx.input.take_press(KeyCode::KeyQ) {
             self.put_away(world, ctx);
         }
@@ -157,7 +208,7 @@ impl PlantShop {
             hovered => hovered,
         };
         if let Some(target) = target.filter(|_| click || use_key) {
-            self.choosing = false;
+            self.close();
             match self.action(world, target) {
                 Ok(_) => self.go_and_use(world, target),
                 Err(reason) => self.say(reason),
@@ -181,7 +232,7 @@ impl PlantShop {
 
     fn stop(&mut self) {
         self.plan = None;
-        self.choosing = false;
+        self.close();
     }
 
     /// Walks with the keys, seen from the camera.
@@ -198,8 +249,7 @@ impl PlantShop {
         else {
             return;
         };
-        person.way.clear();
-        (person.busy, person.look_at) = (None, None);
+        person.stop();
         let movement = wanted.normalize() * person.speed * ctx.dt();
         // The floor is level, so there is no need to fall.
         let walked = ctx.physics().walk(&BODY, place.position, movement);
@@ -217,6 +267,10 @@ impl PlantShop {
             Some(_) => return None,
             None => entity,
         };
+        // Only those in the queue want something.
+        if let Ok(customer) = world.get::<&Customer>(target) {
+            customer.place()?;
+        }
         // A hidden spot is only a place on the table.
         let hidden = world.get::<&Hidden>(target).is_ok_and(|hidden| hidden.0);
         let usable = world.satisfies::<&Usable>(target) && !world.satisfies::<&ChildOf>(target);
@@ -268,6 +322,11 @@ impl PlantShop {
     }
 }
 
+/// Where people can walk. It has to be found again when something new stands in the way.
+fn paths(ctx: &Context, inside: Vec3) -> Paths {
+    Paths::new(ctx.physics(), &BODY, FLOOR, 0.1, inside)
+}
+
 /// The shop, once its scene has loaded.
 #[derive(Default)]
 struct Shop(Option<PlantShop>);
@@ -280,10 +339,21 @@ impl Game for Shop {
     fn loaded(&mut self, world: &mut World, ctx: &mut Context) -> Result<()> {
         let mut shop = PlantShop::new(world, ctx)?;
         if ctx.flag("busy") {
-            // For measuring: as many customers as there are places, all at once.
-            shop.data.rules.most_customers = usize::MAX;
-            shop.data.rules.customer_every = (0.4, 0.5);
+            // For measuring: as many customers as there are places, all at once, and everything that can
+            // be bought.
+            let rules = &mut shop.data.rules;
+            rules.most_customers = usize::MAX;
+            rules.customer_every = (0.4, 0.5);
+            rules.looks_around = (0.0, 0.0);
             shop.line.next = 0.0;
+            for upgrade in shop.data.upgrades.clone() {
+                if upgrade.adds == Adds::Things {
+                    shop.build(world, ctx, &upgrade.id);
+                }
+            }
+        }
+        if ctx.flag("evening") {
+            shop.end_day();
         }
         self.0 = Some(shop);
         Ok(())
@@ -304,7 +374,7 @@ impl Game for Shop {
 
 fn app() -> App {
     App::new("Plant shop")
-        .plugins((Bloom, Foliage, Glass, Lamps, Outlines, Physics))
+        .plugins((Bloom, Foliage, Glass, Lamps, Outlines, Panels, Physics))
         .component::<ShopCamera>("shop_camera")
         .component::<Person>("person")
         .component::<Keeper>("keeper")
@@ -315,7 +385,12 @@ fn app() -> App {
         .component::<Queue>("queue")
         .component::<Entrance>("entrance")
         .component::<Inside>("inside")
+        .component::<Browse>("browse")
+        .component::<ForSale>("for_sale")
+        .component::<GrowLamp>("grow_lamp")
+        .component::<Sprinkler>("sprinkler")
         .flag("busy")
+        .flag("evening")
 }
 
 fn main() -> ExitCode {

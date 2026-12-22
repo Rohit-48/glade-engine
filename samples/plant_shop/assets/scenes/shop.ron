@@ -45,17 +45,51 @@
             from: "customer_a",
             colors: {"shirt": "#8d79a8", "cap": "#3f4552", "hair": "#c9b9a2", "skin": "#c08a68"},
         ),
+        // Collectors and travellers.
+        "customer_b": (from: "customer_a", model: "customer_b.glb"),
+        "customer_b_teal": (from: "customer_b", colors: {"coat": "#3f7f86", "hair": "#d8a86a", "skin": "#9a6a4c"}),
+        "customer_c": (from: "customer_a", model: "customer_c.glb"),
+        "customer_c_red": (from: "customer_c", colors: {"vest": "#a8574a", "pack": "#5c7f8f", "hair": "#4b3a33"}),
         // Places without a model: where customers come in, where they enter the room, where they queue.
         "entrance": (components: {"entrance": ()}),
         "inside": (components: {"inside": ()}),
         "queue": (components: {"queue": (place: 0)}),
+        // Where customers look around first. They look the way that it points.
+        "browse": (components: {"browse": ()}),
         // What the keeper works with. Pots stand on spots, which only show while a pot is carried.
         "grow_pot": (model: "grow_pot.glb", moves: true, components: {"pot": (), "usable": (what: Pot)}),
         "spot": (
             model: "spot.glb",
             moves: true,
-            components: {"spot": (), "usable": (what: Spot), "hidden": (true)},
+            components: {"spot": (light: Half), "usable": (what: Spot), "hidden": (true)},
         ),
+        "sunny_spot": (from: "spot", components: {"spot": (light: Sun)}),
+        "shady_spot": (from: "spot", components: {"spot": (light: Shade)}),
+        // Things that can be bought. The layout only says where they go: when `upgrade` is bought, `adds`
+        // appears there. The names of upgrades are in data/upgrades.ron.
+        "sunny_stand_a": (components: {"for_sale": (upgrade: "sunny_stand_a", adds: "plant_stand")}),
+        "sunny_stand_a_spot": (components: {"for_sale": (upgrade: "sunny_stand_a", adds: "sunny_spot")}),
+        "sunny_stand_b": (components: {"for_sale": (upgrade: "sunny_stand_b", adds: "plant_stand")}),
+        "sunny_stand_b_spot": (components: {"for_sale": (upgrade: "sunny_stand_b", adds: "sunny_spot")}),
+        "shady_shelf": (components: {"for_sale": (upgrade: "shady_shelf", adds: "shady_stand")}),
+        "shady_shelf_spot": (components: {"for_sale": (upgrade: "shady_shelf", adds: "shady_spot")}),
+        "grow_lamp": (components: {"for_sale": (upgrade: "grow_lamp", adds: "lamp_bar")}),
+        "sprinkler_bench": (components: {"for_sale": (upgrade: "sprinkler_bench", adds: "sprinkler")}),
+        "sprinkler_window": (components: {"for_sale": (upgrade: "sprinkler_window", adds: "large_sprinkler")}),
+        "plant_stand": (model: "plant_stand.glb"),
+        "shady_stand": (from: "plant_stand", colors: {"stand_top": "#6f8f8a", "stand_side": "#4a5968"}),
+        // `reach` is how far away pots can be, in metres.
+        "lamp_bar": (
+            model: "grow_lamp.glb",
+            moves: true,
+            components: {
+                "grow_lamp": (reach: 1.1),
+                "glow": (strength: 2.0),
+                "lamp": (color: "#ff9ad8", strength: 0.35, range: 1.7, offset: (0.0, 0.55, 0.1)),
+            },
+        ),
+        "sprinkler": (model: "sprinkler.glb", moves: true, components: {"sprinkler": (reach: 1.1)}),
+        "large_sprinkler": (model: "sprinkler.glb", components: {"sprinkler": (reach: 1.8)}),
         "soil": (model: "soil.glb", moves: true),
         "soil_scoop": (model: "soil_scoop.glb", moves: true),
         "seed_bag": (model: "seed_bag.glb", moves: true),
@@ -127,6 +161,11 @@
         "comet_lily_2": (model: "comet_lily_2.glb"),
         "comet_lily_3": (model: "comet_lily_3.glb"),
         "comet_lily_4": (model: "comet_lily_4.glb"),
+        // The ivy again, but for pots that stand on a table.
+        "creeping_ivy_1": (model: "creeping_ivy_1.glb"),
+        "creeping_ivy_2": (model: "creeping_ivy_2.glb"),
+        "creeping_ivy_3": (model: "creeping_ivy_3.glb"),
+        "creeping_ivy_4": (model: "creeping_ivy_4.glb"),
         "star_ivy_1": (model: "star_ivy_1.glb"),
         "star_ivy_2": (model: "star_ivy_2.glb"),
         "star_ivy_3": (model: "star_ivy_3.glb"),
@@ -139,6 +178,9 @@
         "grow_pot": {"pot": (soil: true, plant: Some("star_cactus"), growth: 1.0, water: 0.3)},
         "grow_pot.001": {"pot": (soil: true, plant: Some("moon_fern"), growth: 0.4, water: 0.6)},
         "grow_pot.002": {"pot": (soil: true)},
+        // The two places on the counter.
+        "spot.005": {"spot": (counter: true)},
+        "spot.006": {"spot": (counter: true)},
         "queue.001": {"queue": (place: 1)},
         "queue.002": {"queue": (place: 2)},
         "queue.003": {"queue": (place: 3)},

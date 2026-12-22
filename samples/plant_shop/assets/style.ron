@@ -22,4 +22,17 @@
     bloom: (strength: 0.08, spread: 0.6),
     window: (sky: "#dcecf0", edges: 0.26, streaks: 0.07, streak_size: 0.3),
     outlines: (color: "#2a2430", width: 0.0024, edges: 0.85, creases: 0.55, angle: 40.0, step: 0.004),
+    panels: (
+        board: "#f7f0e2",
+        border: "#2a2430",
+        text: "#2a2430",
+        faint: "#7d7478",
+        good: "#4d833f",
+        bad: "#b84a36",
+        button: "#eadcbf",
+        selected: "#f3c46e",
+        empty: "#d8ccb8",
+        line: 2.0,
+        corner: 10.0,
+    ),
 )

@@ -16,7 +16,7 @@ use crate::{
     camera::Camera,
     color::Color,
     game::{Setup, unknown},
-    pick::Bounds,
+    pick::{Bounds, Surface},
     ron_fields::parse,
     save::{Components, SavedGame, merge},
     transform::{Start, Transform},
@@ -159,6 +159,7 @@ pub struct Scene {
     pub objects: Vec<Object>,
     /// Around each model, in the same order.
     bounds: Vec<Bounds>,
+    surfaces: Vec<Option<Surface>>,
     prefabs: Vec<Prefab>,
     /// Patches for objects, by name.
     changes: BTreeMap<String, Components>,
@@ -294,6 +295,7 @@ impl Scene {
             growth: file.growth,
             leaf_mask: file.leaf_mask.as_ref().map(mask).transpose()?,
             bounds: models.iter().map(Bounds::of_model).collect(),
+            surfaces: models.iter().map(Surface::of_model).collect(),
             models,
             objects,
             prefabs,
@@ -314,6 +316,7 @@ impl Scene {
             growth: Growth::default(),
             leaf_mask: None,
             bounds: models.iter().map(Bounds::of_model).collect(),
+            surfaces: models.iter().map(Surface::of_model).collect(),
             // One without components for each model.
             prefabs: (0..models.len())
                 .map(|model| Prefab {
@@ -389,6 +392,15 @@ impl Scene {
     }
 
     /// Adds what every object with this prefab needs to be seen.
+    /// The model of a prefab, if it stands in the way.
+    pub(crate) fn solid(&self, prefab: &str) -> Option<&Model> {
+        let prefab = self.prefabs.iter().find(|p| p.name == prefab)?;
+        prefab
+            .model
+            .filter(|_| !prefab.moves)
+            .map(|m| &self.models[m])
+    }
+
     fn build(&self, prefab: usize, order: usize, start: Mat4, entity: &mut EntityBuilder) {
         let Some(model) = self.prefabs[prefab].model else {
             return;
@@ -401,6 +413,9 @@ impl Scene {
             },
             self.bounds[model],
         ));
+        if let Some(surface) = &self.surfaces[model] {
+            entity.add(surface.clone());
+        }
         if let Some(skeleton) = &self.models[model].skeleton {
             entity.add(skeleton.rest()).add(skeleton.clone());
         }

@@ -1,7 +1,7 @@
 # Glade
 
 A reusable 3D engine in Rust for many small and medium games. The glade is its first sample game and the plant shop its
-second (stages 1 and 2 of 4 are done). Marble and ruins follow. `docs/ENGINE_PLAN.md` holds the rules, design and milestones from 11 on, and wins over `PLAN.md`, which
+second (stages 1 to 3 of 4 are done). Marble and ruins follow. `docs/ENGINE_PLAN.md` holds the rules, design and milestones from 11 on, and wins over `PLAN.md`, which
 holds milestones 0 to 10, the glade's style targets and the log.
 `docs/reference.png` is the target of the glade sample only: match its mood and style, never copy it.
 
@@ -18,8 +18,9 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 
 - `cargo run -p glade` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, Esc menu). `-p my_game` is
   the template. Every game has the F1 panel, and F2 flies with WASD and Q/E.
-- `cargo run -p plant_shop` (click things to use them or the floor to walk, WASD walks, E uses, Q puts away, 1 to 3 choose a seed,
-  right mouse drag turns a little, wheel zooms). `--busy` fills the queue with 8 customers, for measuring.
+- `cargo run -p plant_shop` (click things to use them or the floor to walk, WASD walks, E uses, Q puts away, number
+  keys or arrows and Enter choose from a list, right mouse drag turns a little, wheel zooms). `--busy` builds every upgrade and fills the
+  queue with 8 customers, for measuring. `--evening` starts after the first day.
 - `--ui` next to `--shot` draws the user interface into the picture too.
 - `cargo run -p glade -- --frame 120 --shot out.png`, for every game. `--awake` is the glade's own option.
 - `cargo run -p glade -- --timings` prints the median GPU time per pass and the CPU time per step
@@ -62,7 +63,7 @@ the user replaces placeholders with finished models.
 - Material names in the glTF choose the shading: `terrain`, `moss_rock`, `foliage`, `glass`, `filling`, `window`, `glow`, otherwise
   the plain ramp. Stops at nearly the same place in the ramp give hard shading steps. A suffix after a dot is ignored. A prefab can map other names: `materials: {"liquid": Filling}`.
 - Models are solid as drawn, unless they contain meshes named `col_...`, which are never drawn. Prefabs with
-  `moves: true` are not solid.
+  `moves: true` are not solid. Spawned ones are solid too, until they are removed.
 - `Influence` in `src/assets/gltf.rs` and `Instance` in `src/render/mesh.rs` must match `common.wgsl`. All skeletons share one
   storage buffer, and each instance knows where its joints start.
 - Everything visible is collected from the world for every picture. A layout object that never moved keeps its exact matrix, so
@@ -71,9 +72,11 @@ the user replaces placeholders with finished models.
   once, but has no components until then. `ctx.ready()` lists what has appeared since the last step, children first: use it for
   what needs the prefab's components.
 - `ChildOf` ties an object to another one, or to a bone. The engine then sets its `Transform`, so move it by changing `place`.
-- `Hidden`, `Tint` and `Highlight` (plugin `Outlines`) change how one object looks. `pick` tests boxes, not exact shapes.
+- `Hidden`, `Tint` and `Highlight` (plugin `Outlines`) change how one object looks. `pick` tests triangles, or the `col_`
+  meshes if there are any. Things with a skeleton count as a box.
 - Ask for `ctx.pointer_ray()` before `input.take_click()`: until then it stays where the click was.
 - `Paths` finds ways on one level floor and doesn't see things that appear later: make a new one then.
+- `Panels` draws boards, buttons and bars with the colours of the style section `panels`. `ctx.random.weighted` picks by weight.
 - A game's own data are RON files read with `read_asset`. `ctx.asset_changed("data")` says when a file in `assets/data` changed.
 - A plugin with a render pass implements `Feature` in `src/render/mod.rs`. The order there is fixed: solid things first,
   see-through things last. Draw what hides other things first: ground before rocks cost 0.16 ms.
@@ -108,7 +111,9 @@ the user replaces placeholders with finished models.
 ## The plant shop
 - `docs/shop_reference.webp` is its target: match mood and style, never copy the character or layout.
 - `src/play.rs` plays the game with the mouse and keys, without a window. Extend it with every stage.
-- Plants are in `assets/data/plants.ron`, rules and prices in `assets/data/shop.ron`.
+- `assets/data`: `plants.ron`, `customers.ron` (kinds and hints), `upgrades.ron`, and `shop.ron` with the rules and the balance. After a change
+  there, `a_careful_shopkeeper_wins` and `a_lazy_shopkeeper_goes_bankrupt...` show whether the game can still be won and lost.
+- Upgrades are markers in the layout. `for_sale` in the scene file says which prefab appears there once it is bought.
 - 1 unit = 1 metre. The brief, its rules and stages are in `docs/ENGINE_PLAN.md`. Stop for review after each stage.
 
 ## Finishing a milestone

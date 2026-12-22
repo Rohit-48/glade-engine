@@ -4,32 +4,81 @@
     (
         id: "moon_fern",
         name: "Moon fern",
-        // What a seed costs, and what customers pay for the grown plant.
+        // What a seed costs in the evening, and the usual price of the grown plant.
         seed_price: 4,
         price: 14,
-        // Seconds until it is fully grown, if it always has the right amount of water.
+        // Seconds until it is fully grown, if it always has the right water and light.
         seconds: 90.0,
         // Share of a full pot of water that it uses up in a minute.
         thirst: 0.5,
         // It only grows while the water is in this range, and wilts outside of it.
         comfort: (0.2, 0.9),
+        // Where it grows well: Shade, Half or Sun. Anywhere else it is slow. A grow lamp suits every plant.
+        light: [Shade, Half],
+        // What customers can ask for, see hints in customers.ron.
+        traits: ["small", "shade", "leafy", "quick"],
+        // The first day on which there are seeds, and customers who want it.
+        from_day: 1,
     ),
     (
         id: "star_cactus",
         name: "Star cactus",
         seed_price: 7,
-        price: 24,
+        price: 25,
         seconds: 170.0,
         thirst: 0.15,
         comfort: (0.05, 0.5),
+        light: [Half, Sun],
+        traits: ["small", "sun", "dry", "tough"],
+        from_day: 1,
+    ),
+    (
+        id: "creeping_ivy",
+        name: "Star ivy",
+        seed_price: 5,
+        price: 21,
+        seconds: 130.0,
+        thirst: 0.6,
+        comfort: (0.3, 0.95),
+        light: [Shade],
+        traits: ["creeping", "shade", "leafy", "tough"],
+        from_day: 2,
     ),
     (
         id: "comet_lily",
         name: "Comet lily",
         seed_price: 10,
-        price: 36,
+        price: 42,
         seconds: 240.0,
         thirst: 0.4,
         comfort: (0.3, 0.8),
+        light: [Half, Sun],
+        traits: ["flowers", "sun", "colourful"],
+        from_day: 2,
+    ),
+    (
+        id: "cloud_leaf",
+        name: "Cloud leaf",
+        seed_price: 14,
+        price: 62,
+        seconds: 320.0,
+        thirst: 0.35,
+        comfort: (0.25, 0.7),
+        light: [Shade],
+        traits: ["large", "shade", "leafy"],
+        from_day: 3,
+    ),
+    (
+        // Takes about two days.
+        id: "ribbon_palm",
+        name: "Ribbon palm",
+        seed_price: 20,
+        price: 105,
+        seconds: 460.0,
+        thirst: 0.25,
+        comfort: (0.15, 0.6),
+        light: [Sun],
+        traits: ["large", "sun", "tough", "colourful"],
+        from_day: 3,
     ),
 ]

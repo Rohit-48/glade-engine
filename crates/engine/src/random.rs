@@ -35,6 +35,24 @@ impl Random {
         items.get(index as usize)
     }
 
+    /// One of the items. One with twice the weight is chosen twice as often. None if no weight is
+    /// above 0.
+    pub fn weighted<'a, T>(&mut self, items: &'a [T], weight: impl Fn(&T) -> f32) -> Option<&'a T> {
+        let total: f32 = items.iter().map(|item| weight(item).max(0.0)).sum();
+        // Goes along a line on which every item is as long as its weight.
+        let mut left = self.unit() * total;
+        let possible = items.iter().filter(|item| weight(item) > 0.0);
+        let mut last = None;
+        for item in possible {
+            last = Some(item);
+            left -= weight(item);
+            if left < 0.0 {
+                break;
+            }
+        }
+        last
+    }
+
     pub fn shuffle<T>(&mut self, items: &mut [T]) {
         for last in (1..items.len()).rev() {
             let other = self.next() % (last as u64 + 1);
@@ -68,5 +86,19 @@ mod tests {
         chosen.dedup();
         assert_eq!(chosen.len(), 3);
         assert_eq!(random.choose::<u8>(&[]), None);
+    }
+
+    #[test]
+    fn heavier_items_come_more_often() {
+        let mut random = Random::new(3);
+        let items = [("never", 0.0), ("sometimes", 1.0), ("often", 3.0)];
+        let mut counts = [0; 3];
+        for _ in 0..4000 {
+            let chosen = random.weighted(&items, |item| item.1).unwrap();
+            counts[items.iter().position(|item| item == chosen).unwrap()] += 1;
+        }
+        assert_eq!(counts[0], 0);
+        assert!((2800..3200).contains(&counts[2]), "{counts:?}");
+        assert_eq!(random.weighted(&items[..1], |item| item.1), None);
     }
 }

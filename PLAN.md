@@ -638,3 +638,29 @@ What makes the look, most important first:
   - Biggest gaps to `docs/shop_reference.webp`: (1) detail and wear: hull, walls and floor are clean and plain. (2) Light: the reference has one warm patch
     in a dark, cool room, here the floor is lit evenly. (3) People are simple and small in the picture, without folds in their clothes.
   - Screenshot: `docs/shots/shop2.png`.
+- 22 Dec 2026: **Plant shop, stage 3 done: the full loop.** Six plants with their own light and water needs, three kinds of customers who name a plant
+  or give a hint, patience, prices to choose, reputation, rent, an evening summary and shop with 7 upgrades, winning at 5 stars, bankruptcy, and
+  playing on after the win. What the engine gained and what was awkward is in `docs/ENGINE_PLAN.md`.
+  - Checked: fmt, clippy, 142 tests (91 engine, 30 glade, 21 shop), no wgpu errors. The glade's frames 0, 120 and 400 (awake) and the
+    template's picture are pixel for pixel the same as before.
+  - Played by script with only the mouse and keys: a careful shopkeeper wins on day 8 and plays on, one who does nothing is bankrupt after day 2
+    and starts again, and the money of every day matches the summary. Tried once with 7 other random seeds: 6 won, on days 7 to 11, and one went bankrupt on day 5.
+  - Played in a window with scripted mouse and keys: a short day, the summary, buying with keys and mouse, day 2 with the new stand and a customer.
+    Rules and plants were changed while it ran, and a broken plant file was reported while the old one stayed.
+  - **Found by playing:** a click between the leaves of a plant hit that plant and not the pot behind it. `pick` now tests triangles.
+  - Moved to stage 4: the clips `look`, `happy` and `annoyed`. Until then customers stand still while they look around.
+  - GPU time at 1920x1080 on the RTX 3050, median of 200 frames, and CPU time per step, median of 600. The shop has every upgrade and 8 customers:
+
+    | Game | Shadow | Shapes | Opaque | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop | 0.43 | 0.58 | 2.42 | 0.43 | | 0.50 | 0.27 | | 0.20 | 0.11 | 5.07 ms | 0.02 ms | 0.10 ms |
+    | glade | 0.23 | | 0.54 | 0.91 | 0.85 | | 0.33 | 1.16 | 0.20 | 0.10 | 4.40 ms | 0.09 ms | 0.23 ms |
+    | template | 0.03 | | 0.40 | | | | | 1.12 | 0.18 | 0.10 | 1.87 ms | under 0.01 ms | 0.01 ms |
+
+  - A ray against a triangle: every point of the triangle's plane is a corner plus u times one side plus v times another. Setting that equal to a
+    point of the ray gives three equations, one per axis, for u, v and the distance. It is a hit if u and v are not negative and add up to 1 at most.
+  - Weighted random choice: lay the weights end to end on a line, throw a dart at it, and take the one it hits. With weights 5, 2 and 2 the
+    first one comes 5 times out of 9.
+  - Biggest gaps to `docs/shop_reference.webp`: (1) detail and wear: hull, walls and floor are clean and plain. (2) Light: the reference has one warm patch
+    in a dark, cool room, here the floor is lit evenly. (3) People are small in the picture and simple, without folds in their clothes.
+  - Screenshot: `docs/shots/shop3.png`.

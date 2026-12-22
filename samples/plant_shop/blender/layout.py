@@ -93,6 +93,9 @@ def layout():
             plant = LIGHT_PLANTS[i % 3] if i % 4 else "moon_fern"
             stage = (4, 3, 4, 2, 4, 3, 1, 4)[(i + (x > 0) * 3) % 8]
             large = 1.2 if stage == 4 else 1.05
+            if x < 0 < i:
+                # Low ones, because the sunny stands are behind them.
+                plant, stage, large = ("star_cactus", "moon_fern")[i % 2], (3, 1, 4, 2)[i % 4], 0.9
             size = "pot_medium" if stage > 2 else "pot_small"
             potted(size, plant, stage, x - 1.6 + 0.4 * i, -1.98 + (0.13 if i % 2 else -0.12), 0.48, rng, large)
 
@@ -111,6 +114,19 @@ def layout():
     put("inside", DOOR_X, door - 0.75)
     for x, y in ((0.55, -0.72), (1.25, -0.82), (1.95, -0.72), (2.5, -0.3), (2.35, 0.35), (2.95, 0.75), (3.6, 0.45), (3.55, -0.3)):
         put("queue", x, y)
+
+    # Where customers look around first. Each empty looks at what they look at.
+    for x, y, turn in ((4.0, -0.95, 90), (4.0, 0.75, 90), (2.3, -1.3, 0), (3.15, -1.3, 0), (1.35, 1.25, 180)):
+        put("browse", x, y, 0, turn)
+
+    # Things that can be bought. They only appear then, and so do the places for pots on them.
+    for name, x, y in (("sunny_stand_a", -2.4, -1.15), ("sunny_stand_b", -0.7, -1.15), ("shady_shelf", -1.1, wall(-1.1, 0.3) - 0.24)):
+        put(name, x, y)
+        for i in range(4):
+            put(name + "_spot", x - 0.555 + 0.37 * i, y, 0.45)
+    put("grow_lamp", -1.65, 0.56, 0.87)
+    put("sprinkler_bench", -1.62, 0.1, 0.87)
+    put("sprinkler_window", -1.55, -1.15)
 
     # Large ones on the floor.
     potted("pot_large", "cloud_leaf", 4, -4.15, -1.45, 0, rng, 1.15)

@@ -1,15 +1,58 @@
 // Rules of the shop. Changes show up while the game runs.
 (
+    // A day in seconds. After that nobody comes in any more, but those in the queue can still be served.
+    day_seconds: 240.0,
     start_money: 30,
-    // Share of a full pot that one use of the watering can adds.
+    // Seeds in the cabinet on the first day.
+    start_seeds: {"moon_fern": 3},
+    // Rent on the first evening, and how much more it is each day. Whoever can't pay is bankrupt.
+    rent: 15,
+    rent_rise: 5,
+
+    // Stars, from 0 to 5.
+    start_reputation: 1.0,
+    goal: 5.0,
+    reputation: (
+        // For a good match at the usual price. A lower price gives more, a higher one less.
+        sale: 0.1,
+        // The price, as a share of the usual one, that people find neither good nor bad.
+        neutral_price: 1.25,
+        // A plant that is not quite what they asked for.
+        poor_match: -0.08,
+        // Somebody who was told that there is nothing for them.
+        declined: -0.04,
+        // Somebody who had to wait too long.
+        left: -0.2,
+    ),
+
+    // What the player can ask for a plant, as a share of the usual price.
+    prices: [("A bargain", 0.8), ("Usual price", 1.0), ("A bit more", 1.25), ("A lot", 1.6)],
+    // Happy customers add this share.
+    tip: 0.1,
+    // They pay this much less for a plant that is not quite what they asked for.
+    poor_match_pays: 0.75,
+    // Asking too much costs this share of their patience.
+    refusal: 0.25,
+
+    // Share of a full pot that one use of the watering can adds, and what a sprinkler adds per second.
     watering: 0.35,
+    sprinkler: 0.1,
     // Seconds with too little or too much water until a healthy plant is dead, and until it is healthy again.
     wilt_seconds: 50.0,
     recover_seconds: 20.0,
+    // How quickly plants grow in the wrong light, compared to the right one.
+    wrong_light: 0.4,
+    // A seed bought in the middle of the day costs this many times its price in the evening.
+    express: 1.5,
+
     // Seconds until the first customer comes, and between two of them (at least, at most).
     first_customer: 5.0,
-    customer_every: (12.0, 25.0),
-    most_customers: 3,
-    // Prefabs in scenes/shop.ron.
-    customers: ["customer_a", "customer_a_green", "customer_a_yellow", "customer_a_violet"],
+    customer_every: (18.0, 30.0),
+    // With 5 stars, the time between them is only this share.
+    rush: 0.55,
+    // How long they look around before they queue.
+    looks_around: (2.5, 5.0),
+    most_customers: 5,
+    // How much more often they ask for a plant that grows in the shop.
+    favour_growing: 4.0,
 )

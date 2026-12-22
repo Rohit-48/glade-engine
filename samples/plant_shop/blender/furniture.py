@@ -228,12 +228,29 @@ def strip_light():
 
 
 def grow_lamp():
-    """Hangs from the ceiling. The origin is where the cable starts."""
+    """A bar of light over the workbench, on two posts. The origin is on the table, below the middle of the bar."""
     m = Model()
-    m.tube([(0, 0, 0), (0, 0, -0.5)], 0.01, m.mat(*DARK), 6)
-    m.lathe([(0.2, -0.64), (0.19, -0.6), (0.06, -0.5), (0.03, -0.46)], m.mat(*ORANGE), 20)
-    m.lathe([(0.03, -0.655), (0.17, -0.65), (0.17, -0.635)], m.mat("glow.warm", "#ffc9f0"), 20)
+    for x in (-1.1, 1.1):
+        m.tube([(x, 0, 0), (x, 0, 0.62)], 0.018, m.mat(*DARK), 8)
+        m.lathe([(0.055, 0), (0.055, 0.015), (0.02, 0.03)], m.mat(*ORANGE), 14, (x, 0, 0))
+        m.ball((x, 0, 0.63), (0.03, 0.03, 0.03), m.mat(*ORANGE), 10, 8)
+    m.box((0, 0, 0.62), (2.2, 0.07, 0.035), m.mat(*CREAM), 0.01)
+    m.box((0, 0, 0.6), (2.08, 0.045, 0.02), m.mat("glow.lamp", "#ffb7e4"), 0)
     m.build("grow_lamp")
+
+
+def plant_stand():
+    """Four pots stand on it in a row, at 0.45."""
+    m = Model()
+    m.box((0, 0, 0.41), (1.52, 0.36, 0.04), m.mat("stand_top", "#d8b27c"), 0.012)
+    m.box((0, 0, 0.33), (1.4, 0.28, 0.08), m.mat("stand_side", "#8796a3"), 0.01)
+    for x in (-0.66, 0.66):
+        for y in (-0.12, 0.12):
+            m.box((x, y, 0), (0.045, 0.045, 0.34), m.mat(*DARK), 0.006)
+    m.box((0, 0, 0.12), (1.3, 0.04, 0.03), m.mat(*DARK), 0.006)
+    for y in (-0.18, 0.18):
+        m.box((0, y, 0.415), (1.52, 0.015, 0.045), m.mat(*ORANGE), 0.004)
+    m.build("plant_stand")
 
 
 def sprinkler():
@@ -289,6 +306,10 @@ def spot():
     m = Model()
     m.lathe([(0.15, 0.002), (0.15, 0.01), (0.185, 0.01), (0.185, 0.002)], m.mat("spot", "#fff2b0"), 28, closed=False)
     m.build("spot")
+    # Never drawn. Without it, a click into the ring would miss.
+    solid = Model()
+    solid.lathe([(0.185, 0.002), (0.185, 0.01)], solid.mat("spot", "#fff2b0"), 16)
+    solid.build("col_spot")
 
 
 def soil_scoop():
@@ -388,7 +409,7 @@ def shrub():
 FURNITURE = {
     f.__name__: f
     for f in (workbench, counter, register, shelf, wall_shelf, window_bench, seed_cabinet, water_tank, watering_can, soil_bin,
-              mat, rug, compost_bin, crate, console, pipes, wall_parts, strip_light, grow_lamp, sprinkler, pot_hanging, roof_unit, antenna, planter,
+              mat, rug, compost_bin, crate, console, pipes, wall_parts, strip_light, grow_lamp, plant_stand, sprinkler, pot_hanging, roof_unit, antenna, planter,
               ground, shrub)
 }
 FURNITURE.update({name: lambda name=name: pot(name) for name in POTS})

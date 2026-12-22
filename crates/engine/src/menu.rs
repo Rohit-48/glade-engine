@@ -234,8 +234,7 @@ fn buttons<'a>(
 }
 
 fn color(color: Color) -> Color32 {
-    let [r, g, b] = color.to_srgb8();
-    Color32::from_rgb(r, g, b)
+    color.into()
 }
 
 #[cfg(test)]

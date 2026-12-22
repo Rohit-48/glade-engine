@@ -6,8 +6,8 @@ The glade stays as the first sample game and as a visual regression test.
 
 This file replaces the "what comes next" part of `PLAN.md` after milestone 10.
 
-**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. Stages 1 and 2 of the plant shop are
-finished, and stage 2 waits for review.**
+**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. Stages 1 to 3 of the plant shop are
+finished, and stage 3 waits for review.**
 
 ## Instructions for Claude
 
@@ -49,7 +49,7 @@ Done means, for every milestone
 | Sample | Kind | What it forces the engine to have |
 |---|---|---|
 | **glade** | Mood piece, exists | Painterly look, grass, glass, skeletal animation |
-| **plant_shop** | Run a shop: grow plants, serve customers, buy upgrades. Stages 1 and 2 of 4 exist | Ink outlines, lamps, windows, picking with the mouse, several characters, game UI, paths, spawning |
+| **plant_shop** | Run a shop: grow plants, serve customers, buy upgrades. Stages 1 to 3 of 4 exist | Ink outlines, lamps, windows, picking with the mouse, several characters, game UI, paths, spawning |
 | **marble** | Roll a ball through 3 short levels, collect, reach the goal | Rigid bodies, triggers, level changes, score, restart, a plain bright look |
 | **ruins** | Small third-person adventure: explore, avoid 2 kinds of enemies, open doors with keys | Many animated characters, enemy behaviour, checkpoints, indoor lights, saving |
 
@@ -187,7 +187,7 @@ fn main() -> ExitCode {
 | Fixed key codes in `sim.rs` | Named actions | 13 |
 | One sun, one light pool, one leaf mask | Many lights, the pool being one of them | 14 |
 | One skeleton per scene | Any number | Shop 2, done |
-| Fixed list of solid objects | Bodies that appear, move and vanish | 15 |
+| Fixed list of solid objects | Bodies that appear, move and vanish | Shop 3: appear and vanish. Moving: 15 |
 | Path of this computer compiled in as a fallback for `cargo run` | Asked from cargo at run time | 11, done |
 | `Cue`, sound names and levels in `audio.rs` and `style.ron` | Named sounds and channels that a game lists | 10b, done |
 | Title, colours and key help in `menu.rs` | Given by the game | 10b, done |
@@ -251,9 +251,11 @@ those milestones shrink. **Build none of these twice.**
 | | | Finding a way around furniture | 17 |
 | | | Labels at a place in the world, the user interface in screenshots | 16 |
 | | | Clips of one model used by another, colours changed by a prefab, highlighted outlines | 17, new |
-| 3 | All plants and customers, patience, reputation, upgrades, day summary, winning and losing | Text, buttons, bars in the game's own style | 16 |
-| | | Solid things that appear later (a bought shelf) | 15 |
-| 4 | Animations, sound, tutorial, menus, saving, package | Blending between clips | 17 |
+| 3, finished | All plants and customers, patience, reputation, upgrades, day summary, winning and losing | `Panels`: boards, buttons and bars in the game's own colours | 16 |
+| | | Spawned things are solid, and stop being solid when they go | 15 |
+| | | `pick` tests the triangles instead of a box | 15 |
+| | | `Random::weighted` | new |
+| 4 | Animations (also `look`, `happy` and `annoyed`), sound, tutorial, menus, saving, package | Blending between clips | 17 |
 | | | Saving objects that were added or removed | 10b's known limit |
 
 Decided: the fastest plant grows in about 1.5 minutes, the slowest in about two days, and pots stay overnight. The shopkeeper and
@@ -282,13 +284,25 @@ What stage 2 was missing or had to work around:
 | Editing the scene file while playing starts the shop's day again: customers and money are not in saved components | Shop 4 |
 | Finding the counter or the children of an object means looping over everything | when it gets slow |
 | Paths don't see people, so customers can walk through each other and the keeper | 17 |
-| Paths don't see furniture that appears later | Shop 3 |
+| Paths don't see furniture that appears later | Shop 3, done: the game makes new `Paths` after something was built |
 | Blending between clips is written in the game | Shop 4 |
-| Colours, frames and fonts of the user interface are set by hand in egui | Shop 3 |
+| Colours, frames and fonts of the user interface are set by hand in egui | Shop 3, done |
 | Keys are fixed | 13 |
+
+What stage 3 was missing or had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| `pick` tested boxes, so a click between the leaves of one plant hit that plant and not the pot behind it | Shop 3, done |
+| Choosing from a list with arrow keys, number keys and Enter is written in the game. The engine's menu has its own version | 16 |
+| Bubbles over people cover each other in a long queue. The game only draws the important one on top | 16 |
+| A person counts as a box for `pick`, because the triangles follow the bones | when it bothers someone |
+| Playing by script (point at a thing, click, wait until something is done) is written in the shop's tests | when marble needs it |
+| Still open from stage 2: names from the layout, editing the scene restarts the day, blending between clips, fixed keys | see above |
 
 Timers were planned here but not built: a number that counts down was enough every time.
 
+- **Maths of stage 3:** a ray against a triangle, weighted random choice. See the log in `PLAN.md`.
 - **Maths of stage 2:** places inside places, a ray against a turned box, A*. See the log in `PLAN.md`.
 - **Maths of stage 1:** finding lines in a picture of normals and distances, lamp falloff. See the log in `PLAN.md`.
 
@@ -316,8 +330,8 @@ and children, spawning, removing and random numbers. Events and timers were not 
 - **Risk:** GPU time. Test 50 lights and 100 characters, and publish the numbers.
 
 ### 15. Physics for games, and the marble sample
-- Rigid bodies, triggers, collision events, layers, ray and shape casts against solid things (`pick` tests boxes only), moving platforms, a jump for
-  the character controller.
+- Rigid bodies, triggers, collision events, layers, ray and shape casts against solid things (`pick` only finds what is under the mouse), moving
+  platforms, a jump for the character controller. Spawned things are solid since the shop.
 - Debug drawing any game can call: lines, shapes and text in the 3D world. Colliders use it first.
 - **Sample:** `marble`, playable from start to finish with 3 levels.
 - **Maths:** impulses, friction and restitution, torque.
@@ -336,11 +350,11 @@ No engine code. The result is a written comparison and the user's decision.
   does better. Time already spent here is not an argument.
 
 ### 16. Game UI and levels
-- Text, images, buttons, bars, focus with a gamepad, scaling with the window. Separate from the egui
-  debug panel.
+- Images, focus with a gamepad, scaling with the window, one way to choose from a list for menus and games. Text, buttons and bars
+  exist (`Panels`, from the shop).
 - Loading screens, assets loaded in the background and shared, switching levels without leaks.
 - Pause, settings, game over.
-- **Risk:** UI eats time. First try egui with a custom style, and only build more if it fails.
+- egui with a custom style was enough for the shop. Only build more if a sample needs it.
 
 ### 17. Animation and behaviour
 - Animation state machines in RON, clips limited to some bones, events in clips (a footstep, a hit).
@@ -384,5 +398,5 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Prompt for the next session
 
-Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do stage 3 of the plant shop only, and stop for review.`
+Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do stage 4 of the plant shop only, and stop for review.`
 For each later one: `Read docs/ENGINE_PLAN.md and do the next stage or milestone.`
