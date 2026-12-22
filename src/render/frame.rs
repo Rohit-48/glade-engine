@@ -75,7 +75,10 @@ struct FrameUniform {
     liquid_ripple: f32,
     glow: f32,
     liquid_scatter: f32,
-    padding: [f32; 2],
+    push: f32,
+    padding: f32,
+    player: Vec3,
+    push_radius: f32,
     ramp: [[f32; 4]; RAMP_SIZE],
 }
 
@@ -87,6 +90,7 @@ impl FrameUniform {
         let pool = PoolCone::new(&lighting.pool, sun);
         let (grass, moss, wind) = (&style.grass, &style.moss, &style.wind);
         let (foliage, glass, liquid) = (&style.foliage, &style.glass, &style.liquid);
+        let lantern = &snapshot.lantern;
         let (wind_x, wind_z) = wind.direction.to_radians().sin_cos();
         Self {
             view_proj: snapshot.camera.view_proj(aspect).to_cols_array_2d(),
@@ -134,9 +138,9 @@ impl FrameUniform {
             foliage_sway: foliage.sway,
             through_color: foliage.through_color.0,
             through: foliage.through,
-            liquid_surface: lighting.liquid,
+            liquid_surface: lantern.surface,
             liquid_density: liquid.density,
-            liquid_normal: Vec3::new(-snapshot.slosh.x, 1.0, -snapshot.slosh.y).normalize(),
+            liquid_normal: Vec3::new(-lantern.tilt.x, 1.0, -lantern.tilt.y).normalize(),
             liquid_line: liquid.line,
             glass_edge: glass.edge.0,
             glass_power: glass.power,
@@ -144,9 +148,12 @@ impl FrameUniform {
             glass_highlight: glass.highlight,
             refraction: glass.refraction,
             liquid_ripple: liquid.ripple,
-            glow: style.glow,
+            glow: style.glow.asleep + (style.glow.awake - style.glow.asleep) * lantern.wake,
             liquid_scatter: liquid.scatter,
-            padding: [0.0; 2],
+            push: snapshot.player.map_or(0.0, |_| grass.push),
+            padding: 0.0,
+            player: snapshot.player.unwrap_or_default(),
+            push_radius: grass.push_radius.max(0.01),
             ramp: bake_ramp::<RAMP_SIZE>(&style.ramp).map(|[r, g, b]| [r, g, b, 1.0]),
         }
     }

@@ -1,5 +1,6 @@
 //! Copies a loaded scene to the GPU.
 
+use glam::Mat4;
 use wgpu::util::{DeviceExt, TextureDataOrder};
 
 use super::{
@@ -23,6 +24,8 @@ pub struct GpuScene {
     pub light_group: wgpu::BindGroup,
     pub grass: GrassField,
     instances: wgpu::Buffer,
+    /// Where each scene object sits in `instances`.
+    slots: Vec<usize>,
     items: Vec<DrawItem>,
 }
 
@@ -65,16 +68,16 @@ impl GpuScene {
 
         let mut instances = Vec::new();
         let mut items = Vec::new();
+        let mut slots = vec![0; scene.objects.len()];
         for (index, model) in scene.models.iter().enumerate() {
             // Objects that share a model sit next to each other, so one draw call covers them all.
             let first = instances.len() as u32;
-            instances.extend(
-                scene
-                    .objects
-                    .iter()
-                    .filter(|object| object.model == index)
-                    .map(|object| Instance::new(object.transform)),
-            );
+            for (object, slot) in scene.objects.iter().zip(&mut slots) {
+                if object.model == index {
+                    *slot = instances.len();
+                    instances.push(Instance::new(object.transform));
+                }
+            }
             let range = first..instances.len() as u32;
             if range.is_empty() {
                 continue;
@@ -103,9 +106,23 @@ impl GpuScene {
             instances: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("instances"),
                 contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             }),
+            slots,
             items,
+        }
+    }
+
+    /// Puts objects somewhere else, from this frame on.
+    pub fn move_objects(&self, queue: &wgpu::Queue, moved: &[(usize, Mat4)]) {
+        for &(object, transform) in moved {
+            let offset = self.slots[object] * size_of::<Instance>();
+            let instance = Instance::new(transform);
+            queue.write_buffer(
+                &self.instances,
+                offset as u64,
+                bytemuck::bytes_of(&instance),
+            );
         }
     }
 

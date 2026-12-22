@@ -7,7 +7,7 @@ use glam::{Mat4, Vec3};
 
 use crate::{
     assets::gltf::{MaterialKind, MeshData, normal_matrix},
-    scene::Scene,
+    scene::{Role, Scene},
 };
 
 /// Side of a chunk in world units. Smaller chunks cull better but need more draw calls.
@@ -115,6 +115,10 @@ impl Cover {
     fn new(scene: &Scene) -> Self {
         let mut cover = Self(HashMap::new());
         for object in &scene.objects {
+            // Walks away, so grass must grow where it starts.
+            if object.role == Role::Player {
+                continue;
+            }
             let model = &scene.models[object.model];
             for mesh in &model.meshes {
                 // Grass grows right up to flowers.

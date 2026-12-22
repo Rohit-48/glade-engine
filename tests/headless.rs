@@ -7,7 +7,7 @@ use glade::{
     color::Color,
     headless,
     render::PASSES,
-    scene::Scene,
+    scene::{Role, Scene},
     style::{Grade, Style},
 };
 use glam::Vec3;
@@ -141,7 +141,7 @@ fn depth_of_field_blurs_only_what_is_out_of_focus() {
             / detail(&sharp, columns, rows) as f32
     };
     let (middle, front, back) = (
-        left(420..560, 240..300),
+        left(250..440, 190..270),
         left(0..959, 480..540),
         left(0..959, 0..60),
     );
@@ -168,6 +168,7 @@ fn bloom_spills_light_into_the_dark() {
 fn every_part_of_the_lantern_shows() {
     let style = Style::load(&asset_path("style.ron")).unwrap();
     let mut scene = Scene::load("demo").unwrap();
+    scene.awake = true;
     let render =
         |style: &Style, scene: &Scene| headless::render(style, scene, 0, 480, 270).unwrap();
     let normal = render(&style, &scene);
@@ -177,15 +178,27 @@ fn every_part_of_the_lantern_shows() {
         ("refraction", |s| s.glass.refraction = 0.0),
         ("highlight", |s| s.glass.highlight = 0.0),
         ("liquid", |s| s.liquid.density = 0.0),
-        ("markings", |s| s.glow = 0.0),
+        ("markings", |s| s.glow.awake = 0.0),
     ];
     for (part, edit) in edits {
         let mut changed = style.clone();
         edit(&mut changed);
         assert!(render(&changed, &scene) != normal, "{part}");
     }
-    scene.lighting.liquid.y += 0.5;
-    assert!(render(&style, &scene) != normal, "level");
+    scene.awake = false;
+    assert!(render(&style, &scene) != normal, "asleep");
+}
+
+#[test]
+fn grass_makes_room_for_the_character() {
+    let mut style = Style::load(&asset_path("style.ron")).unwrap();
+    let mut scene = Scene::load("demo").unwrap();
+    let player = scene.find(Role::Player).unwrap();
+    // Onto open ground in front of the rocks.
+    scene.objects[player].transform.w_axis = Vec3::new(0.5, 3.0, 3.0).extend(1.0);
+    let bent = headless::render(&style, &scene, 0, 480, 270).unwrap();
+    style.grass.push = 0.0;
+    assert!(bent != headless::render(&style, &scene, 0, 480, 270).unwrap());
 }
 
 #[test]

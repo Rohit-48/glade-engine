@@ -109,6 +109,7 @@ impl WindowRenderer {
             &view,
             size,
             style,
+            snapshot.hint,
         );
         self.renderer.gpu.queue.submit([encoder.finish()]);
 

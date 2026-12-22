@@ -3,7 +3,8 @@ use std::{path::PathBuf, process::ExitCode};
 use anyhow::{Context, Result, bail, ensure};
 use glade::{asset_path, headless, scene::Scene, style::Style};
 
-const USAGE: &str = "usage: glade [--scene demo] [--shot out.png] [--timings] [--frame 120]";
+const USAGE: &str =
+    "usage: glade [--scene demo] [--shot out.png] [--timings] [--frame 120] [--awake]";
 const SHOT_SIZE: (u32, u32) = (1920, 1080);
 
 #[derive(Debug, PartialEq)]
@@ -14,6 +15,8 @@ struct Args {
     shot: Option<PathBuf>,
     /// Print the GPU time of each pass instead of opening a window.
     timings: bool,
+    /// Start with the lantern awake.
+    awake: bool,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
@@ -22,6 +25,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
         frame: 120,
         shot: None,
         timings: false,
+        awake: false,
     };
     let mut frame_given = false;
     let mut args = args.into_iter();
@@ -35,6 +39,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
             }
             "--shot" => parsed.shot = Some(value()?.into()),
             "--timings" => parsed.timings = true,
+            "--awake" => parsed.awake = true,
             _ => bail!("unknown option {flag}\n{USAGE}"),
         }
     }
@@ -47,11 +52,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
 
 fn run() -> Result<()> {
     let args = parse_args(std::env::args().skip(1))?;
+    let mut scene = Scene::load(&args.scene)?;
+    scene.awake = args.awake;
     if args.shot.is_none() && !args.timings {
-        return glade::app::run(&args.scene);
+        return glade::app::run(&args.scene, scene);
     }
     let style = Style::load(&asset_path("style.ron"))?;
-    let scene = Scene::load(&args.scene)?;
     let (width, height) = SHOT_SIZE;
     if let Some(path) = args.shot {
         headless::render(&style, &scene, args.frame, width, height)?
@@ -97,6 +103,7 @@ mod tests {
         assert_eq!(args.shot, Some("out.png".into()));
         assert_eq!(parse("").unwrap().shot, None);
         assert!(parse("--timings --frame 3").unwrap().timings);
+        assert!(parse("--awake").unwrap().awake);
     }
 
     #[test]

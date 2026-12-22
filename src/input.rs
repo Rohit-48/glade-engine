@@ -11,19 +11,45 @@ use winit::{
 #[derive(Default)]
 pub struct Input {
     held: HashSet<KeyCode>,
+    /// Keys that went down since they were last asked for.
+    pressed: HashSet<KeyCode>,
     /// True while the right mouse button is held.
     pub looking: bool,
     look: Vec2,
+    scroll: f32,
 }
 
 impl Input {
     pub fn key(&mut self, event: &KeyEvent) {
         if let PhysicalKey::Code(code) = event.physical_key {
             match event.state {
-                ElementState::Pressed => self.held.insert(code),
-                ElementState::Released => self.held.remove(&code),
-            };
+                ElementState::Pressed => self.press(code),
+                ElementState::Released => {
+                    self.held.remove(&code);
+                }
+            }
         }
+    }
+
+    pub fn press(&mut self, code: KeyCode) {
+        // Holding a key makes the system send it again and again. Only the first one counts.
+        if self.held.insert(code) {
+            self.pressed.insert(code);
+        }
+    }
+
+    /// True once for every time the key goes down.
+    pub fn take_press(&mut self, code: KeyCode) -> bool {
+        self.pressed.remove(&code)
+    }
+
+    /// Turns of the mouse wheel. Positive is away from you.
+    pub fn mouse_wheel(&mut self, turns: f32) {
+        self.scroll += turns;
+    }
+
+    pub fn take_scroll(&mut self) -> f32 {
+        std::mem::take(&mut self.scroll)
     }
 
     pub fn mouse_motion(&mut self, (x, y): (f64, f64)) {

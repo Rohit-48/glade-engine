@@ -7,6 +7,7 @@ pub mod color;
 pub mod grass;
 pub mod headless;
 pub mod input;
+pub mod physics;
 pub mod reload;
 pub mod render;
 pub mod scene;

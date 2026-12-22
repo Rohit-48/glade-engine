@@ -12,7 +12,7 @@ use crate::{
         gltf::{self, Marker, MaterialKind, Model},
         texture::Mask,
     },
-    camera::Camera,
+    camera::{Camera, CameraRig},
 };
 
 #[derive(Debug, Deserialize)]
@@ -25,8 +25,9 @@ struct SceneFile {
     leaf_mask: String,
     shadow_area: Area,
     growth: Growth,
-    /// How full the lantern is, 0 to 1.
-    liquid_level: f32,
+    /// The character stays inside this circle.
+    walk_area: Area,
+    lantern: LanternLevels,
     /// File in `assets/models` with one empty per object.
     layout: String,
     prefabs: BTreeMap<String, Prefab>,
@@ -55,6 +56,27 @@ struct CameraFile {
     position: Vec3,
     look_at: Vec3,
     fov_degrees: f32,
+    follow: f32,
+    orbit_degrees: f32,
+    tilt_degrees: (f32, f32),
+    zoom: (f32, f32),
+}
+
+/// How full the lantern is, 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanternLevels {
+    asleep: f32,
+    awake: f32,
+}
+
+/// What an object does in the game.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub enum Role {
+    #[default]
+    Scenery,
+    Player,
+    Lantern,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,15 +84,22 @@ struct CameraFile {
 struct Prefab {
     /// File in `assets/models`.
     model: String,
+    #[serde(default)]
+    role: Role,
 }
 
 #[derive(Debug)]
 pub struct Scene {
     pub camera: Camera,
-    /// The point that the camera keeps sharp.
+    pub camera_rig: CameraRig,
+    /// The point that the camera keeps sharp when there is no character.
     pub focus: Vec3,
     pub lighting: Lighting,
     pub growth: Growth,
+    pub walk_area: Area,
+    pub lantern_levels: LanternLevels,
+    /// Whether the lantern starts awake.
+    pub awake: bool,
     pub leaf_mask: Mask,
     pub models: Vec<Model>,
     pub objects: Vec<Object>,
@@ -81,8 +110,6 @@ pub struct Scene {
 pub struct Lighting {
     pub pool: Area,
     pub shadow_area: Area,
-    /// A point in the middle of the surface of the lantern's liquid.
-    pub liquid: Vec3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,6 +117,26 @@ pub struct Object {
     /// Index into `Scene::models`.
     pub model: usize,
     pub transform: Mat4,
+    pub role: Role,
+}
+
+/// Where the inside of the lantern is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LanternShape {
+    /// The middle of its floor.
+    pub bottom: Vec3,
+    pub height: f32,
+    levels: LanternLevels,
+}
+
+impl LanternShape {
+    /// Middle of the liquid's surface. `wake` goes from 0 (asleep) to 1 (awake).
+    pub fn surface(&self, wake: f32) -> Vec3 {
+        // Starts and stops gently.
+        let eased = wake * wake * (3.0 - 2.0 * wake);
+        let level = self.levels.asleep + (self.levels.awake - self.levels.asleep) * eased;
+        self.bottom + Vec3::Y * self.height * level
+    }
 }
 
 impl Scene {
@@ -104,7 +151,8 @@ impl Scene {
         let model_path = |file: &str| asset_path("models").join(file);
         let markers = gltf::load_layout(&model_path(&file.layout))?;
         let names: Vec<_> = file.prefabs.keys().map(String::as_str).collect();
-        let objects = place(&markers, &names)?;
+        let roles: Vec<_> = file.prefabs.values().map(|prefab| prefab.role).collect();
+        let objects = place(&markers, &names, &roles)?;
         let models = file
             .prefabs
             .values()
@@ -123,44 +171,59 @@ impl Scene {
                 camera.look_at,
                 camera.fov_degrees.to_radians(),
             ),
+            camera_rig: CameraRig {
+                look_at: camera.look_at,
+                follow: camera.follow,
+                orbit: camera.orbit_degrees.to_radians(),
+                tilt: (
+                    camera.tilt_degrees.0.to_radians(),
+                    camera.tilt_degrees.1.to_radians(),
+                ),
+                zoom: camera.zoom,
+            },
             focus: file.focus,
             lighting: Lighting {
                 pool: file.light_pool,
                 shadow_area: file.shadow_area,
-                liquid: liquid_surface(&models, &objects, file.liquid_level),
             },
             growth: file.growth,
+            walk_area: file.walk_area,
+            lantern_levels: file.lantern,
+            awake: false,
             leaf_mask: Mask::load(&asset_path("textures").join(&file.leaf_mask))?,
             models,
             objects,
         })
     }
-}
+    /// Index of the first object with this role.
+    pub fn find(&self, role: Role) -> Option<usize> {
+        self.objects.iter().position(|object| object.role == role)
+    }
 
-/// Middle of the liquid's surface when the first lantern in the scene is filled to `level`.
-fn liquid_surface(models: &[Model], objects: &[Object], level: f32) -> Vec3 {
-    objects
-        .iter()
-        .find_map(|object| {
-            let model = &models[object.model];
-            let liquid = model
-                .meshes
-                .iter()
-                .find(|mesh| model.materials[mesh.material].kind == MaterialKind::Liquid)?;
-            let points = || {
-                let place = |p: &Vec3| object.transform.transform_point3(*p);
-                liquid.positions.iter().map(place)
-            };
-            let low = points().reduce(Vec3::min)?;
-            let high = points().reduce(Vec3::max)?;
-            Some(low.midpoint(high).with_y(low.y + (high.y - low.y) * level))
+    /// Measures the lantern by the mesh of its liquid, which fills the whole inside.
+    pub fn lantern_shape(&self) -> Option<LanternShape> {
+        let object = &self.objects[self.find(Role::Lantern)?];
+        let model = &self.models[object.model];
+        let liquid = model
+            .meshes
+            .iter()
+            .find(|mesh| model.materials[mesh.material].kind == MaterialKind::Liquid)?;
+        let points = || {
+            let place = |p: &Vec3| object.transform.transform_point3(*p);
+            liquid.positions.iter().map(place)
+        };
+        let low = points().reduce(Vec3::min)?;
+        let high = points().reduce(Vec3::max)?;
+        Some(LanternShape {
+            bottom: low.midpoint(high).with_y(low.y),
+            height: high.y - low.y,
+            levels: self.lantern_levels,
         })
-        // Without a lantern nothing reads this.
-        .unwrap_or_default()
+    }
 }
 
 /// Matches layout markers with prefab names. Object models are indices into `prefabs`.
-fn place(markers: &[Marker], prefabs: &[&str]) -> Result<Vec<Object>> {
+fn place(markers: &[Marker], prefabs: &[&str], roles: &[Role]) -> Result<Vec<Object>> {
     markers
         .iter()
         .map(|marker| {
@@ -174,6 +237,7 @@ fn place(markers: &[Marker], prefabs: &[&str]) -> Result<Vec<Object>> {
             Ok(Object {
                 model,
                 transform: marker.transform,
+                role: roles[model],
             })
         })
         .collect()
@@ -194,15 +258,15 @@ fn prefab_name(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Vec3Swizzles;
 
     #[test]
-    fn liquid_rises_with_its_level() {
-        let scene = Scene::load("demo").unwrap();
-        let surface = |level| liquid_surface(&scene.models, &scene.objects, level);
-        assert!(surface(0.0).y > -1.0 && surface(1.0).y > surface(0.0).y + 1.0);
-        assert_eq!(surface(0.0).xz(), surface(1.0).xz());
-        assert_eq!(liquid_surface(&[], &[], 0.5), Vec3::ZERO);
+    fn liquid_rises_when_the_lantern_wakes() {
+        let mut scene = Scene::load("demo").unwrap();
+        let shape = scene.lantern_shape().unwrap();
+        assert!(shape.surface(1.0).y > shape.surface(0.0).y + 0.3);
+        assert!(shape.surface(1.0).y < shape.bottom.y + shape.height);
+        scene.objects.clear();
+        assert!(scene.lantern_shape().is_none());
     }
 
     #[test]
@@ -219,7 +283,9 @@ mod tests {
             name: "rokc_a.001".into(),
             transform: Mat4::IDENTITY,
         }];
-        let error = place(&markers, &["rock_a"]).unwrap_err().to_string();
+        let error = place(&markers, &["rock_a"], &[Role::Scenery])
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("rokc_a.001"), "{error}");
     }
 

@@ -12,7 +12,12 @@ pub struct Model {
     pub meshes: Vec<MeshData>,
     pub materials: Vec<MaterialData>,
     pub images: Vec<Image>,
+    /// Simple shapes that stand in for the meshes when something walks into them.
+    colliders: Vec<Triangles>,
 }
+
+/// Corner points, and three indices per triangle.
+type Triangles = (Vec<Vec3>, Vec<u32>);
 
 /// Triangles that share one material. Node transforms are already applied to the vertices.
 #[derive(Debug)]
@@ -77,6 +82,28 @@ impl MaterialKind {
     }
 }
 
+impl Model {
+    /// Points and triangle indices of everything you can't walk through. Meshes whose name starts
+    /// with `col_` replace the visible ones.
+    pub fn solid_parts(&self) -> Vec<(&[Vec3], &[u32])> {
+        if !self.colliders.is_empty() {
+            return self
+                .colliders
+                .iter()
+                .map(|(points, indices)| (points.as_slice(), indices.as_slice()))
+                .collect();
+        }
+        self.meshes
+            .iter()
+            .filter(|mesh| {
+                let kind = self.materials[mesh.material].kind;
+                kind.is_solid() || kind == MaterialKind::Glass
+            })
+            .map(|mesh| (mesh.positions.as_slice(), mesh.indices.as_slice()))
+            .collect()
+    }
+}
+
 /// A named point in a layout file.
 #[derive(Debug, PartialEq)]
 pub struct Marker {
@@ -118,6 +145,7 @@ fn read_model(path: &Path) -> Result<Model> {
     });
 
     let mut meshes = Vec::new();
+    let mut colliders = Vec::new();
     for (node, transform) in nodes(&document)? {
         let Some(mesh) = node.mesh() else { continue };
         let name = node.name().unwrap_or("unnamed");
@@ -151,6 +179,10 @@ fn read_model(path: &Path) -> Result<Model> {
                 Some(indices) => indices.into_u32().collect(),
                 None => (0..positions.len() as u32).collect(),
             };
+            if name.starts_with("col_") {
+                colliders.push((positions, indices));
+                continue;
+            }
             // A mirrored object turns its triangles inside out. Swapping two corners fixes that.
             if transform.determinant() < 0.0 {
                 for corners in indices.as_chunks_mut::<3>().0 {
@@ -176,6 +208,7 @@ fn read_model(path: &Path) -> Result<Model> {
             .into_iter()
             .map(convert_image)
             .collect::<Result<_>>()?,
+        colliders,
     })
 }
 
@@ -243,6 +276,15 @@ fn convert_image(image: gltf::image::Data) -> Result<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collision_meshes_replace_the_visible_ones() {
+        let mut model = load_model(&crate::asset_path("models/lantern.glb")).unwrap();
+        // Glass, base and cap are solid. Liquid and markings are not.
+        assert_eq!(model.solid_parts().len(), 3);
+        model.colliders.push((vec![Vec3::ZERO; 3], vec![0, 1, 2]));
+        assert_eq!(model.solid_parts().len(), 1);
+    }
 
     #[test]
     fn normals_stay_perpendicular_when_squashed() {

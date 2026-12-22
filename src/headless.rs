@@ -100,7 +100,7 @@ struct Stage {
 
 impl Stage {
     fn new(style: &Style, scene: &Scene, frame: u32, width: u32, height: u32) -> Result<Self> {
-        let (mut sim, mut input) = (Sim::new(scene.camera, scene.focus), Input::default());
+        let (mut sim, mut input) = (Sim::new(scene)?, Input::default());
         for _ in 0..frame {
             sim.step(&mut input, style);
         }

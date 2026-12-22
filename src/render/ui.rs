@@ -48,7 +48,8 @@ impl Ui {
         self.visible && self.state.on_window_event(window, event).consumed
     }
 
-    /// Runs the panel and draws it over `target`.
+    /// Runs the panel and draws it over `target`. The hint shows even while the panel is hidden.
+    #[expect(clippy::too_many_arguments, reason = "all of them are needed to draw")]
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -57,15 +58,22 @@ impl Ui {
         target: &wgpu::TextureView,
         size: (u32, u32),
         style: &mut Style,
+        hint: Option<&str>,
     ) -> Actions {
         let mut actions = Actions::default();
-        if !self.visible {
+        if !self.visible && hint.is_none() {
             return actions;
         }
+        let visible = self.visible;
         let input = self.state.take_egui_input(window);
-        let mut output = self
-            .context
-            .run_ui(input, |ui| show_window(ui.ctx(), style, &mut actions));
+        let mut output = self.context.run_ui(input, |ui| {
+            if visible {
+                show_window(ui.ctx(), style, &mut actions);
+            }
+            if let Some(hint) = hint {
+                show_hint(ui.ctx(), hint);
+            }
+        });
         self.state
             .handle_platform_output(window, output.platform_output);
 
@@ -118,12 +126,24 @@ fn show_window(context: &egui::Context, style: &mut Style, actions: &mut Actions
         .show(context, |ui| panel(ui, style, actions));
 }
 
+/// One line at the bottom of the screen that says which key does something here.
+fn show_hint(context: &egui::Context, hint: &str) {
+    egui::Area::new(egui::Id::unique("hint"))
+        .anchor(egui::Align2::CENTER_BOTTOM, (0.0, -36.0))
+        .interactable(false)
+        .show(context, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(hint).size(18.0)).extend());
+            });
+        });
+}
+
 fn panel(ui: &mut egui::Ui, style: &mut Style, actions: &mut Actions) {
     // Stays in reach however far the sections below are scrolled.
     ui.horizontal(|ui| {
         // egui may build the panel twice in one frame, so a click must not be overwritten.
         actions.save_style |= ui.button("Save style").clicked();
-        ui.weak("F1 hides this panel");
+        ui.weak("F1 hides this panel, F2 flies");
     });
     ui.separator();
     egui::ScrollArea::vertical().show(ui, |ui| sections(ui, style));
@@ -163,6 +183,8 @@ fn sections(ui: &mut egui::Ui, style: &mut Style) {
         slider(ui, "Height", &mut grass.height, 0.1..=2.0);
         slider(ui, "Width", &mut grass.width, 0.01..=0.3);
         slider(ui, "Bend", &mut grass.bend, 0.0..=2.0);
+        slider(ui, "Makes room", &mut grass.push, 0.0..=3.0);
+        slider(ui, "Room size", &mut grass.push_radius, 0.1..=4.0);
         slider(ui, "Thins from", &mut grass.fade_start, 0.0..=60.0);
         slider(ui, "Gone at", &mut grass.fade_end, 1.0..=80.0);
         slider(ui, "Full detail to", &mut grass.detail_distance, 0.0..=60.0);
@@ -196,8 +218,8 @@ fn sections(ui: &mut egui::Ui, style: &mut Style) {
         slider(ui, "Ripples", &mut liquid.ripple, 0.0..=0.1);
         slider(ui, "Slosh speed", &mut liquid.slosh_speed, 0.2..=4.0);
         slider(ui, "Slosh fade", &mut liquid.slosh_fade, 0.0..=1.0);
-        slider(ui, "Markings", &mut style.glow, 0.0..=10.0);
-        ui.weak("Hold F or G to tip the liquid");
+        slider(ui, "Markings asleep", &mut style.glow.asleep, 0.0..=10.0);
+        slider(ui, "Markings awake", &mut style.glow.awake, 0.0..=10.0);
     });
     section(ui, "Wind", |ui| {
         let wind = &mut style.wind;

@@ -227,6 +227,34 @@ def lantern():
     cap.scale = (0.38, 0.38, 0.4)
 
 
+def creature():
+    """A round seed sprite with a sprout on its head. It faces Blender's +Y. Milestone 9 gives the
+    finished one a skeleton."""
+    skin = material("skin", color=(0.80, 0.56, 0.30))
+    body = mesh_object("body", lathe([(0.05, 0.0), (0.24, 0.02), (0.36, 0.14), (0.40, 0.30),
+                                      (0.37, 0.46), (0.28, 0.62), (0.16, 0.74), (0.04, 0.79)], 32), skin)
+    dark = material("eyes", color=(0.02, 0.015, 0.02))
+    leaf = material("sprout", color=(0.42, 0.62, 0.14))
+    for side in (-1, 1):
+        eye = bmesh.new()
+        bmesh.ops.create_uvsphere(eye, u_segments=12, v_segments=8, radius=1)
+        eye = mesh_object("eye", eye, dark, body)
+        eye.location, eye.scale = (side * 0.13, 0.27, 0.55), (0.045, 0.035, 0.065)
+        foot = bmesh.new()
+        bmesh.ops.create_uvsphere(foot, u_segments=12, v_segments=8, radius=1)
+        foot = mesh_object("foot", foot, skin, body)
+        foot.location, foot.scale = (side * 0.17, 0.10, 0.05), (0.12, 0.19, 0.07)
+        # Two plump leaves on a short stem.
+        blade = bmesh.new()
+        bmesh.ops.create_uvsphere(blade, u_segments=16, v_segments=10, radius=1)
+        for vertex in blade.verts:
+            vertex.co.x *= 1 - 0.55 * max(0.0, vertex.co.z)
+        blade = mesh_object("leaf", blade, leaf, body)
+        blade.location, blade.scale = (side * 0.17, 0, 1.02), (0.11, 0.035, 0.22)
+        blade.rotation_euler = (0, side * math.radians(48), 0)
+    mesh_object("stem", lathe([(0.035, 0.74), (0.03, 0.92)], 10), leaf, body)
+
+
 def leaf_image(name, dark, light, size=512):
     """One broad pointed leaf, root at the bottom. Alpha is the outline."""
     v, u = np.mgrid[0:size, 0:size] / (size - 1)
@@ -431,6 +459,17 @@ def layout():
         empty.location = position
         empty.rotation_euler = [math.radians(angle) for angle in rotation]
         empty.scale = (scale, scale, scale)
+    # A flat slab that leans on the lit rock, so the creature can walk up.
+    slab = bpy.data.objects.new("rock_c", None)
+    bpy.context.collection.objects.link(slab)
+    slab.location = (-2.0, -2.0, 0.42)
+    slab.rotation_euler = (math.radians(34), 0, 0)
+    slab.scale = (0.5, 0.95, 0.16)
+    # The engine drops the creature onto whatever is below it, here the lit rock.
+    creature = bpy.data.objects.new("creature", None)
+    bpy.context.collection.objects.link(creature)
+    creature.location = (-2.1, -0.35, 4.0)
+    creature.rotation_euler = (0, 0, math.radians(205))
     # The ground is a prefab like any other.
     bpy.context.collection.objects.link(bpy.data.objects.new("terrain", None))
 
@@ -470,6 +509,7 @@ MODELS = {
     "rock_b": lambda: rock(2, (2.1, 1.7, 1.5)),
     "rock_c": lambda: rock(3, (1.6, 1.8, 1.2)),
     "lantern": lantern,
+    "creature": creature,
     # height, blooms, petals, petal length and width, colour, centre colour, curl, leaves, seed
     "flower_a": lambda: flower(2.0, 2, 6, 0.52, 0.27, (0.75, 0.16, 0.10), (0.85, 0.55, 0.12), 1.3, 4, 1),
     "flower_b": lambda: flower(1.35, 6, 5, 0.27, 0.23, (0.30, 0.09, 0.50), (0.85, 0.65, 0.25), 0.7, 4, 2),

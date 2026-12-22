@@ -6,7 +6,9 @@ use anyhow::{Result, bail};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, WindowEvent},
+    event::{
+        DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
+    },
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
@@ -19,9 +21,8 @@ use crate::{
 
 /// Opens the window and runs until it is closed. Fails if anything went wrong on the way,
 /// including wgpu errors that did not stop the program.
-pub fn run(scene_name: &str) -> Result<()> {
+pub fn run(scene_name: &str, scene: Scene) -> Result<()> {
     let style = Style::load(&asset_path("style.ron"))?;
-    let scene = Scene::load(scene_name)?;
     let watcher = Watcher::new(asset_path(""))?;
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -29,7 +30,7 @@ pub fn run(scene_name: &str) -> Result<()> {
     let mut app = App {
         scene_name: scene_name.to_owned(),
         style,
-        sim: Sim::new(scene.camera, scene.focus),
+        sim: Sim::new(&scene)?,
         scene,
         watcher,
         input: Input::default(),
@@ -104,16 +105,13 @@ impl App {
             report("style", loaded.map(|style| self.style = style));
         }
         if changes.scene {
-            // The camera stays where you flew it.
-            let loaded = Scene::load(&self.scene_name);
-            report(
-                "scene",
-                loaded.map(|scene| {
-                    renderer.set_scene(&scene);
-                    self.sim.subject = scene.focus;
-                    self.scene = scene;
-                }),
-            );
+            let loaded = Scene::load(&self.scene_name).and_then(|scene| {
+                self.sim.set_scene(&scene)?;
+                renderer.set_scene(&scene);
+                self.scene = scene;
+                Ok(())
+            });
+            report("scene", loaded);
         }
     }
 
@@ -202,6 +200,13 @@ impl ApplicationHandler for App {
                 button: MouseButton::Right,
                 ..
             } => self.input.looking = state == ElementState::Pressed && !used_by_panel,
+            WindowEvent::MouseWheel { delta, .. } if !used_by_panel => {
+                self.input.mouse_wheel(match delta {
+                    MouseScrollDelta::LineDelta(_, lines) => lines,
+                    // Touchpads report pixels.
+                    MouseScrollDelta::PixelDelta(pixels) => pixels.y as f32 / 50.0,
+                });
+            }
             WindowEvent::Focused(false) => self.input.clear(),
             _ => {}
         }

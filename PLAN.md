@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 7 done, waiting for review. Next: milestone 8.**
+**Status: milestone 8 done, waiting for review. Next: milestone 9.**
 
 ## 1. Decisions
 
@@ -88,8 +88,8 @@ winit events -> input
 - **Fixed update.** An accumulator collects real time and spends it in 1/60 s steps. Rendering
   blends the last two states by the leftover fraction. On your 120 Hz display this matters:
   without it, every second frame would repeat.
-- **ECS (hecs)** holds game objects once they do something (milestone 8). Until then a scene is a
-  plain list. Terrain and grass are plain renderer data, because nothing
+- **ECS (hecs)** holds the objects that do something: the character and the lantern. Everything else
+  stays a plain list. Terrain and grass are plain renderer data, because nothing
   queries individual blades.
 - **Extract step.** The renderer gets a flat list of draw items and never touches the ECS.
 - **Materials** are a small fixed enum: `Ramp`, `Terrain`, `MossRock`, `Foliage`, `Grass`,
@@ -265,7 +265,7 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 | M5 | `flower_a`, `flower_b`, `flower_c` | One tall, one low cluster, one tiny white. Up to 300 tris each. Vertex colour R = sway (0 at root), G = brightness. Material names start with `foliage`. |
 | M5 | `leaf_card_a`, `leaf_card_b`, `leaf_mask.png` | Broad pointed leaves. One 1024² leaf texture with alpha, plus a greyscale mask for the light |
 | M7 | `lantern.glb` | Materials named `glass`, `liquid`, `glow`, the rest solid. Glass and liquid are separate closed, convex shapes; the liquid fills the whole inside and the engine cuts it at its level. Markings are a patch just outside the glass, with UVs and a texture with alpha. |
-| M9 | `creature.glb` | Up to 8k tris, 40 bones, 4 weights per vertex. Clips `idle`, `walk`, `interact`. |
+| M9 | `creature.glb` | Faces Blender's +Y, about 0.8 tall and 0.75 wide without ears or leaves, feet at the origin. Up to 8k tris, 40 bones, 4 weights per vertex. Clips `idle`, `walk`, `interact`. |
 | M10 | Audio | Ambience, footsteps, lantern. Synthesised placeholders until you choose. |
 
 Export rules: glTF binary, active vertex colour layer included, +Y up, scale and rotation applied, modifiers applied, 1 Blender metre = 1 unit (one creature length),
@@ -462,3 +462,35 @@ What makes the look, most important first:
   - Biggest gaps to the reference: no creature on the rock (milestone 9); the leaf wall is an even
     dark green, where the reference has readable leaves and lit grass in the top left; flowers and
     moss are simpler and less varied (the user's models).
+- 22 Dec 2026: **Milestone 8 done.**
+  - Checked: fmt, clippy, 65 tests. Played in a window with scripted key messages: walked to the
+    lantern, woke it with E, walked through grass, zoomed, flew with F2, edited the scene halfway
+    (the character stayed where it was), broke a shader and the style (old versions kept),
+    resized, closed with no wgpu errors. Turning the camera with the right mouse button is only
+    tested through its maths, not by hand.
+  - GPU time at 1920x1080 on the RTX 3050, median of 250 frames:
+
+    | View | Shadow | Opaque | Foliage | Grass | Glass | DoF | Bloom | Composite | Total |
+    |---|---|---|---|---|---|---|---|---|---|
+    | Demo camera | 0.23 | 0.53 | 0.89 | 0.85 | 0.35 | 1.15 | 0.20 | 0.10 | 4.36 ms |
+
+  - How it works: every solid mesh becomes a Rapier triangle mesh, or only its `col_` meshes if the
+    model has any. The character is a capsule. Rapier's character controller moves it, slides it
+    along walls and stops it on slopes above 52 degrees. Nothing else moves, so the physics world
+    never needs stepping.
+  - Camera jitter: character and camera both advance in the fixed step, and both are blended with the
+    same fraction, so they can't drift apart between steps.
+  - Zooming in moves the camera's aim from the whole scene to the character.
+  - The placeholder creature is a seed sprite with two leaves. A mossy slab was added as a ramp,
+    because the lit rock is too steep to climb back up. If you change `rock_a` or the layout, keep a
+    way up; a test checks it.
+  - `--awake` starts with the lantern awake. The screenshot uses it.
+  - Known: walking speed, reach and capsule size are constants in code, because they are not style.
+    The front leaves can cover the character when it stands right behind them. The creature
+    slides instead of walking until milestone 9.
+  - Screenshot: `docs/shots/m08.png`. Brightness: median 52 (reference 48), 95th percentile 169
+    (166), 99th percentile 198 (199).
+  - Biggest gaps to the reference: the creature is a smooth, plain shape without texture or
+    animation (milestone 9 and your model); the leaf wall is an even dark green, where the
+    reference has readable leaves and lit grass in the top left; flowers and moss are simpler and
+    less varied (your models).

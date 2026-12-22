@@ -15,10 +15,12 @@ egui-winit = { version = "0.38.1", default-features = false }
 env_logger = "0.11"
 glam = { version = "0.33.12", features = ["bytemuck", "serde"] }
 gltf = { version = "1.4.1", default-features = false, features = ["import", "names", "utils"] }
+hecs = "0.11.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 log = "0.4"
 notify = "9.0.1"
 pollster = "0.4"
+rapier3d = "0.36.1"
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }

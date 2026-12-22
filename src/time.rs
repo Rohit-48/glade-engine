@@ -7,6 +7,15 @@ pub const STEP: f32 = 1.0 / 60.0;
 /// simulation slows down instead of running hundreds of steps at once.
 const MAX_FRAME: f64 = 0.25;
 
+/// Share of the remaining distance to cover in one step when something glides to a goal.
+///
+/// It closes the same share of the gap every step, so it starts fast and lands softly. The
+/// exponential makes the result independent of the length of a step. At a speed of 3 it covers 95%
+/// of the way in a second.
+pub fn approach(speed: f32) -> f32 {
+    1.0 - (-speed * STEP).exp()
+}
+
 #[derive(Default)]
 pub struct FixedStep {
     /// Real time not yet simulated. Always less than one step after `advance`.

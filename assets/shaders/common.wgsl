@@ -65,6 +65,11 @@ struct Frame {
     liquid_ripple: f32,
     glow: f32,
     liquid_scatter: f32,
+    // How far grass bends away from the character, in radians.
+    push: f32,
+    // Where the character stands.
+    player: vec3f,
+    push_radius: f32,
     ramp: array<vec4f, RAMP_SIZE>,
 }
 

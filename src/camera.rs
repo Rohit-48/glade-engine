@@ -1,4 +1,4 @@
-//! Camera maths and the development fly camera.
+//! Camera maths, the follow camera and the development fly camera.
 
 use glam::{
     Mat4, Vec3, Vec4,
@@ -6,13 +6,20 @@ use glam::{
 };
 use winit::keyboard::KeyCode;
 
-use crate::{input::Input, time::STEP};
+use crate::{
+    input::Input,
+    time::{STEP, approach},
+};
 
 /// Anything closer than this is cut off.
 pub const NEAR: f32 = 0.05;
 const FLY_SPEED: f32 = 3.0;
 /// Radians turned per pixel of mouse movement.
 const LOOK_SPEED: f32 = 0.003;
+/// How quickly the follow camera catches up, see `approach`.
+const FOLLOW_SPEED: f32 = 4.0;
+/// Height above its feet at which a close camera looks at the character.
+const CHARACTER_MIDDLE: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -77,6 +84,97 @@ impl Camera {
     }
 }
 
+/// Limits of the follow camera. The glade is built like a stage, so the camera only leans in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraRig {
+    /// What the camera looks at when the character is at its starting point.
+    pub look_at: Vec3,
+    /// How much of the character's movement the camera copies, 0 to 1.
+    pub follow: f32,
+    /// How far it can turn to each side, in radians.
+    pub orbit: f32,
+    /// Lowest and highest angle above the horizon, in radians.
+    pub tilt: (f32, f32),
+    /// Nearest and furthest distance, compared to the starting distance. The first is below 1.
+    pub zoom: (f32, f32),
+}
+
+/// Follows the character and lets the player look around a little.
+pub struct FollowCamera {
+    rig: CameraRig,
+    /// The starting distance and view.
+    distance: f32,
+    start_yaw: f32,
+    fov_y: f32,
+    /// Where the character started.
+    home: Vec3,
+    /// What the player asked for, and what the camera shows on its way there.
+    wanted: View,
+    shown: View,
+}
+
+#[derive(Clone, Copy)]
+struct View {
+    /// Compared to the start.
+    orbit: f32,
+    tilt: f32,
+    zoom: f32,
+    center: Vec3,
+}
+
+impl FollowCamera {
+    pub fn new(start: Camera, rig: CameraRig, home: Vec3) -> Self {
+        let back = start.position - rig.look_at;
+        let distance = back.length();
+        let view = View {
+            orbit: 0.0,
+            tilt: (back.y / distance).asin(),
+            zoom: 1.0,
+            center: rig.look_at,
+        };
+        Self {
+            rig,
+            distance,
+            start_yaw: back.x.atan2(back.z),
+            fov_y: start.fov_y,
+            home,
+            wanted: view,
+            shown: view,
+        }
+    }
+
+    /// Takes over how the player had turned another camera.
+    pub fn keep_view(&mut self, other: &Self) {
+        (self.wanted, self.shown) = (other.wanted, other.shown);
+    }
+
+    /// Right mouse drag turns, the wheel zooms.
+    pub fn step(&mut self, input: &mut Input, character: Vec3) -> Camera {
+        let look = input.take_look() * LOOK_SPEED;
+        let (rig, wanted) = (&self.rig, &mut self.wanted);
+        wanted.orbit = (wanted.orbit - look.x).clamp(-rig.orbit, rig.orbit);
+        wanted.tilt = (wanted.tilt + look.y).clamp(rig.tilt.0, rig.tilt.1);
+        wanted.zoom =
+            (wanted.zoom * (-0.12 * input.take_scroll()).exp()).clamp(rig.zoom.0, rig.zoom.1);
+        // The whole scene from the starting distance, the character itself from close by.
+        let overview = rig.look_at + (character - self.home) * rig.follow;
+        let close = ((1.0 - wanted.zoom) / (1.0 - rig.zoom.0)).clamp(0.0, 1.0);
+        wanted.center = overview.lerp(character + Vec3::Y * CHARACTER_MIDDLE, close);
+
+        let (t, shown) = (approach(FOLLOW_SPEED), &mut self.shown);
+        shown.orbit += (wanted.orbit - shown.orbit) * t;
+        shown.tilt += (wanted.tilt - shown.tilt) * t;
+        shown.zoom += (wanted.zoom - shown.zoom) * t;
+        shown.center = shown.center.lerp(wanted.center, t);
+
+        let (yaw_sin, yaw_cos) = (self.start_yaw + shown.orbit).sin_cos();
+        let (tilt_sin, tilt_cos) = shown.tilt.sin_cos();
+        let back = Vec3::new(yaw_sin * tilt_cos, tilt_sin, yaw_cos * tilt_cos);
+        let position = shown.center + back * self.distance * shown.zoom;
+        Camera::looking_at(position, shown.center, self.fov_y)
+    }
+}
+
 /// The part of the world a camera can see. There is no far plane, because depth is infinite.
 pub struct Frustum([Vec4; 5]);
 
@@ -101,6 +199,38 @@ impl Frustum {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follow_camera_starts_at_the_scene_camera_and_respects_its_limits() {
+        let look_at = Vec3::new(1.0, 1.0, 0.0);
+        let start = Camera::looking_at(Vec3::new(2.0, 4.0, 10.0), look_at, 0.6);
+        let rig = CameraRig {
+            look_at,
+            follow: 0.5,
+            orbit: 0.4,
+            tilt: (0.1, 0.8),
+            zoom: (0.5, 1.2),
+        };
+        let mut follow = FollowCamera::new(start, rig, Vec3::ZERO);
+        let still = follow.step(&mut Input::default(), Vec3::ZERO);
+        assert!(still.position.distance(start.position) < 1e-4);
+        assert!(still.forward().distance(start.forward()) < 1e-4);
+
+        // Pull hard at everything while the character walks away.
+        let mut end = still;
+        for _ in 0..600 {
+            let mut input = Input::default();
+            input.looking = true;
+            input.mouse_motion((-500.0, 500.0));
+            input.mouse_wheel(5.0);
+            end = follow.step(&mut input, Vec3::X * 4.0);
+        }
+        let center = Vec3::new(4.0, CHARACTER_MIDDLE, 0.0);
+        let back = end.position - center;
+        assert!((back.length() - start.position.distance(look_at) * 0.5).abs() < 0.01);
+        assert!((back.y / back.length()).asin() - 0.8 < 0.001);
+        assert!((back.x.atan2(back.z) - (1.0f32.atan2(10.0) + 0.4)).abs() < 0.01);
+    }
 
     #[test]
     fn frustum_keeps_visible_boxes_only() {

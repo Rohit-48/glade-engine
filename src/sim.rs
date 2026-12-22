@@ -1,82 +1,320 @@
-//! The simulated world. For now only the camera, its focus, the wind and the liquid move.
+//! The simulated world: the character, the lantern, the camera and time.
 
-use glam::{Vec2, Vec3};
+use anyhow::Result;
+use glam::{Mat4, Quat, Vec2, Vec3};
+use hecs::World;
 use winit::keyboard::KeyCode;
 
 use crate::{
-    camera::Camera,
+    camera::{Camera, FollowCamera},
     input::Input,
+    physics::Physics,
+    scene::{Area, LanternShape, Role, Scene},
     style::{Liquid, Style},
-    time::STEP,
+    time::{STEP, approach},
 };
 
+/// Units per second.
+const WALK_SPEED: f32 = 2.8;
+/// How quickly the character reaches its speed and turns, see `approach`.
+const AGILITY: f32 = 10.0;
+const GRAVITY: f32 = 14.0;
+/// The lantern reacts to E within this distance from its middle.
+const REACH: f32 = 2.4;
+const WAKE_SECONDS: f32 = 2.5;
 /// The focus never comes closer than this.
 const NEAREST_FOCUS: f32 = 1.0;
 
-pub struct Sim {
-    /// The point that the camera keeps sharp.
-    pub subject: Vec3,
-    previous_camera: Camera,
-    camera: Camera,
-    previous_focus: f32,
-    focus: f32,
-    previous_slosh: Vec2,
+// Components. Each entity has the ones it needs.
+
+/// Index of the scene object that shows this entity.
+struct Drawn(usize);
+
+#[derive(Clone, Copy)]
+struct Place {
+    feet: Vec3,
+    /// Turn around the up axis in radians. 0 faces -Z, like the camera. It keeps counting past a
+    /// full turn, so that blending two steps never spins the long way round.
+    yaw: f32,
+    scale: f32,
+}
+
+/// Where the entity was one step ago. Rendering blends the two.
+struct Before(Place);
+
+struct Walker {
+    /// Along the ground.
+    velocity: Vec3,
+    /// Downwards.
+    falling: f32,
+}
+
+struct Lantern {
+    shape: LanternShape,
+    awake: bool,
+    /// 0 is asleep, 1 is fully awake.
+    wake: f32,
+    wake_before: f32,
     slosh: Slosh,
+    tilt_before: Vec2,
+}
+
+pub struct Sim {
+    world: World,
+    physics: Physics,
+    walk_area: Area,
+    lantern_object: Option<usize>,
+    /// What the camera follows and keeps sharp: the character, if there is one.
+    subject: Vec3,
+    follow: FollowCamera,
+    /// Replaces the follow camera while flying around freely.
+    flying: Option<Camera>,
+    camera: Camera,
+    camera_before: Camera,
+    focus: f32,
+    focus_before: f32,
+    /// True when E would do something.
+    can_reach_lantern: bool,
     steps: u64,
 }
 
 /// What the renderer needs to know about one moment in time.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub camera: Camera,
     /// Distance along the view direction that is sharp.
     pub focus_distance: f32,
-    /// How steeply the liquid's surface rises towards +X and +Z.
-    pub slosh: Vec2,
     /// Simulated seconds since the start.
     pub time: f32,
+    /// Scene objects that are no longer where the layout put them.
+    pub moved: Vec<(usize, Mat4)>,
+    /// Where the character stands. Grass makes room for it.
+    pub player: Option<Vec3>,
+    pub lantern: LanternState,
+    /// What a key would do right now.
+    pub hint: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LanternState {
+    /// A point in the middle of the liquid's surface.
+    pub surface: Vec3,
+    /// How steeply the surface rises towards +X and +Z.
+    pub tilt: Vec2,
+    /// 0 is asleep, 1 is awake.
+    pub wake: f32,
 }
 
 impl Sim {
-    pub fn new(camera: Camera, subject: Vec3) -> Self {
-        let focus = distance_ahead(&camera, subject).max(NEAREST_FOCUS);
-        Self {
-            subject,
-            previous_camera: camera,
-            camera,
-            previous_focus: focus,
-            focus,
-            previous_slosh: Vec2::ZERO,
-            slosh: Slosh::default(),
-            steps: 0,
+    pub fn new(scene: &Scene) -> Result<Self> {
+        let physics = Physics::new(scene)?;
+        let mut world = World::new();
+        let mut subject = scene.focus;
+        if let Some(object) = scene.find(Role::Player) {
+            let (scale, rotation, position) = scene.objects[object]
+                .transform
+                .to_scale_rotation_translation();
+            let place = Place {
+                feet: physics.drop_to_ground(position),
+                yaw: rotation.to_euler(glam::EulerRot::YXZ).0,
+                scale: scale.y,
+            };
+            subject = place.feet;
+            let walker = Walker {
+                velocity: Vec3::ZERO,
+                falling: 0.0,
+            };
+            world.spawn((Drawn(object), place, Before(place), walker));
         }
+        if let Some(shape) = scene.lantern_shape() {
+            let wake = f32::from(u8::from(scene.awake));
+            world.spawn((Lantern {
+                shape,
+                awake: scene.awake,
+                wake,
+                wake_before: wake,
+                slosh: Slosh::default(),
+                tilt_before: Vec2::ZERO,
+            },));
+        }
+        let camera = scene.camera;
+        let focus = distance_ahead(&camera, subject).max(NEAREST_FOCUS);
+        Ok(Self {
+            world,
+            physics,
+            walk_area: scene.walk_area,
+            lantern_object: scene.find(Role::Lantern),
+            subject,
+            follow: FollowCamera::new(camera, scene.camera_rig, subject),
+            flying: None,
+            camera,
+            camera_before: camera,
+            focus,
+            focus_before: focus,
+            can_reach_lantern: false,
+            steps: 0,
+        })
+    }
+
+    /// Switches to an edited scene. The character and the lantern keep their state.
+    pub fn set_scene(&mut self, scene: &Scene) -> Result<()> {
+        let mut new = Self::new(scene)?;
+        let places = new.world.query_mut::<(&mut Place, &mut Before)>();
+        for (old, new) in self.world.query_mut::<&Place>().into_iter().zip(places) {
+            // Lifted a little, in case the ground rose.
+            new.0.feet = old.feet + Vec3::Y * 0.1;
+            new.0.yaw = old.yaw;
+            new.1.0 = *new.0;
+        }
+        let lanterns = new.world.query_mut::<&mut Lantern>();
+        for (old, new) in self.world.query_mut::<&Lantern>().into_iter().zip(lanterns) {
+            (new.awake, new.wake, new.wake_before) = (old.awake, old.wake, old.wake);
+        }
+        new.follow.keep_view(&self.follow);
+        new.flying = self.flying;
+        (new.camera, new.camera_before) = (self.camera, self.camera);
+        (new.focus, new.focus_before) = (self.focus, self.focus);
+        new.steps = self.steps;
+        *self = new;
+        Ok(())
     }
 
     /// Advances the world by exactly one `time::STEP`.
     pub fn step(&mut self, input: &mut Input, style: &Style) {
-        self.previous_camera = self.camera;
-        self.camera.fly(input);
-        self.previous_focus = self.focus;
+        if input.take_press(KeyCode::F2) {
+            self.flying = match self.flying {
+                Some(_) => None,
+                None => Some(self.camera),
+            };
+        }
+        // While flying, the same keys steer the camera instead.
+        let wish = match self.flying {
+            Some(_) => Vec2::ZERO,
+            None => Vec2::new(
+                input.axis(KeyCode::KeyA, KeyCode::KeyD),
+                input.axis(KeyCode::KeyS, KeyCode::KeyW),
+            ),
+        };
+        let pushing = self.walk(wish);
+        self.update_lantern(input.take_press(KeyCode::KeyE), pushing, &style.liquid);
+
+        self.camera_before = self.camera;
+        self.camera = match &mut self.flying {
+            Some(camera) => {
+                camera.fly(input);
+                input.take_scroll();
+                *camera
+            }
+            None => self.follow.step(input, self.subject),
+        };
+        self.focus_before = self.focus;
         let wanted = distance_ahead(&self.camera, self.subject);
         // Looking away from the subject keeps the last focus.
         if wanted > NEAREST_FOCUS {
-            // Closes the same share of the gap every step, so it starts fast and lands softly.
-            self.focus += (wanted - self.focus) * (1.0 - (-style.focus.speed * STEP).exp());
+            self.focus += (wanted - self.focus) * approach(style.focus.speed);
         }
-        // Milestone 8 replaces these keys with the character bumping into the lantern.
-        let pushed = Vec2::X * input.axis(KeyCode::KeyG, KeyCode::KeyF) * 0.35;
-        self.previous_slosh = self.slosh.tilt;
-        self.slosh.step(pushed, &style.liquid);
         self.steps += 1;
+    }
+
+    /// Moves the character. `wish` is right and forward as seen by the camera. Returns the
+    /// velocity with which it pushes against the lantern.
+    fn walk(&mut self, wish: Vec2) -> Option<Vec3> {
+        let mut pushing = None;
+        let forward = Quat::from_rotation_y(self.camera.yaw) * Vec3::NEG_Z;
+        let right = forward.cross(Vec3::Y);
+        // Normalised, so walking diagonally is not faster.
+        let wish = (right * wish.x + forward * wish.y).normalize_or_zero() * WALK_SPEED;
+        for (place, before, walker) in self
+            .world
+            .query_mut::<(&mut Place, &mut Before, &mut Walker)>()
+        {
+            before.0 = *place;
+            walker.velocity += (wish - walker.velocity) * approach(AGILITY);
+            if walker.velocity.length() < 0.01 {
+                walker.velocity = Vec3::ZERO;
+            }
+            walker.falling += GRAVITY * STEP;
+            let movement = (walker.velocity + Vec3::NEG_Y * walker.falling) * STEP;
+            let walked = self.physics.walk(place.feet, movement);
+            if walked.grounded {
+                walker.falling = 0.0;
+            }
+            place.feet = keep_inside(walked.feet, &self.walk_area);
+
+            if walker.velocity.length() > 0.2 {
+                let wanted = (-walker.velocity.x).atan2(-walker.velocity.z);
+                place.yaw += shortest_turn(place.yaw, wanted) * approach(AGILITY);
+                if walked
+                    .touched
+                    .iter()
+                    .any(|&o| Some(o) == self.lantern_object)
+                {
+                    pushing = Some(walker.velocity);
+                }
+            }
+            self.subject = place.feet;
+        }
+        pushing
+    }
+
+    fn update_lantern(&mut self, pressed: bool, pushing: Option<Vec3>, liquid: &Liquid) {
+        self.can_reach_lantern = false;
+        for lantern in self.world.query_mut::<&mut Lantern>() {
+            let away = (lantern.shape.bottom - self.subject).with_y(0.0);
+            self.can_reach_lantern = away.length() < REACH && self.flying.is_none();
+            lantern.wake_before = lantern.wake;
+            lantern.tilt_before = lantern.slosh.tilt;
+            if pressed && self.can_reach_lantern {
+                lantern.awake = !lantern.awake;
+                let nudge = away.normalize_or_zero();
+                lantern.slosh.speed += Vec2::new(nudge.x, nudge.z) * 1.2;
+            }
+            let step = STEP / WAKE_SECONDS;
+            lantern.wake += if lantern.awake { step } else { -step };
+            lantern.wake = lantern.wake.clamp(0.0, 1.0);
+            // Leaning on the lantern tips it slightly, and letting go sets the liquid swinging.
+            let rest = pushing.map_or(Vec2::ZERO, |v| Vec2::new(v.x, v.z) * 0.06);
+            lantern.slosh.step(rest, liquid);
+        }
     }
 
     /// The world between the previous step (alpha 0) and the current one (alpha 1).
     pub fn snapshot(&self, alpha: f32) -> Snapshot {
+        let mix = |a: f32, b: f32| a + (b - a) * alpha;
+        let mut moved = Vec::new();
+        let mut player = None;
+        for (drawn, place, Before(before)) in &mut self.world.query::<(&Drawn, &Place, &Before)>() {
+            let feet = before.feet.lerp(place.feet, alpha);
+            player = Some(feet);
+            let turn = Quat::from_rotation_y(mix(before.yaw, place.yaw));
+            let transform =
+                Mat4::from_scale_rotation_translation(Vec3::splat(place.scale), turn, feet);
+            moved.push((drawn.0, transform));
+        }
+        let mut state = LanternState::default();
+        let mut hint = None;
+        for lantern in &mut self.world.query::<&Lantern>() {
+            let wake = mix(lantern.wake_before, lantern.wake);
+            state = LanternState {
+                surface: lantern.shape.surface(wake),
+                tilt: lantern.tilt_before.lerp(lantern.slosh.tilt, alpha),
+                wake,
+            };
+            if self.can_reach_lantern {
+                hint = Some(match lantern.awake {
+                    true => "E   Let the lantern sleep",
+                    false => "E   Wake the lantern",
+                });
+            }
+        }
         Snapshot {
-            camera: self.previous_camera.lerp(&self.camera, alpha),
-            focus_distance: self.previous_focus + (self.focus - self.previous_focus) * alpha,
-            slosh: self.previous_slosh.lerp(self.slosh.tilt, alpha),
+            camera: self.camera_before.lerp(&self.camera, alpha),
+            focus_distance: mix(self.focus_before, self.focus),
             time: (self.steps as f32 + alpha - 1.0) * STEP,
+            moved,
+            player,
+            lantern: state,
+            hint,
         }
     }
 }
@@ -107,12 +345,36 @@ fn distance_ahead(camera: &Camera, point: Vec3) -> f32 {
     (point - camera.position).dot(camera.forward())
 }
 
+/// Seen from above, moves a point back to the rim of the area if it is outside.
+fn keep_inside(point: Vec3, area: &Area) -> Vec3 {
+    let from_center = (point - area.center).with_y(0.0);
+    (area.center + from_center.clamp_length_max(area.radius)).with_y(point.y)
+}
+
+/// Turn from one angle to another, at most half a circle.
+fn shortest_turn(from: f32, to: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (to - from + PI).rem_euclid(TAU) - PI
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn style() -> Style {
         Style::load(&crate::asset_path("style.ron")).unwrap()
+    }
+
+    fn demo() -> Sim {
+        Sim::new(&Scene::load("demo").unwrap()).unwrap()
+    }
+
+    fn run(sim: &mut Sim, input: &mut Input, steps: u32) -> Snapshot {
+        let style = style();
+        for _ in 0..steps {
+            sim.step(input, &style);
+        }
+        sim.snapshot(1.0)
     }
 
     #[test]
@@ -136,30 +398,103 @@ mod tests {
     }
 
     #[test]
-    fn focus_glides_to_a_new_subject() {
-        let mut style = style();
-        style.focus.speed = 4.0;
-        let camera = Camera::looking_at(Vec3::ZERO, Vec3::NEG_Z, 0.6);
-        let mut sim = Sim::new(camera, Vec3::new(3.0, 0.0, -10.0));
-        let mut focus = || {
-            sim.step(&mut Input::default(), &style);
-            sim.snapshot(1.0).focus_distance
-        };
-        assert!((focus() - 10.0).abs() < 1e-4, "sideways doesn't count");
+    fn turns_take_the_short_way() {
+        assert!((shortest_turn(3.0, -3.0) - 0.283).abs() < 0.001);
+        assert!((shortest_turn(-3.0 + 12.0 * std::f32::consts::PI, 3.0) + 0.283).abs() < 0.001);
+    }
 
-        sim.subject = Vec3::new(0.0, 0.0, -20.0);
-        let mut last = 10.0;
-        for _ in 0..180 {
-            sim.step(&mut Input::default(), &style);
-            let now = sim.snapshot(1.0).focus_distance;
-            assert!(now >= last && now - last < 1.0, "from {last} to {now}");
-            last = now;
+    #[test]
+    fn character_stands_still_until_told_to_walk() {
+        let mut sim = demo();
+        let start = sim.snapshot(1.0);
+        let later = run(&mut sim, &mut Input::default(), 120);
+        assert!(start.player.unwrap().distance(later.player.unwrap()) < 0.03);
+        assert!(start.camera.position.distance(later.camera.position) < 0.03);
+    }
+
+    #[test]
+    fn character_never_leaves_the_glade() {
+        let area = Scene::load("demo").unwrap().walk_area;
+        for key in [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD] {
+            let mut sim = demo();
+            let mut input = Input::default();
+            input.press(key);
+            let end = run(&mut sim, &mut input, 600).player.unwrap();
+            let distance = (end - area.center).with_y(0.0).length();
+            assert!(distance <= area.radius + 0.001, "{key:?}: {end}");
+            assert!((-1.0..4.0).contains(&end.y), "{key:?}: {end}");
         }
-        assert!((last - 20.0).abs() < 0.1);
+    }
 
-        // Behind the camera.
-        sim.subject = Vec3::new(0.0, 0.0, 5.0);
-        sim.step(&mut Input::default(), &style);
-        assert_eq!(sim.snapshot(1.0).focus_distance, last);
+    #[test]
+    fn slab_leads_back_up_to_the_lit_rock() {
+        let mut sim = demo();
+        let top = sim.subject;
+        for place in sim.world.query_mut::<&mut Place>() {
+            place.feet = sim.physics.drop_to_ground(Vec3::new(-2.0, 3.0, 3.6));
+        }
+        for _ in 0..180 {
+            sim.walk(Vec2::Y);
+            if sim.subject.y > top.y - 0.3 {
+                return;
+            }
+        }
+        panic!("stuck at {}, the top is {top}", sim.subject);
+    }
+
+    #[test]
+    fn walking_to_the_lantern_and_pressing_e_wakes_it() {
+        let mut sim = demo();
+        let mut input = Input::default();
+        // Too far away.
+        input.press(KeyCode::KeyE);
+        let asleep = run(&mut sim, &mut input, 1);
+        assert_eq!((asleep.hint, asleep.lantern.wake), (None, 0.0));
+
+        let bottom = Scene::load("demo").unwrap().lantern_shape().unwrap().bottom;
+        // Steers like a player would, by looking at where the lantern is.
+        for _ in 0..900 {
+            let now = sim.snapshot(1.0);
+            if now.hint.is_some() {
+                break;
+            }
+            let to = bottom - now.player.unwrap();
+            input.clear();
+            if to.x.abs() > 0.3 {
+                input.press(if to.x > 0.0 {
+                    KeyCode::KeyD
+                } else {
+                    KeyCode::KeyA
+                });
+            }
+            if to.z.abs() > 0.3 {
+                input.press(if to.z > 0.0 {
+                    KeyCode::KeyS
+                } else {
+                    KeyCode::KeyW
+                });
+            }
+            run(&mut sim, &mut input, 1);
+        }
+        let near = sim.snapshot(1.0);
+        assert!(near.hint.is_some(), "stuck at {:?}", near.player);
+
+        input.clear();
+        input.press(KeyCode::KeyE);
+        let awake = run(&mut sim, &mut input, 180);
+        assert_eq!(awake.lantern.wake, 1.0);
+        assert!(awake.lantern.surface.y > asleep.lantern.surface.y + 0.3);
+    }
+
+    #[test]
+    fn editing_the_scene_keeps_the_game_going() {
+        let mut sim = demo();
+        let mut input = Input::default();
+        input.press(KeyCode::KeyS);
+        let before = run(&mut sim, &mut input, 90);
+        sim.set_scene(&Scene::load("demo").unwrap()).unwrap();
+        let after = sim.snapshot(1.0);
+        assert!(before.player.unwrap().distance(after.player.unwrap()) < 0.2);
+        assert_eq!(before.camera, after.camera);
     }
 }

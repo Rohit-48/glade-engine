@@ -32,8 +32,7 @@ pub struct Style {
     pub foliage: Foliage,
     pub glass: Glass,
     pub liquid: Liquid,
-    /// Brightness of glowing markings. Above 1 is brighter than white and feeds the bloom.
-    pub glow: f32,
+    pub glow: Glow,
     pub wind: Wind,
     pub focus: Focus,
     pub bloom: Bloom,
@@ -109,6 +108,17 @@ pub struct Grass {
     pub fade_end: f32,
     /// Beyond this distance a blade is a single triangle.
     pub detail_distance: f32,
+    /// How far blades next to the character bend away from it, in radians, and how far that reaches.
+    pub push: f32,
+    pub push_radius: f32,
+}
+
+/// Brightness of the lantern's markings. Above 1 is brighter than white and feeds the bloom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Glow {
+    pub asleep: f32,
+    pub awake: f32,
 }
 
 /// Grows on up-facing parts of rocks, and on terrain where green is painted.

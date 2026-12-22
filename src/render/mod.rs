@@ -166,6 +166,7 @@ impl Renderer {
         if let Some(scene) = &self.scene {
             self.frame
                 .update(&self.gpu.queue, aspect, style, snapshot, &scene.lighting);
+            scene.move_objects(&self.gpu.queue, &snapshot.moved);
             self.shadow.draw(encoder, frame, scene, time("shadow"));
         }
         self.opaque.draw(

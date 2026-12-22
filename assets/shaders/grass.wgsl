@@ -72,7 +72,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, blade: Blade) -> VertexOut {
     let gust = wind(blade.root.xz, blade.random.x);
     let turn = lean_direction * bend * mix(0.3, 1.3, blade.random.z)
         + vec3f(frame.wind_direction.x, 0.0, frame.wind_direction.y)
-            * gust * select(1.0, 0.3, moss);
+            * gust * select(1.0, 0.3, moss)
+        + pushed_aside(blade.root) * select(1.0, 0.2, moss);
     let total = clamp(length(turn), 0.001, 2.2);
     let up = normalize(mix(vec3f(0.0, 1.0, 0.0), normal, select(0.25, 0.8, moss)));
     let center = blade.root
@@ -88,6 +89,16 @@ fn vs_main(@builtin(vertex_index) vertex: u32, blade: Blade) -> VertexOut {
     out.clip = frame.view_proj * vec4f(world, 1.0);
     out.color = apply_fog(color, center);
     return out;
+}
+
+// Blades near the character lean away from it, the closest ones the most. Only those at its feet:
+// standing on a rock leaves the meadow below alone.
+fn pushed_aside(root: vec3f) -> vec3f {
+    let away = root - frame.player;
+    let distance = max(length(away.xz), 0.001);
+    let near = 1.0 - smoothstep(0.3 * frame.push_radius, frame.push_radius, distance);
+    let level = 1.0 - smoothstep(0.4, 1.0, abs(away.y));
+    return vec3f(away.x, 0.0, away.z) / distance * frame.push * near * level;
 }
 
 const SHRINK = 0.15;

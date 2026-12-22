@@ -7,8 +7,10 @@ Small Rust 3D engine plus one demo scene. PLAN.md holds the design, milestones a
 The project lives at `C:\dev\glade` and builds with the Windows toolchain. From WSL, call
 `/mnt/c/Users/Rohit/.cargo/bin/cargo.exe` with the repo as the working directory.
 
-- `cargo run` (WASD, Q/E and right mouse drag to fly)
+- `cargo run` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, F1 panel, F2 flies
+  with WASD and Q/E)
 - `cargo run -- --scene demo --frame 120 --shot out.png`
+- `--awake` starts with the lantern awake
 - `cargo run -- --timings` prints the median GPU time per pass
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
@@ -32,6 +34,8 @@ overwrites a file, because the user replaces placeholders with finished models.
   `src/grass.rs` must match the shader's `Blade`.
 - Material names in the glTF choose the shading: `terrain`, `moss_rock`, `foliage`, `glass`, `liquid`, `glow`, otherwise the
   plain ramp. A suffix after a dot is ignored.
+- Models are solid as drawn, unless they contain meshes named `col_...`, which are never drawn. Prefabs with a
+  `role` in the scene file are the character and the lantern.
 - A new pass also goes into `PASSES` in `src/render/timing.rs`.
 - Lighting is linear HDR. Tonemap once, at the end, in `composite.wgsl`. `Post` in `post.wgsl` must
   match `PostUniform` in `src/render/post.rs`.
