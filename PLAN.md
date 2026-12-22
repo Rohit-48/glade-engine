@@ -8,8 +8,7 @@ facts behind them, the glade's look and its assets, and the log.
 "Glade" is a working name: a small creature in a dark forest glade, a pool of warm light, and a glass
 lantern it can wake up.
 
-**Status: milestones 0 to 9 are finished. 10 works for the glade but is not reusable yet. The engine
-design is waiting for approval, then comes milestone 11.**
+**Status: milestones 0 to 9 and 11 are finished. 10 works for the glade, and 10b makes it reusable. That is next.**
 
 | Milestone | State | Commit |
 |---|---|---|
@@ -24,8 +23,9 @@ design is waiting for approval, then comes milestone 11.**
 | 8 Physics, character, camera | finished | `7e02564` |
 | 9 Skeletal animation | finished | `8e8b893` |
 | 10 Audio, menu, save, package | works for the glade; settings share a file with the save, nothing is reusable (10b) | `dcb783a` |
+| 11 Split engine and game | finished | see the log |
 
-All of it is one crate, written for one scene. The models, textures and sounds are still placeholders.
+The models, textures and sounds are still placeholders.
 
 ## 1. Decisions
 
@@ -96,9 +96,9 @@ Your machine:
 - VS Build Tools and the Windows SDK are installed. Rust 1.100.1 was installed for milestone 0.
 - C: has 48 GB free. Rust build folders can grow to many GB, so I will watch the size.
 
-## 3. Architecture of the glade today
+## 3. Architecture of the glade until milestone 10
 
-Milestone 11 replaces this. See the design in `docs/ENGINE_PLAN.md`.
+Milestone 11 replaced the crate and module layout. The rest still holds. See the design in `docs/ENGINE_PLAN.md`.
 
 One Cargo package: a library (the engine) and a binary (the demo).
 
@@ -161,31 +161,7 @@ Why it is arranged this way:
 
 ## 5. File layout
 
-```
-glade/
-  Cargo.toml  Cargo.lock  rust-toolchain.toml  .gitattributes
-  CLAUDE.md  PLAN.md
-  docs/        reference.png, shots/m01.png ...
-  src/
-    lib.rs  main.rs        engine library / demo entry and CLI
-    app.rs                 window, event loop, reloading
-    headless.rs            screenshot and timing mode
-    input.rs  camera.rs  time.rs  sim.rs  color.rs  style.rs  scene.rs  reload.rs
-    physics.rs  animation.rs  grass.rs  audio.rs  save.rs  menu.rs
-    assets/                gltf.rs, texture.rs (plain data, no GPU)
-    render/                mod.rs (pass order), window.rs, gpu.rs, shader.rs, mesh.rs, scene.rs, timing.rs,
-                           shadow.rs, opaque.rs, grass.rs, foliage.rs, glass.rs, post.rs, ui.rs
-  assets/
-    scenes/demo.ron  style.ron
-    shaders/               common.wgsl, ramp.wgsl, grass.wgsl, ...
-    models/  textures/  audio/
-  blender/                 your .blend sources, placeholders.py
-  tools/                   compare.py, placeholder_sounds.py, package.ps1
-  tests/
-```
-
-Files appear only when their milestone needs them. WGSL has no includes, so `shader.rs` gets one
-textual `#include "common.wgsl"` line, and nothing more, once a second shader needs it.
+See "Crate layout" in `docs/ENGINE_PLAN.md`. Paths in the older log entries below are those from before milestone 11.
 
 ## 6. Milestones
 
@@ -292,7 +268,7 @@ milestone can't be judged properly until your model is in. Triangle counts are g
 | M5 | `leaf_card_a`, `leaf_card_b`, `leaf_mask.png` | Broad pointed leaves. One 1024² leaf texture with alpha, plus a greyscale mask for the light |
 | M7 | `lantern.glb` | Materials named `glass`, `liquid`, `glow`, the rest solid. Glass and liquid are separate closed, convex shapes; the liquid fills the whole inside and the engine cuts it at its level. Markings are a patch just outside the glass, with UVs and a texture with alpha. |
 | M9 | `creature.glb` | Faces Blender's +Y, about 0.8 tall and 0.75 wide without ears or leaves, feet at the origin. Up to 8k tris, 40 bones (the engine allows 64), 4 weights per vertex, plain materials only. One NLA track per clip: `idle` and `walk` loop, so their first and last frame must be the same pose; `interact` touches the lantern in the middle. Export with animation mode "NLA Tracks". No root motion: the walk stays in place. Set `stride` in `demo.ron` to the distance one walk cycle covers. |
-| M10 | Audio in `assets/audio` | WAV, 16 or 24 bit. `ambience.wav` loops, so its end must run into its start. `footstep_1` to `footstep_3`: one step each, with no silence in front. `lantern_wake`, `lantern_sleep`. `tools/placeholder_sounds.py` makes placeholders and never overwrites a file. Feet must land at the start and in the middle of the `walk` clip, because that is when steps are heard. |
+| M10 | Audio in `assets/audio` | WAV, 16 or 24 bit. `ambience.wav` loops, so its end must run into its start. `footstep_1` to `footstep_3`: one step each, with no silence in front. `lantern_wake`, `lantern_sleep`. `samples/glade/tools/placeholder_sounds.py` makes placeholders and never overwrites a file. Feet must land at the start and in the middle of the `walk` clip, because that is when steps are heard. |
 
 Export rules: glTF binary, active vertex colour layer included, +Y up, scale and rotation applied, modifiers applied, 1 Blender metre = 1 unit (one creature length),
 origin at the base. Collision meshes start with `col_`. Material names will choose the shader
@@ -575,3 +551,21 @@ What makes the look, most important first:
 - 22 Dec 2026: **New goal: a reusable engine.** Rules, plan and proposed design are in
   `docs/ENGINE_PLAN.md`. No engine code was written for it. Two assumptions were tried in a throwaway crate:
   prefab patches work with ron's `RawValue` but not with its `Value`, and the smallest game compiles in 28 lines.
+- 22 Dec 2026: **Design approved**, with new games in their own folders, plain functions over entities, and saved games as
+  patches of the components marked as saved.
+- 22 Dec 2026: **Milestone 11 done.** The engine is a crate, the glade is a sample, and there is a template.
+  - Checked: fmt, clippy, 92 tests, no wgpu errors. The glade's frames 0, 120 and 400 (awake) are pixel for pixel the same as
+    those of the program before the split. No game name is left in `crates/engine`.
+  - Played in a window with scripted keys: menu, walk, wake the lantern, F1, F2, save, continue, new game, quit. Broke
+    the scene, the style, a shader and a sound while playing: each was logged and the old version kept.
+  - The template has 29 lines. A copy outside the repository builds, runs and uses the same library versions. The glade was packaged
+    with the general script and played from a clean folder.
+  - GPU time at 1920x1080 on the RTX 3050, median of 200 frames, and CPU time per step, median of 600:
+
+    | Game | Shadow | Opaque | Foliage | Grass | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest |
+    |---|---|---|---|---|---|---|---|---|---|---|---|
+    | glade | 0.23 | 0.53 | 0.88 | 0.85 | 0.33 | 1.15 | 0.20 | 0.10 | 4.36 ms | 0.10 ms | 0.23 ms |
+    | template | 0.03 | 0.37 | | | | 1.04 | 0.17 | 0.10 | 1.74 ms | under 0.01 ms | 0.01 ms |
+
+  - Found by measuring: the split drew the ground before the rocks that hide it, which cost 0.16 ms. Fixed.
+  - Screenshot: `docs/shots/m11.png`. The glade's look is unchanged.

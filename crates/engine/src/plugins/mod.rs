@@ -1,0 +1,37 @@
+//! Features that a game switches on with `App::plugins`.
+
+mod foliage;
+mod glass;
+mod grass;
+mod meadow;
+mod physics;
+mod post;
+
+use crate::game::{Plugin, Plugins};
+
+pub use foliage::{Foliage, FoliageStyle};
+pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow};
+pub use grass::{BendsGrass, Grass, GrassStyle, Moss};
+pub use physics::{Physics, Solids, Walked, Walker};
+pub use post::{Bloom, BloomStyle, DepthOfField, Focus};
+
+/// What most games want: physics, bloom and depth of field.
+pub struct DefaultPlugins;
+
+impl Plugins for DefaultPlugins {
+    fn add_to(self, list: &mut Vec<Box<dyn Plugin>>) {
+        (Physics, DepthOfField, Bloom).add_to(list);
+    }
+}
+
+/// The plugin that a component or a style section belongs to, for better error messages.
+pub(crate) fn owner(name: &str) -> Option<&'static str> {
+    match name {
+        "grass" | "moss" | "bends_grass" => Some("Grass"),
+        "foliage" => Some("Foliage"),
+        "glass" | "filling" | "glow" => Some("Glass"),
+        "focus" => Some("DepthOfField"),
+        "bloom" => Some("Bloom"),
+        _ => None,
+    }
+}

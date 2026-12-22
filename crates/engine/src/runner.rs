@@ -1,0 +1,195 @@
+//! Runs a game step by step. `app.rs` does it in real time, `headless.rs` without a window.
+
+use anyhow::{Context as _, Result};
+use hecs::World;
+use winit::keyboard::KeyCode;
+
+use crate::{
+    app::{App, Options},
+    asset_path,
+    camera::Camera,
+    game::{Context, Game, Plugin, Setup, folder},
+    input::Input,
+    plugins::Solids,
+    render::View,
+    scene::Scene,
+    time::STEP,
+};
+
+/// The focus never comes closer than this.
+pub(crate) const NEAREST_FOCUS: f32 = 1.0;
+
+/// A game together with everything it runs on, apart from the screen.
+pub struct Runner<G> {
+    pub game: G,
+    pub world: World,
+    pub ctx: Context,
+    pub(crate) name: String,
+    pub(crate) scene: Scene,
+    /// Counts up whenever `scene` is another one, so that the renderer knows.
+    pub(crate) scene_number: u32,
+    scene_name: String,
+    pub(crate) setup: Setup,
+    plugins: Vec<Box<dyn Plugin>>,
+    camera_before: Camera,
+    focus_before: f32,
+    steps: u64,
+}
+
+impl<G: Game> Runner<G> {
+    pub(crate) fn new(mut app: App, mut game: G, options: Options, headless: bool) -> Result<Self> {
+        let setup = app.set_up()?;
+        let mut style = setup.style.clone();
+        style.load(&asset_path("style.ron"))?;
+        let camera = Camera::looking_at(glam::Vec3::Z, glam::Vec3::ZERO, 1.0);
+        let mut ctx = Context {
+            camera,
+            focus: glam::Vec3::ZERO,
+            input: Input::default(),
+            ui_takes_input: false,
+            style,
+            physics: None,
+            shown: camera,
+            focus_distance: NEAREST_FOCUS,
+            flying: false,
+            next_scene: None,
+            scene_edited: false,
+            changed: Default::default(),
+            quit: false,
+            headless,
+            flags: options.flags,
+            folder: folder(&app.name),
+        };
+        let mut world = World::new();
+        game.start(&mut world, &mut ctx);
+        let asked = ctx.next_scene.take();
+        // The command line can start somewhere else.
+        let name = options.scene.or(asked);
+        let name = name.context("Game::start has to load a scene")?;
+        let mut runner = Self {
+            game,
+            world,
+            ctx,
+            name: app.name,
+            scene: Scene::load(&name, &setup)?,
+            scene_number: 0,
+            scene_name: name,
+            setup,
+            plugins: std::mem::take(&mut app.plugins),
+            camera_before: camera,
+            focus_before: NEAREST_FOCUS,
+            steps: 0,
+        };
+        runner.enter(None)?;
+        Ok(runner)
+    }
+
+    /// Puts the objects of a scene into a new world. `edited` is a new version of the scene that is
+    /// already running. If anything fails, the old world stays.
+    fn enter(&mut self, edited: Option<Scene>) -> Result<()> {
+        let is_edited = edited.is_some();
+        let scene = edited.as_ref().unwrap_or(&self.scene);
+        let mut world = World::new();
+        let entities = scene.spawn(&mut world, &self.setup)?;
+        let physics = match self.setup.physics {
+            true => Some(Solids::new(scene, &entities)?),
+            false => None,
+        };
+        let ctx = &mut self.ctx;
+        let old = (
+            std::mem::replace(&mut ctx.physics, physics),
+            std::mem::replace(&mut ctx.camera, scene.camera),
+            std::mem::replace(&mut ctx.focus, scene.look_at),
+        );
+        ctx.scene_edited = is_edited;
+        let loaded = self.game.loaded(&mut world, ctx);
+        ctx.scene_edited = false;
+        if let Err(error) = loaded {
+            (ctx.physics, ctx.camera, ctx.focus) = old;
+            return Err(error);
+        }
+        self.world = world;
+        if let Some(scene) = edited {
+            self.scene = scene;
+        }
+        self.scene_number += 1;
+        // Nothing glides in from the old scene.
+        if !ctx.flying {
+            ctx.shown = ctx.camera;
+        }
+        ctx.focus_distance = ctx.shown.distance_ahead(ctx.focus).max(NEAREST_FOCUS);
+        self.camera_before = ctx.shown;
+        self.focus_before = ctx.focus_distance;
+        Ok(())
+    }
+
+    /// Loads the running scene again after its files have changed.
+    pub fn reload_scene(&mut self) -> Result<()> {
+        let scene = Scene::load(&self.scene_name, &self.setup)?;
+        self.enter(Some(scene))
+    }
+
+    /// Enters a changed copy of the scene as if it had been loaded like that. For tests.
+    pub fn edit_scene(&mut self, edit: impl FnOnce(&mut Scene)) -> Result<()> {
+        edit(&mut self.scene);
+        self.enter(None)
+    }
+
+    /// Goes to the scene that the game has asked for, if any.
+    pub(crate) fn change_scene(&mut self) -> Result<()> {
+        if let Some(name) = self.ctx.next_scene.take() {
+            self.scene = Scene::load(&name, &self.setup)?;
+            self.scene_name = name;
+            self.enter(None)?;
+        }
+        Ok(())
+    }
+
+    /// Advances the world by exactly one `time::STEP`.
+    pub fn step(&mut self) -> Result<()> {
+        for remember in &self.setup.remember {
+            remember(&mut self.world);
+        }
+        let ctx = &mut self.ctx;
+        self.camera_before = ctx.shown;
+        self.focus_before = ctx.focus_distance;
+        if ctx.input.take_press(KeyCode::F2) {
+            ctx.flying = !ctx.flying;
+        }
+        if ctx.flying {
+            // The keys steer the camera now, so the game gets none of them.
+            let mut input = std::mem::take(&mut ctx.input);
+            self.game.step(&mut self.world, ctx);
+            ctx.shown.fly(&mut input);
+            input.take_scroll();
+            ctx.input = input;
+        } else {
+            self.game.step(&mut self.world, ctx);
+            ctx.shown = ctx.camera;
+        }
+        for plugin in &mut self.plugins {
+            plugin.step(&mut self.world, ctx);
+        }
+        ctx.changed.clear();
+        self.steps += 1;
+        self.change_scene()
+    }
+
+    /// The world between the previous step (alpha 0) and the current one (alpha 1).
+    pub(crate) fn view(&self, alpha: f32, aspect: f32) -> View<'_> {
+        let ctx = &self.ctx;
+        let camera = match alpha < 1.0 {
+            true => self.camera_before.lerp(&ctx.shown, alpha),
+            false => ctx.shown,
+        };
+        View {
+            world: &self.world,
+            style: &ctx.style,
+            alpha,
+            aspect,
+            camera,
+            focus_distance: self.focus_before + (ctx.focus_distance - self.focus_before) * alpha,
+            time: (self.steps as f32 + alpha - 1.0) * STEP,
+        }
+    }
+}

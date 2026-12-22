@@ -1,0 +1,60 @@
+// The demo scene. Positions come from empties in the layout model: an empty called "rock_a" or
+// "rock_a.003" places the prefab "rock_a". Models are files in assets/models.
+(
+    camera: (
+        position: (0.2, 4.6, 11.0),
+        look_at: (0.2, 1.1, 0.0),
+        fov_degrees: 34.0,
+    ),
+    // Where sunlight breaks through the leaves. White in the mask lets light through.
+    light_pool: (center: (-1.2, 1.3, -1.6), radius: 4.3),
+    leaf_mask: "leaf_mask.png",
+    // Only objects inside this sphere cast shadows. Smaller means sharper.
+    shadow_area: (center: (0.0, 0.0, -1.0), radius: 14.0),
+    // Blades per square unit. Planting more costs GPU time.
+    growth: (grass_per_unit: 70.0, moss_per_unit: 350.0),
+    layout: "layout.glb",
+    prefabs: {
+        "terrain": (model: "terrain.glb"),
+        "rock_a": (model: "rock_a.glb"),
+        "rock_b": (model: "rock_b.glb"),
+        "rock_c": (model: "rock_c.glb"),
+        "lantern": (
+            model: "lantern.glb",
+            materials: {"liquid": Filling},
+            components: {
+                // How full it is, from 0 to 1.
+                "lantern": (asleep: 0.2, awake: 0.62),
+                "filling": (),
+                "glow": (),
+            },
+        ),
+        "creature": (
+            model: "creature.glb",
+            moves: true,
+            components: {
+                "creature": (
+                    // How far it gets in one cycle of its walk clip. If its feet slide, change this.
+                    stride: 0.8,
+                    // It cannot leave this circle.
+                    walk_area: (center: (0.2, 0.0, -0.6), radius: 5.0),
+                ),
+                "bends_grass": (),
+                "stage_camera": (
+                    // Share of the creature's movement that the camera copies.
+                    follow: 0.5,
+                    // How far the right mouse button turns it to each side, and between which heights.
+                    orbit_degrees: 24.0,
+                    tilt_degrees: (10.0, 34.0),
+                    // Nearest and furthest, compared to the distance at the start.
+                    zoom: (0.5, 1.1),
+                ),
+            },
+        ),
+        "flower_a": (model: "flower_a.glb"),
+        "flower_b": (model: "flower_b.glb"),
+        "flower_c": (model: "flower_c.glb"),
+        "leaf_card_a": (model: "leaf_card_a.glb"),
+        "leaf_card_b": (model: "leaf_card_b.glb"),
+    },
+)

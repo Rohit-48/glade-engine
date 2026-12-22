@@ -1,0 +1,14 @@
+// Positions come from empties in the layout model: an empty called "cube" or "cube.003" places the
+// prefab "cube". Models are files in assets/models.
+(
+    camera: (position: (0.0, 2.6, 6.0), look_at: (0.0, 0.7, 0.0), fov_degrees: 40.0),
+    layout: "layout.glb",
+    prefabs: {
+        "ground": (model: "ground.glb"),
+        // The game moves it, so it is not solid by itself.
+        "cube": (model: "cube.glb", moves: true, components: {
+            // Radians per second.
+            "spin": (speed: 1.0),
+        }),
+    },
+)

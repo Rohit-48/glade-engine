@@ -4,10 +4,10 @@ Glade was built to match one picture. From milestone 11 on, the goal is differen
 small and medium 3D games, in Rust, that a new game can start from without editing the engine.**
 The glade stays as the first sample game and as a visual regression test.
 
-This file replaces the "what comes next" part of `PLAN.md` after milestone 10. Milestones 0 to 9 are
-finished. Milestone 10 works for the glade, and its reusable half is milestone 10b below.
+This file replaces the "what comes next" part of `PLAN.md` after milestone 10.
 
-**Status: design proposed, waiting for approval. No engine code has moved yet.**
+**Status: design approved on 22 Dec 2026. Milestones 0 to 9 and 11 are finished. Next is 10b, the reusable half of
+milestone 10.**
 
 ## Instructions for Claude
 
@@ -54,26 +54,28 @@ Done means, for every milestone
 
 If all three run on the same unmodified engine crate, it is an engine.
 
-## Proposed design (waiting for approval)
+## Design (approved)
 
 ### Crate layout
 
 ```
 Cargo.toml                 workspace, one Cargo.lock
 crates/engine/
-  src/  app.rs             App builder, window, main loop, hot reload, headless mode
-        game.rs            Game, Plugin, Context, events
-        scene/             scene files, prefabs and patches, transforms, spawning
-        assets/            glTF, textures, sounds
-        input.rs  settings.rs  save.rs  ui/  animation.rs  time.rs
-        render/            frame setup, pass order, timing, materials
-        plugins/           physics, audio, post, grass, foliage, glass
+  src/  app.rs             App builder, command line, window loop, hot reload
+        game.rs            Game, Plugin, Context, Setup
+        runner.rs          one running game: steps, scene changes, camera; used by window, screenshots and tests
+        headless.rs        screenshots and timings
+        scene.rs  style.rs  ron_fields.rs  transform.rs  camera.rs  animation.rs  input.rs  time.rs ...
+        assets/            glTF, textures
+        render/            frame setup, pass order, timing, the painterly material, shadows
+        plugins/           physics, post, grass, foliage, glass
   shaders/                 built into the program; read from disk while developing, so they reload
-samples/glade/             src/, assets/, blender/
-samples/marble/  samples/ruins/
+samples/glade/             src/, assets/, blender/, tools/
 template/                  the smallest game
-tools/                     package.ps1 (takes the name of a sample), compare.py
+tools/                     package.ps1 (takes the folder of a game), compare.py
 ```
+
+Sounds, settings, saving and menus join the engine in 10b, `samples/marble` in 12 and `samples/ruins` in 14.
 
 One engine crate with modules, not one crate per feature. Splitting later is easy, and doing it now
 would make every type public between crates.
@@ -85,6 +87,10 @@ pub trait Game: 'static {
     fn start(&mut self, world: &mut World, ctx: &mut Context);
     fn step(&mut self, world: &mut World, ctx: &mut Context);
     fn ui(&mut self, ui: &mut Ui, world: &World, ctx: &mut Context) {}
+    /// The objects of a scene have appeared, also after its file was edited.
+    fn loaded(&mut self, world: &mut World, ctx: &mut Context) -> Result<()> { Ok(()) }
+    /// The last chance to save.
+    fn closing(&mut self, world: &World, ctx: &mut Context) {}
 }
 
 pub trait Plugin: 'static {
@@ -102,7 +108,7 @@ pub trait Plugin: 'static {
 - `load_scene`, `spawn` and `despawn` take effect at the end of the step, never in the middle of a query.
 - A plugin may add render passes only from inside the engine crate. So wgpu never appears in the public
   API, and the price is that a game can't bring its own pass. It can bring its own WGSL material (14).
-- `DefaultPlugins` is physics, audio and post effects. Grass, foliage and glass are added by name.
+- `DefaultPlugins` is physics and post effects, and audio from 10b on. Grass, foliage and glass are added by name.
 - Each plugin owns its style section, sliders, uniform buffer and timed passes. A style section for a
   plugin that is switched off is an error that names the plugin.
 - Physics follows the world: a body appears with its component and goes away with it, so a forgotten
@@ -162,25 +168,25 @@ fn main() -> ExitCode {
 }
 ```
 
-### Open questions
+### Decided by the user
 
-1. Do new games live in this repository or in their own?
-2. Is game code plain functions over queries, or a behaviour attached to each component?
-3. Does a saved game store chosen components by itself, or a struct that the game fills?
+1. New games live in their own folders or repositories, with the engine as a dependency.
+2. Game code is plain functions that loop over entities.
+3. A saved game stores the components marked as saved, as patches on the scene.
 
-## What ties the code to one scene today
+## What tied the code to one scene
 
-| Today | Has to become | Milestone |
+| Before milestone 11 | Has to become | Milestone |
 |---|---|---|
-| `sim.rs` holds the walking, lantern and camera logic | Game code in `samples/glade` | 11 |
-| Lantern and liquid values in the shared `Frame` uniform and `Style` | Data of an optional glass effect | 11 |
-| `Role::{Player, Lantern}` in `scene.rs` | Components that each game registers | 12 |
-| Walk speed, gravity, capsule size, camera speeds as constants | Component fields in the scene file | 12 |
+| `sim.rs` holds the walking, lantern and camera logic | Game code in `samples/glade` | 11, done |
+| Lantern and liquid values in the shared `Frame` uniform and `Style` | Data of an optional glass effect | 11, done |
+| `Role::{Player, Lantern}` in `scene.rs` | Components that each game registers | 11, done |
+| Walk speed, gravity, capsule size, camera speeds as constants | Component fields in the scene file | 11 started, 12 |
 | Fixed key codes in `sim.rs` | Named actions | 13 |
 | One sun, one light pool, one leaf mask | Many lights, the pool being one of them | 14 |
 | One skeleton per scene | Any number | 14 |
 | Fixed list of solid objects | Bodies that appear, move and vanish | 15 |
-| Path of this computer compiled in as a fallback for `cargo run` | Asked from cargo at run time | 11 |
+| Path of this computer compiled in as a fallback for `cargo run` | Asked from cargo at run time | 11, done |
 | `Cue`, sound names and levels in `audio.rs` and `style.ron` | Named sounds and channels that a game lists | 10b |
 | Title, colours and key help in `menu.rs` | Given by the game | 10b |
 | Position and lantern in `save.rs`, volumes in the same file | Any data of a game, settings in their own file | 10b |
@@ -209,7 +215,24 @@ versions to the sample unchanged.
   Deleting all saves keeps the volumes. The glade looks and sounds as before.
 - **Maths:** none new. Decibels and falloff were in 10.
 
-### 11. Split engine and game
+### 11. Split engine and game - finished
+Results and times are in the log of `PLAN.md`. Different from the plan:
+- Scene files can already attach components, and `Game` has `loaded` and `closing`. The glade could not leave the engine
+  without them. Prefab patches, `Ready` and spawning are still 12.
+- Audio is not a plugin yet. The glade's audio moved to the sample unchanged and becomes one in 10b.
+- "Liquid" is called "filling" in the engine. The glade's scene maps its material: `materials: {"liquid": Filling}`.
+
+What the glade has to work around, and where it gets fixed:
+
+| Workaround | Fixed in |
+|---|---|
+| Uses kira directly, and watches its sound folder itself | 10b |
+| Has its own menu, save file and volumes | 10b |
+| Asks for fixed keys | 13 |
+| Only one skeleton, one filled glass and one thing that bends grass can be shown at a time | 14 |
+| `Game::start` can't return an error, so the sound device is opened in `loaded` | 10b |
+
+The task was:
 - Workspace with `engine` and `samples/glade`. The `Game` trait, `Context`, and `template`.
 - Plugins: grass, foliage, glass, physics, audio and post effects are modules that a game switches
   on. A plugin adds its own components, passes, style values and shaders. One default set covers the
@@ -318,11 +341,5 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Prompt for the next session
 
-After the design is approved, run `/clear` and paste:
-
-```text
-Read CLAUDE.md, PLAN.md and docs/ENGINE_PLAN.md. The design in ENGINE_PLAN.md is approved.
-Do milestone 11 only, and stop for review.
-```
-
+Run `/clear` and paste: `Read CLAUDE.md, PLAN.md and docs/ENGINE_PLAN.md. Do milestone 10b only, and stop for review.`
 For each later one: `Read docs/ENGINE_PLAN.md and do the next milestone.`

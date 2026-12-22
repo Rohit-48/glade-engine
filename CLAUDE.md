@@ -5,26 +5,31 @@ ruins follow. `docs/ENGINE_PLAN.md` holds the rules, design and milestones from 
 holds milestones 0 to 10, the glade's style targets and the log.
 `docs/reference.png` is the target of the glade sample only: match its mood and style, never copy it.
 
-**Today everything is still one crate written for the glade.** Milestone 11 splits it. The rules under
-"Glade and rendering" describe the code as it is now.
+## Where things are
+- `crates/engine`: the engine and its shaders. `src/game.rs` holds what a game sees: `Game`, `Plugin`, `Context`.
+- `crates/engine/src/plugins`: the parts a game switches on.
+- `samples/glade`: the first sample. `template`: the smallest game, copied to start a new one (`template/README.md`).
+- New games live in their own folders outside this repository, with the engine as a path dependency.
 
 ## Commands
 The project lives at `C:\dev\glade` and builds with the Windows toolchain. From WSL, call
 `/mnt/c/Users/Rohit/.cargo/bin/cargo.exe` with the repo as the working directory.
 
-- `cargo run` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, Esc menu, F1 panel, F2 flies
-  with WASD and Q/E)
-- `cargo run -- --scene demo --frame 120 --shot out.png`
-- `--awake` starts with the lantern awake
-- `cargo run -- --timings` prints the median GPU time per pass
-- `powershell.exe -ExecutionPolicy Bypass -File tools/package.ps1` builds the zip for other computers in `target/dist`
-- `cargo fmt --check`
-- `cargo clippy --all-targets -- -D warnings`
-- `cargo test`
-- `python3 tools/compare.py out.png` compares brightness with the reference
+- `cargo run -p glade` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, Esc menu). `-p my_game` is
+  the template. Every game has the F1 panel, and F2 flies with WASD and Q/E.
+- `cargo run -p glade -- --frame 120 --shot out.png`, for every game. `--awake` is the glade's own option.
+- `cargo run -p glade -- --timings` prints the median GPU time per pass and the CPU time per step
+- `powershell.exe -ExecutionPolicy Bypass -File tools/package.ps1 samples/glade` builds the zip for other computers in
+  `target/dist`. It takes the folder of any game.
+- `cargo fmt --all --check`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`
+- `grep -rniE "lantern|creature|glade|liquid" crates/engine` must find nothing
+- `python3 tools/compare.py out.png` compares the glade's brightness with the reference
 
-Placeholder sounds: `python3 tools/placeholder_sounds.py`. Placeholder models and leaf mask: run Blender with `-b --factory-startup -P blender/placeholders.py`. It never
-overwrites a file, because the user replaces placeholders with finished models.
+Placeholders: `python3 samples/glade/tools/placeholder_sounds.py`, and Blender with `-b --factory-startup -P` and
+`samples/glade/blender/placeholders.py` or `template/blender/start.py`. The glade's scripts never overwrite a file, because
+the user replaces placeholders with finished models.
 
 ## Engine rules
 - A new game starts from the template and never needs a change in the engine.
@@ -37,35 +42,43 @@ overwrites a file, because the user replaces placeholders with finished models.
 - No editor (Blender is it), scripting language, second graphics backend, custom physics or networking.
 - Fixed 60 Hz update with interpolated rendering. Explain the maths of each milestone briefly.
 
-## Glade and rendering
+## Engine code
 - wgpu stays at 30 (egui-wgpu needs it), kira at exactly 0.12.5 (0.12.6 uses glam 0.34).
 - wgpu clip space is DirectX-style: use `glam::camera::rh::proj::directx`. Depth is reversed
   (near 1, far 0): clear to 0, compare with `Greater`.
 - Read the pinned crate's source or docs.rs before using an API. Do not trust memory.
-- Style values live in `assets/style.ron`, never in code. Each one gets a slider in `render/ui.rs`.
-  The F1 panel rewrites that file, so document values in `src/style.rs`. Hex colours convert to linear on load.
-- Scene shaders start with `#include "common.wgsl"`. Its `Frame` must match `FrameUniform` in
-  `src/render/frame.rs`. Where light falls is in the scene file, how it looks is in the style.
-- `kept_share` and `SHRINK` in `src/render/grass.rs` must match `grass.wgsl`, and `Blade` in
-  `src/grass.rs` must match the shader's `Blade`.
-- Material names in the glTF choose the shading: `terrain`, `moss_rock`, `foliage`, `glass`, `liquid`, `glow`, otherwise the
-  plain ramp. A suffix after a dot is ignored.
-- Models are solid as drawn, unless they contain meshes named `col_...`, which are never drawn. Prefabs with a
-  `role` in the scene file are the character and the lantern.
-- `MAX_JOINTS` in `src/animation.rs` and `Influence` in `src/assets/gltf.rs` must match `common.wgsl`. The
-  character's model needs clips `idle`, `walk` and `interact` if it has a skeleton.
+- Style values live in the game's `assets/style.ron`, never in code. Each part owns a section, a struct that
+  implements `Section` with its sliders. The F1 panel rewrites that file, so document values in the struct. Hex colours
+  convert to linear on load.
+- Scene shaders start with `#include "common.wgsl"`. Its `Frame` must match `FrameUniform` in `src/render/frame.rs`. What
+  only one plugin needs goes into that plugin's own uniform (group 3), not into `Frame`.
+- `kept_share` and `SHRINK` in `src/plugins/grass.rs` must match `grass.wgsl`, and `Blade` in `src/plugins/meadow.rs` must
+  match the shader's `Blade`.
+- Material names in the glTF choose the shading: `terrain`, `moss_rock`, `foliage`, `glass`, `filling`, `glow`, otherwise the
+  plain ramp. A suffix after a dot is ignored. A prefab can map other names: `materials: {"liquid": Filling}`.
+- Models are solid as drawn, unless they contain meshes named `col_...`, which are never drawn. Prefabs with
+  `moves: true` are not solid.
+- `MAX_JOINTS` in `src/animation.rs` and `Influence` in `src/assets/gltf.rs` must match `common.wgsl`.
+- A plugin with a render pass implements `Feature` in `src/render/mod.rs`. The order there is fixed: solid things first,
+  see-through things last. Draw what hides other things first: ground before rocks cost 0.16 ms.
 - WGSL entry points can't call each other. Put shared code in a plain function.
-- Sounds are cues that `Sim` collects and `src/audio.rs` plays. A computer without a sound device must still work.
-- The save, settings and the packaged game's log are in `%APPDATA%\Glade`. Live tests set their own `APPDATA`, so
-  they never touch the user's game.
-- The packaged game finds `assets/` next to the exe. Never write a path of this computer into the program.
-- A new pass also goes into `PASSES` in `src/render/timing.rs`.
+- Files that a game writes go to `ctx.folder()`, which is `%APPDATA%\<title>`. Live tests set their own `APPDATA`, so they
+  never touch the user's game. Run a program directly only with `CARGO_MANIFEST_DIR` set to the game's folder, because
+  that is where it finds `assets/` while developing. A packaged game finds `assets/` next to the exe.
+- Never write a path of this computer into the program.
 - Lighting is linear HDR. Tonemap once, at the end, in `composite.wgsl`. `Post` in `post.wgsl` must
   match `PostUniform` in `src/render/post.rs`.
-- Everything in `assets/` reloads while running. A failed reload logs and keeps the old version.
+- Assets and engine shaders reload while running. A failed reload logs and keeps the old version.
 - Test the window as well as headless mode: the panel only exists there.
 - Any wgpu error is a bug. They are logged and make the program exit with a failure code.
-- 1 unit = one creature length, +Y up, right-handed.
+- +Y up, right-handed.
+
+## The glade
+- 1 unit = one creature length. A computer without a sound device must still work.
+- The creature's model needs clips `idle`, `walk` and `interact` if it has a skeleton.
+- Where light falls is in the scene file, how it looks is in the style.
+- Its pictures at frame 0, 120 and 400 (`--awake`) are the engine's regression test: compare the pixels before and after a
+  change that should not change the look.
 
 ## Finishing a milestone
 From 11 on:

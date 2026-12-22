@@ -677,6 +677,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "env_logger",
+ "glam 0.33.12",
+ "gltf",
+ "hecs",
+ "image",
+ "log",
+ "notify",
+ "pollster",
+ "rapier3d",
+ "ron",
+ "serde",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
 name = "env_filter"
 version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -908,25 +933,12 @@ name = "glade"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bytemuck",
- "egui",
- "egui-wgpu",
- "egui-winit",
- "env_logger",
- "glam 0.33.12",
- "gltf",
- "hecs",
+ "engine",
  "image",
  "kira",
  "log",
- "notify",
- "pollster",
- "rapier3d",
  "ron",
  "serde",
- "wgpu",
- "windows-sys 0.61.2",
- "winit",
 ]
 
 [[package]]
@@ -1530,6 +1542,14 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "my_game"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "serde",
 ]
 
 [[package]]
