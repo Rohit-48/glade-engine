@@ -1,7 +1,12 @@
 # Glade
 
-Small Rust 3D engine plus one demo scene. PLAN.md holds the design, milestones and style targets.
-`docs/reference.png` is the look to match in mood and style, never to copy.
+A reusable 3D engine in Rust for many small and medium games. The glade is its first sample game, marble and
+ruins follow. `docs/ENGINE_PLAN.md` holds the rules, design and milestones from 11 on, and wins over `PLAN.md`, which
+holds milestones 0 to 10, the glade's style targets and the log.
+`docs/reference.png` is the target of the glade sample only: match its mood and style, never copy it.
+
+**Today everything is still one crate written for the glade.** Milestone 11 splits it. The rules under
+"Glade and rendering" describe the code as it is now.
 
 ## Commands
 The project lives at `C:\dev\glade` and builds with the Windows toolchain. From WSL, call
@@ -21,8 +26,18 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 Placeholder sounds: `python3 tools/placeholder_sounds.py`. Placeholder models and leaf mask: run Blender with `-b --factory-startup -P blender/placeholders.py`. It never
 overwrites a file, because the user replaces placeholders with finished models.
 
-## Rules
-- Build only what the demo scene uses. No editor, no backend abstraction, no custom physics.
+## Engine rules
+- A new game starts from the template and never needs a change in the engine.
+- Every engine feature is used by a sample now. Don't build for imagined games.
+- Engine code never names game things: no lantern, creature, glade or liquid in the engine crate.
+- Games use the engine's public API, not wgpu or Rapier. A workaround in a sample is an engine gap: report it.
+- Features are plugins a game switches on. Each game chooses its own look.
+- Gameplay values live in components and scene files. Settings and saved games are separate files.
+- Prefabs are patches: a scene lists only what differs. `Ready` fires once an object and all its children have loaded.
+- No editor (Blender is it), scripting language, second graphics backend, custom physics or networking.
+- Fixed 60 Hz update with interpolated rendering. Explain the maths of each milestone briefly.
+
+## Glade and rendering
 - wgpu stays at 30 (egui-wgpu needs it), kira at exactly 0.12.5 (0.12.6 uses glam 0.34).
 - wgpu clip space is DirectX-style: use `glam::camera::rh::proj::directx`. Depth is reversed
   (near 1, far 0): clear to 0, compare with `Greater`.
@@ -53,6 +68,9 @@ overwrites a file, because the user replaces placeholders with finished models.
 - 1 unit = one creature length, +Y up, right-handed.
 
 ## Finishing a milestone
-fmt, clippy and tests pass, no wgpu errors, screenshot opened and compared with the reference
-(3 biggest gaps listed), GPU time per pass from milestone 4 on, PLAN.md updated, commit, then stop
-for review.
+From 11 on:
+- `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass, no wgpu errors.
+- Every sample still runs, checked in a window and by screenshot.
+- GPU time per pass and CPU time per step for each sample. Each frame stays under 16.6 ms at 1080p.
+- List what the samples had to work around. Gaps to the reference only when the glade's look changed.
+- Update the plan, commit, then stop for review.

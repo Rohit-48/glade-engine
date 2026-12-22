@@ -4,7 +4,10 @@ Glade was built to match one picture. From milestone 11 on, the goal is differen
 small and medium 3D games, in Rust, that a new game can start from without editing the engine.**
 The glade stays as the first sample game and as a visual regression test.
 
-This file replaces the "what comes next" part of `PLAN.md` after milestone 10. Milestones 0 to 8 stand.
+This file replaces the "what comes next" part of `PLAN.md` after milestone 10. Milestones 0 to 9 are
+finished. Milestone 10 works for the glade, and its reusable half is milestone 10b below.
+
+**Status: design proposed, waiting for approval. No engine code has moved yet.**
 
 ## Instructions for Claude
 
@@ -18,6 +21,10 @@ Scope
 - Engine code never names game things. No lantern, creature, glade or liquid in the engine crate.
 - Game code never touches wgpu or Rapier directly in normal use. If a sample has to, the engine is
   missing something: report it.
+- Features are plugins that a game switches on: grass, foliage, glass, physics, audio, post effects.
+- Each game chooses its own look. Painterly is one option, next to a standard lit material.
+- Gameplay values live in components and scene files, not in engine constants.
+- Settings (volume, keys, quality) are stored separately from saved games.
 - Still no editor (Blender places things, RON gives them meaning), no scripting language, no second
   graphics backend, no custom physics, no networking.
 
@@ -32,8 +39,8 @@ Done means, for every milestone
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and
   `cargo test --workspace` pass, with no wgpu validation errors.
 - **Every sample still runs**, checked in a window and by screenshot.
-- GPU time per pass and CPU time per step for each sample. Each stays under 16.6 ms at 1080p on the
-  RTX 3050.
+- GPU time per pass and CPU time per step for each sample. Each frame stays under 16.6 ms at 1080p on
+  the RTX 3050.
 - Report what the samples had to work around. Those are the engine's real gaps.
 - Update this file, commit, then STOP for review.
 
@@ -47,25 +54,119 @@ Done means, for every milestone
 
 If all three run on the same unmodified engine crate, it is an engine.
 
-## Target layout
+## Proposed design (waiting for approval)
+
+### Crate layout
 
 ```
-crates/engine/     the library: app loop, input, assets, scenes, physics, audio, rendering
-samples/glade/     game code + assets
-samples/marble/
-samples/ruins/
-template/          the smallest possible game, copied to start a new one
+Cargo.toml                 workspace, one Cargo.lock
+crates/engine/
+  src/  app.rs             App builder, window, main loop, hot reload, headless mode
+        game.rs            Game, Plugin, Context, events
+        scene/             scene files, prefabs and patches, transforms, spawning
+        assets/            glTF, textures, sounds
+        input.rs  settings.rs  save.rs  ui/  animation.rs  time.rs
+        render/            frame setup, pass order, timing, materials
+        plugins/           physics, audio, post, grass, foliage, glass
+  shaders/                 built into the program; read from disk while developing, so they reload
+samples/glade/             src/, assets/, blender/
+samples/marble/  samples/ruins/
+template/                  the smallest game
+tools/                     package.ps1 (takes the name of a sample), compare.py
 ```
 
-A game implements one trait. This is the intended shape, to be settled in milestone 11:
+One engine crate with modules, not one crate per feature. Splitting later is easy, and doing it now
+would make every type public between crates.
+
+### Game, Plugin and Context
 
 ```rust
-impl Game for Marble {
-    fn start(&mut self, world: &mut World, ctx: &mut Context) { ctx.load_scene("level_1"); }
-    fn step(&mut self, world: &mut World, ctx: &mut Context) { /* 60 times a second */ }
-    fn ui(&mut self, ui: &mut Ui, world: &World) { /* score, menus */ }
+pub trait Game: 'static {
+    fn start(&mut self, world: &mut World, ctx: &mut Context);
+    fn step(&mut self, world: &mut World, ctx: &mut Context);
+    fn ui(&mut self, ui: &mut Ui, world: &World, ctx: &mut Context) {}
+}
+
+pub trait Plugin: 'static {
+    fn name(&self) -> &'static str;
+    /// Registers components, a section of the style file and, inside the engine, render passes.
+    fn setup(&mut self, setup: &mut Setup) -> Result<()>;
+    fn step(&mut self, world: &mut World, ctx: &mut Context) {}
 }
 ```
+
+- `World` is hecs. `Context` holds everything else: input, time, events, random numbers, sounds, saving,
+  `load_scene`, `spawn`, `despawn`, `quit`.
+- Order of one step: events of the last step arrive, `Game::step`, then each plugin in the order it was
+  added, then child transforms, then `Ready`. The order is fixed, so there is no scheduler.
+- `load_scene`, `spawn` and `despawn` take effect at the end of the step, never in the middle of a query.
+- A plugin may add render passes only from inside the engine crate. So wgpu never appears in the public
+  API, and the price is that a game can't bring its own pass. It can bring its own WGSL material (14).
+- `DefaultPlugins` is physics, audio and post effects. Grass, foliage and glass are added by name.
+- Each plugin owns its style section, sliders, uniform buffer and timed passes. A style section for a
+  plugin that is switched off is an error that names the plugin.
+- Physics follows the world: a body appears with its component and goes away with it, so a forgotten
+  handle can't leak.
+
+### Prefabs are patches
+
+```ron
+prefabs: {
+    "door": (model: "door.glb", components: { "door": (speed: 2.0), "body": (kind: Moving) }),
+    // Starts from another prefab and changes one field.
+    "red_door": (from: "door", components: { "door": (key: Some("red")) }),
+},
+objects: {
+    // One object from the Blender layout, by its name there.
+    "door.003": { "door": (speed: 0.5) },
+},
+```
+
+Values are found in this order: object, prefab, the prefab it starts from, the component's `Default`.
+Fields merge one level deep, and a list is replaced as a whole. Tried with the pinned ron 0.12.3: its
+`Value` type forgets enum names, so patches keep each field as raw text (`RawValue`) instead. That
+works for enums, and errors still name the wrong field.
+
+### The smallest game
+
+This compiles against empty versions of the types above.
+
+```rust
+use engine::prelude::*;
+
+struct MyGame;
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Spin {
+    speed: f32,
+}
+
+impl Game for MyGame {
+    fn start(&mut self, _: &mut World, ctx: &mut Context) {
+        ctx.load_scene("start");
+    }
+
+    fn step(&mut self, world: &mut World, ctx: &mut Context) {
+        for (place, spin) in world.query_mut::<(&mut Transform, &Spin)>() {
+            place.rotate_y(spin.speed * ctx.dt());
+        }
+    }
+}
+
+fn main() -> ExitCode {
+    App::new("My game")
+        .plugins(DefaultPlugins)
+        .component::<Spin>("spin")
+        .run(MyGame)
+}
+```
+
+### Open questions
+
+1. Do new games live in this repository or in their own?
+2. Is game code plain functions over queries, or a behaviour attached to each component?
+3. Does a saved game store chosen components by itself, or a struct that the game fills?
 
 ## What ties the code to one scene today
 
@@ -79,22 +180,41 @@ impl Game for Marble {
 | One sun, one light pool, one leaf mask | Many lights, the pool being one of them | 14 |
 | One skeleton per scene | Any number | 14 |
 | Fixed list of solid objects | Bodies that appear, move and vanish | 15 |
-| Asset path compiled into the program | Relative to the exe | 10 |
+| Path of this computer compiled in as a fallback for `cargo run` | Asked from cargo at run time | 11 |
+| `Cue`, sound names and levels in `audio.rs` and `style.ron` | Named sounds and channels that a game lists | 10b |
+| Title, colours and key help in `menu.rs` | Given by the game | 10b |
+| Position and lantern in `save.rs`, volumes in the same file | Any data of a game, settings in their own file | 10b |
 
 ## Milestones
 
-### 9. Skeletal animation - in progress, unchanged
+### 9. Skeletal animation - finished
 
-### 10. Audio, menu, save, release - unchanged, with three additions
-- Separate music, ambience and effects volumes. Repeated sounds vary in pitch.
-- The save file has a version number.
-- Settings (volume, keys, quality) live in their own file, so deleting a save does not reset them.
+### 10. Audio, menu, save, release - works for the glade
+- Finished: three volumes, varied pitch, versioned save, menu, live GPU times, Windows package.
+- Missing: settings are still in the save file, and all of it is written for the glade. That is 10b.
+
+### 10b. Audio, menus, settings and saving for any game - after 11, before 12
+It needs an engine crate to move into, so it follows the split. Milestone 11 first moves the glade's
+versions to the sample unchanged.
+- **Audio:** `ctx.play("coin", place)`. A game lists its sounds in `audio.ron`: file or variants, channel,
+  level, loop, pitch variation, distance. Channels are named there too, and each one gets a volume.
+- **Settings:** `%APPDATA%/<game>/settings.ron`, written when changed. It holds the volume of each channel now.
+  Keys join in 13 and quality in 14, when they do something. A game can add its own section.
+- **Saving:** `ctx.save("slot", ..)` and `ctx.load("slot")` for any data with a version number. A game can
+  convert old versions. Writing through a second file and setting damaged saves aside stay as they are.
+- **Menus:** the engine draws a list of entries and a settings page. The game gives title, entries and what
+  they do. Colours are a style section.
+- The glade's version 1 save is converted, which also tests converting.
+- **Check:** the template gets sound, a menu and saving without copying anything from the glade.
+  Deleting all saves keeps the volumes. The glade looks and sounds as before.
+- **Maths:** none new. Decibels and falloff were in 10.
 
 ### 11. Split engine and game
 - Workspace with `engine` and `samples/glade`. The `Game` trait, `Context`, and `template`.
 - Plugins: grass, foliage, glass, physics, audio and post effects are modules that a game switches
   on. A plugin adds its own components, passes, style values and shaders. One default set covers the
   usual needs, so the template stays short.
+- `--timings` also reports CPU time per step.
 - **Check:** the glade's screenshot is pixel-identical to before the split. A search for "lantern"
   or "liquid" in `crates/engine` finds nothing. The template opens a window in under 30 lines.
 - **Risk:** the biggest refactor of all. Move first, improve later. No new features here.
@@ -105,6 +225,8 @@ impl Game for Marble {
   the prefab's value, or the component's default.
 - A `Ready` event fires once an object and all its children have loaded and spawned, children first.
 - Parent and child transforms, spawning and despawning, events, timers, seeded random numbers.
+- **Sample:** `marble` starts here as one small plain level: coins spin, are collected and come back. The
+  glade alone would use neither spawning nor timers. The marble itself starts rolling in 15.
 - Errors name the file, the object and the field.
 - **Maths:** transform hierarchies, local and world space.
 - **Risk:** inventing a second Bevy. hecs plus plain functions called in a fixed order is enough.
@@ -122,6 +244,8 @@ impl Game for Marble {
   of the screen.
 - Culling and automatic instancing for everything, not only grass. A quality preset and a resolution
   scale.
+- **Samples:** marble gets its look (standard material, sky, following shadows). `ruins` starts here as
+  one indoor room with lamps and several characters, because nothing else needs many lights yet.
 - **Maths:** Cook-Torrance shading, light falloff, shadow cascades.
 - **Risk:** GPU time. Test 50 lights and 100 characters, and publish the numbers.
 
@@ -131,9 +255,19 @@ impl Game for Marble {
 - Debug drawing any game can call: lines, shapes and text in the 3D world. Colliders use it first.
 - **Sample:** `marble`, playable from start to finish with 3 levels.
 - **Maths:** impulses, friction and restitution, torque.
-- **Checkpoint, before 16:** compare the engine honestly with Bevy: what is missing, how long 16 to
-  20 would take, and how the marble game would look in Bevy. The user decides whether to continue,
-  or to move the grass, glass and painterly shaders to Bevy.
+
+### Checkpoint after 15: continue, or move to Bevy?
+No engine code. The result is a written comparison and the user's decision.
+- **Same test for both:** rebuild one marble level in the Bevy version that is current then, in at most one
+  day of work, using its documentation and ready-made plugins.
+- **Compare with numbers:** lines of game code, build time after a small change, GPU and CPU time per
+  frame, size of the package, and the number of times each side got stuck.
+- **Compare honestly:** what Bevy has that 16 to 20 would still have to build, what this engine does
+  better, and what depends on one person maintaining it.
+- **Choices:** continue; continue only for the painterly games; or move the grass, glass and painterly
+  shaders to Bevy and make games there.
+- **Lean towards Bevy** if marble was easier there and the painterly look is the only thing this engine
+  does better. Time already spent here is not an argument.
 
 ### 16. Game UI and levels
 - Text, images, buttons, bars, focus with a gamepad, scaling with the window. Separate from the egui
@@ -166,7 +300,7 @@ impl Game for Marble {
 
 ## Borrowed from Bevy, and not
 
-- Borrowed: plugins (11), scenes as patches and the ready event (12), separate settings (10), culling
+- Borrowed: plugins (11), scenes as patches and the ready event (12), separate settings (10b), culling
   by pose (14), debug drawing (15), overlay and move handle (20).
 - Not borrowed: its own ECS and parallel scheduler (hecs and a fixed order are enough), path tracing,
   DLSS and mesh shaders, WESL shaders, a home-made UI framework.
@@ -175,22 +309,20 @@ impl Game for Marble {
 
 ## Order and stopping points
 
+- The order is 11, 10b, 12, 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.
 - 17 to 20 can change order to suit the game you want to make.
 - **Risk to the whole plan:** building engine for ever. If a milestone gives no sample something new
   to play or see, cut it.
 
-## Prompt for the main session
+## Prompt for the next session
 
-After milestone 10 is reviewed, run `/clear` and paste:
+After the design is approved, run `/clear` and paste:
 
 ```text
-Read CLAUDE.md, PLAN.md and docs/ENGINE_PLAN.md. The project is now a reusable engine for small and
-medium 3D games, not one scene. Follow the instructions in ENGINE_PLAN.md where they differ from
-PLAN.md. First update CLAUDE.md and PLAN.md to match. Then show me the proposed Game trait and crate
-layout, and wait for my approval before moving any code. After that do milestone 11 only, and stop
-for review.
+Read CLAUDE.md, PLAN.md and docs/ENGINE_PLAN.md. The design in ENGINE_PLAN.md is approved.
+Do milestone 11 only, and stop for review.
 ```
 
 For each later one: `Read docs/ENGINE_PLAN.md and do the next milestone.`

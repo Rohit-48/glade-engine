@@ -1,9 +1,31 @@
-# Glade: plan
+# Glade: plan and history
 
-A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
-warm light, and a glass lantern it can wake up. "Glade" is a working name.
+**The goal changed on 22 Dec 2026.** This is now a reusable 3D engine in Rust for many small and medium
+games, and the glade is its first sample. `docs/ENGINE_PLAN.md` holds the rules, the design and
+milestones 11 to 20, and it wins where the two files disagree. This file holds milestones 0 to 10, the
+facts behind them, the glade's look and its assets, and the log.
 
-**Status: milestone 10 done, waiting for review. Next: milestone 11, see `docs/ENGINE_PLAN.md`.**
+"Glade" is a working name: a small creature in a dark forest glade, a pool of warm light, and a glass
+lantern it can wake up.
+
+**Status: milestones 0 to 9 are finished. 10 works for the glade but is not reusable yet. The engine
+design is waiting for approval, then comes milestone 11.**
+
+| Milestone | State | Commit |
+|---|---|---|
+| 0 Window | finished | `bfa8de5` |
+| 1 Cube, screenshot mode | finished | `5af0a1e` |
+| 2 Models, scenes, hot reload | finished | `fea3a61` |
+| 3 Light, shadow, fog | finished | `31a17d2` |
+| 4 Terrain, moss, grass | finished | `8303cad` |
+| 5 Flowers, leaves | finished | `b4e7571` |
+| 6 Post effects | finished | `d294298` |
+| 7 Glass, liquid, glow | finished | `4f11468` |
+| 8 Physics, character, camera | finished | `7e02564` |
+| 9 Skeletal animation | finished | `8e8b893` |
+| 10 Audio, menu, save, package | works for the glade; settings share a file with the save, nothing is reusable (10b) | `dcb783a` |
+
+All of it is one crate, written for one scene. The models, textures and sounds are still placeholders.
 
 ## 1. Decisions
 
@@ -74,7 +96,9 @@ Your machine:
 - VS Build Tools and the Windows SDK are installed. Rust 1.100.1 was installed for milestone 0.
 - C: has 48 GB free. Rust build folders can grow to many GB, so I will watch the size.
 
-## 3. Architecture
+## 3. Architecture of the glade today
+
+Milestone 11 replaces this. See the design in `docs/ENGINE_PLAN.md`.
 
 One Cargo package: a library (the engine) and a binary (the demo).
 
@@ -284,7 +308,7 @@ a number and a blue hose. Avoid all of those.
 | Laptop power limits skew timings | Warm up, use the median, note plugged in or on battery. |
 | Final art arrives late | Placeholders keep the code moving. The look is re-checked when a model lands. |
 | The style drifts toward generic 3D | Compare every milestone with the reference. Style values stay live-editable. |
-| Scope creep | If the demo doesn't use it, it isn't built. |
+| Scope creep | If no sample uses it now, it isn't built. |
 
 ## 9. Style targets, from `docs/reference.png`
 
@@ -548,3 +572,6 @@ What makes the look, most important first:
     did not wake after E. It worked in the six runs after that, and I found no cause in the code.
   - Screenshot: `docs/shots/m10.png`, pixel for pixel the same as milestone 9, so the brightness and the
     three biggest gaps to the reference are unchanged.
+- 22 Dec 2026: **New goal: a reusable engine.** Rules, plan and proposed design are in
+  `docs/ENGINE_PLAN.md`. No engine code was written for it. Two assumptions were tried in a throwaway crate:
+  prefab patches work with ron's `RawValue` but not with its `Value`, and the smallest game compiles in 28 lines.
