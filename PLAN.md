@@ -3,7 +3,7 @@
 A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
 warm light, and a glass lantern it can wake up. "Glade" is a working name.
 
-**Status: milestone 0 done, waiting for review. Next: milestone 1.**
+**Status: milestone 1 done, waiting for review. Next: milestone 2.**
 
 ## 1. Decisions
 
@@ -62,7 +62,10 @@ wgpu 30 details that older tutorials get wrong:
 - `push_error_scope` returns a guard, and you call `.pop()` on the guard.
 - Getting the next surface texture returns a `CurrentSurfaceTexture` enum, with cases such as
   `Suboptimal`, `Timeout` and `Occluded`.
-- `bind_group_layouts` takes `Option`s, and `enumerate_adapters` is async.
+- `bind_group_layouts` and vertex `buffers` take `Option`s, and `enumerate_adapters` is async.
+
+glam 0.33.1 moved the camera functions: use `glam::camera::rh`, with the `directx` projections,
+because wgpu clip space follows that convention on every backend.
 
 Your machine:
 - RTX 3050 6 GB Laptop, 95 W limit. **The Intel GPU drives the 1920x1080 120 Hz display**, so we
@@ -141,9 +144,9 @@ glade/
     lib.rs  main.rs        engine library / demo entry and CLI
     app.rs                 window, event loop, fixed timestep
     headless.rs            screenshot and timing mode
-    input.rs  camera.rs  style.rs  scene.rs  reload.rs
+    input.rs  camera.rs  time.rs  sim.rs  style.rs  scene.rs  reload.rs
     assets/                gltf.rs, texture.rs, mesh.rs
-    render/                mod.rs (pass order), gpu.rs, shader.rs, timing.rs,
+    render/                mod.rs (pass order), window.rs, gpu.rs, shader.rs, mesh.rs, timing.rs,
                            shadow.rs, opaque.rs, grass.rs, foliage.rs, glass.rs, post.rs, ui.rs
     game/                  physics.rs, character.rs, interact.rs, anim.rs, audio.rs, save.rs, menu.rs
   assets/
@@ -318,3 +321,13 @@ What makes the look, most important first:
     exit code.
   - Screenshot `docs/shots/m00.png` is exactly `#011a1a`, the reference's darkest background.
   - Biggest gaps to the reference: no geometry, no light, no depth or blur. All expected here.
+- 22 Dec 2026: **Milestone 1 done.**
+  - Checked: fmt, clippy, 17 tests. Two of them render real frames: frame 120 is pixel-identical
+    across two runs, and the background survives as exactly `#011a1a`. In the window, W moves the
+    camera, and resize, minimise and close work with no wgpu errors. A broken shader is reported
+    with its line number. Mouse look has only been tested through its maths, not by hand.
+  - Screenshot: `docs/shots/m01.png`.
+  - Biggest gaps to the reference: no lighting, so faces of the cube look equally bright; no real
+    shapes, only test objects; hard jagged edges, with no blur or smoothing (4x MSAA comes with the
+    grass in milestone 4).
+  - Left for later: textures have no mipmaps until milestone 2.

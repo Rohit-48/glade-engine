@@ -1,125 +1,94 @@
-//! Owns the window surface and runs the render passes in order.
+//! Runs the render passes in order. `window.rs` and `headless.rs` decide where the result goes.
 
 mod gpu;
+mod mesh;
+mod opaque;
+mod shader;
+mod window;
 
-use std::sync::Arc;
+use anyhow::Result;
 
-use anyhow::{Context, Result};
-use wgpu::CurrentSurfaceTexture as Frame;
-use winit::{dpi::PhysicalSize, window::Window};
-
-use crate::style::Style;
+use crate::{sim::Snapshot, style::Style};
 use gpu::Gpu;
+use opaque::OpaquePass;
+
+pub use gpu::create_instance;
+pub use window::WindowRenderer;
+
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 pub struct Renderer {
-    window: Arc<Window>,
-    gpu: Gpu,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
+    pub gpu: Gpu,
+    opaque: OpaquePass,
+    depth: Option<Depth>,
+}
+
+struct Depth {
+    size: (u32, u32),
+    view: wgpu::TextureView,
 }
 
 impl Renderer {
-    pub fn new(window: Arc<Window>) -> Result<Self> {
-        let instance = gpu::create_instance();
-        let surface = instance.create_surface(window.clone())?;
-        let gpu = pollster::block_on(Gpu::new(instance, Some(&surface)))?;
-
-        let size = window.inner_size();
-        let mut config = surface
-            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
-            .context("the GPU cannot draw to this window")?;
-        // With an sRGB surface the GPU encodes our linear colours when it writes them. Milestone 6
-        // replaces this with a composite pass that does the encoding itself.
-        config.format = surface
-            .get_capabilities(&gpu.adapter)
-            .formats
-            .into_iter()
-            .find(|format| format.is_srgb())
-            .context("the window has no sRGB format")?;
-        config.present_mode = wgpu::PresentMode::AutoVsync;
-        surface.configure(&gpu.device, &config);
-        log::info!(
-            "surface: {}x{} {:?}",
-            config.width,
-            config.height,
-            config.format
-        );
-
+    pub fn new(
+        instance: wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+        output_format: wgpu::TextureFormat,
+    ) -> Result<Self> {
+        let gpu = pollster::block_on(Gpu::new(instance, surface))?;
+        let opaque = OpaquePass::new(&gpu, output_format)?;
         Ok(Self {
-            window,
             gpu,
-            surface,
-            config,
+            opaque,
+            depth: None,
         })
     }
 
-    pub fn resize(&mut self, size: PhysicalSize<u32>) {
-        // A minimised window reports 0x0, which is not a valid surface size.
-        if size.width == 0 || size.height == 0 {
-            return;
-        }
-        self.config.width = size.width;
-        self.config.height = size.height;
-        self.surface.configure(&self.gpu.device, &self.config);
-    }
-
-    pub fn render(&mut self, style: &Style) -> Result<()> {
-        let (frame, reconfigure) = match self.surface.get_current_texture() {
-            Frame::Success(frame) => (frame, false),
-            Frame::Suboptimal(frame) => (frame, true),
-            // Nothing to draw to right now. The next frame tries again.
-            Frame::Timeout | Frame::Occluded => return Ok(()),
-            Frame::Outdated => {
-                self.surface.configure(&self.gpu.device, &self.config);
-                return Ok(());
-            }
-            Frame::Lost => {
-                log::warn!("window surface lost, recreating it");
-                self.surface = self.gpu.instance.create_surface(self.window.clone())?;
-                self.surface.configure(&self.gpu.device, &self.config);
-                return Ok(());
-            }
-            // Already reported by the error handler in gpu.rs.
-            Frame::Validation => return Ok(()),
+    /// Records every pass needed to draw one frame into `target`.
+    pub fn draw(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        style: &Style,
+        snapshot: &Snapshot,
+    ) {
+        let depth = match self.depth.take() {
+            Some(depth) if depth.size == size => depth,
+            _ => Depth::new(&self.gpu.device, size),
         };
-
-        let view = frame.texture.create_view(&Default::default());
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        clear_pass(&mut encoder, &view, style);
-        self.gpu.queue.submit([encoder.finish()]);
-
-        self.window.pre_present_notify();
-        self.gpu.queue.present(frame);
-        if reconfigure {
-            self.surface.configure(&self.gpu.device, &self.config);
-        }
-        Ok(())
-    }
-
-    /// How many wgpu errors have been logged since start.
-    pub fn error_count(&self) -> usize {
-        self.gpu.error_count()
+        let aspect = size.0 as f32 / size.1 as f32;
+        self.opaque.draw(
+            &self.gpu.queue,
+            encoder,
+            target,
+            &depth.view,
+            aspect,
+            style,
+            snapshot,
+        );
+        self.depth = Some(depth);
     }
 }
 
-fn clear_pass(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, style: &Style) {
-    let background = wgpu::Color {
-        r: style.background.r.into(),
-        g: style.background.g.into(),
-        b: style.background.b.into(),
-        a: 1.0,
-    };
-    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("clear"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: target,
-            depth_slice: None,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(background),
-                store: wgpu::StoreOp::Store,
+impl Depth {
+    fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
             },
-        })],
-        ..Default::default()
-    });
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        Self {
+            size,
+            view: texture.create_view(&Default::default()),
+        }
+    }
 }

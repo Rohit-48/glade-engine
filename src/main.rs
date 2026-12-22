@@ -1,4 +1,61 @@
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode};
+
+use anyhow::{Context, Result, bail, ensure};
+use glade::{asset_path, headless, style::Style};
+
+const USAGE: &str = "usage: glade [--scene demo] [--shot out.png [--frame 120]]";
+const SHOT_SIZE: (u32, u32) = (1920, 1080);
+
+#[derive(Debug, PartialEq)]
+struct Args {
+    scene: String,
+    frame: u32,
+    /// When set, render one picture here instead of opening a window.
+    shot: Option<PathBuf>,
+}
+
+fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
+    let mut parsed = Args {
+        scene: "demo".into(),
+        frame: 120,
+        shot: None,
+    };
+    let mut frame_given = false;
+    let mut args = args.into_iter();
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--scene" => parsed.scene = value()?,
+            "--frame" => {
+                parsed.frame = value()?.parse().context("--frame needs a whole number")?;
+                frame_given = true;
+            }
+            "--shot" => parsed.shot = Some(value()?.into()),
+            _ => bail!("unknown option {flag}\n{USAGE}"),
+        }
+    }
+    ensure!(
+        parsed.shot.is_some() || !frame_given,
+        "--frame only works together with --shot"
+    );
+    // Scene files arrive in milestone 2.
+    ensure!(parsed.scene == "demo", "unknown scene {}", parsed.scene);
+    Ok(parsed)
+}
+
+fn run() -> Result<()> {
+    let args = parse_args(std::env::args().skip(1))?;
+    let Some(path) = args.shot else {
+        return glade::app::run();
+    };
+    let style = Style::load(&asset_path("style.ron"))?;
+    let (width, height) = SHOT_SIZE;
+    headless::render(&style, args.frame, width, height)?
+        .save(&path)
+        .with_context(|| format!("could not write {}", path.display()))?;
+    log::info!("wrote frame {} to {}", args.frame, path.display());
+    Ok(())
+}
 
 fn main() -> ExitCode {
     // RUST_LOG overrides this. wgpu's own info messages are too chatty for normal use.
@@ -7,11 +64,41 @@ fn main() -> ExitCode {
     )
     .init();
 
-    match glade::app::run() {
+    match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             log::error!("{error:#}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Args> {
+        parse_args(line.split_whitespace().map(String::from))
+    }
+
+    #[test]
+    fn screenshot_command_parses() {
+        let args = parse("--scene demo --frame 7 --shot out.png").unwrap();
+        assert_eq!(args.frame, 7);
+        assert_eq!(args.shot, Some("out.png".into()));
+        assert_eq!(parse("").unwrap().shot, None);
+    }
+
+    #[test]
+    fn mistakes_are_reported() {
+        for line in [
+            "--shot",
+            "--frame x --shot a.png",
+            "--frame 5",
+            "--nope",
+            "--scene x",
+        ] {
+            assert!(parse(line).is_err(), "{line}");
         }
     }
 }

@@ -1,27 +1,33 @@
 //! Window and event loop.
 
-use std::{path::Path, sync::Arc};
+use std::{sync::Arc, time::Instant};
 
 use anyhow::{Result, bail};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::WindowEvent,
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{Window, WindowId},
 };
 
-use crate::{render::Renderer, style::Style};
+use crate::{
+    asset_path, input::Input, render::WindowRenderer, sim::Sim, style::Style, time::FixedStep,
+};
 
 /// Opens the window and runs until it is closed. Fails if anything went wrong on the way,
 /// including wgpu errors that did not stop the program.
 pub fn run() -> Result<()> {
-    let style = Style::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/style.ron"))?;
+    let style = Style::load(&asset_path("style.ron"))?;
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let mut app = App {
         style,
+        sim: Sim::default(),
+        input: Input::default(),
+        clock: FixedStep::default(),
+        last_frame: Instant::now(),
         renderer: None,
         window: None,
         failure: None,
@@ -41,8 +47,12 @@ pub fn run() -> Result<()> {
 
 struct App {
     style: Style,
+    sim: Sim,
+    input: Input,
+    clock: FixedStep,
+    last_frame: Instant,
     // Both are None until the event loop starts, because winit only allows windows after that.
-    renderer: Option<Renderer>,
+    renderer: Option<WindowRenderer>,
     window: Option<Arc<Window>>,
     failure: Option<anyhow::Error>,
 }
@@ -53,7 +63,9 @@ impl App {
             .with_title("Glade")
             .with_inner_size(LogicalSize::new(1280, 720));
         let window = Arc::new(event_loop.create_window(attributes)?);
-        self.renderer = Some(Renderer::new(window.clone())?);
+        self.renderer = Some(WindowRenderer::new(window.clone())?);
+        // Loading does not count as simulated time.
+        self.last_frame = Instant::now();
         window.request_redraw();
         self.window = Some(window);
         Ok(())
@@ -90,10 +102,30 @@ impl ApplicationHandler for App {
                 if window.is_minimized() != Some(true) {
                     window.request_redraw();
                 }
-                let result = renderer.render(&self.style);
+                let now = Instant::now();
+                let elapsed = now - self.last_frame;
+                self.last_frame = now;
+                for _ in 0..self.clock.advance(elapsed.as_secs_f64()) {
+                    self.sim.step(&mut self.input);
+                }
+                let result = renderer.render(&self.style, &self.sim.snapshot(self.clock.alpha()));
                 self.stop_on_error(event_loop, result);
             }
+            WindowEvent::KeyboardInput { event, .. } => self.input.key(&event),
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Right,
+                ..
+            } => self.input.looking = state == ElementState::Pressed,
+            WindowEvent::Focused(false) => self.input.clear(),
             _ => {}
+        }
+    }
+
+    // Raw motion keeps arriving when the pointer reaches the edge of the screen.
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if let DeviceEvent::MouseMotion { delta } = event {
+            self.input.mouse_motion(delta);
         }
     }
 }

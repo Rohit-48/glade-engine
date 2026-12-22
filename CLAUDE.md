@@ -7,7 +7,8 @@ Small Rust 3D engine plus one demo scene. PLAN.md holds the design, milestones a
 The project lives at `C:\dev\glade` and builds with the Windows toolchain. From WSL, call
 `/mnt/c/Users/Rohit/.cargo/bin/cargo.exe` with the repo as the working directory.
 
-- `cargo run`
+- `cargo run` (WASD, Q/E and right mouse drag to fly)
+- `cargo run -- --scene demo --frame 120 --shot out.png`
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
 - `cargo test`
@@ -15,6 +16,8 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 ## Rules
 - Build only what the demo scene uses. No editor, no backend abstraction, no custom physics.
 - wgpu stays at 30 (egui-wgpu needs it), kira at exactly 0.12.5 (0.12.6 uses glam 0.34).
+- wgpu clip space is DirectX-style: use `glam::camera::rh::proj::directx`. Depth is reversed
+  (near 1, far 0): clear to 0, compare with `Greater`.
 - Read the pinned crate's source or docs.rs before using an API. Do not trust memory.
 - Style values live in `assets/style.ron`, never in code. Hex colours convert to linear on load.
 - Lighting is linear HDR. Tonemap once, at the end.

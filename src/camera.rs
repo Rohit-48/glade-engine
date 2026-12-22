@@ -1,0 +1,117 @@
+//! Camera maths and the development fly camera.
+
+use glam::{
+    Mat4, Vec3,
+    camera::rh::{proj::directx, view},
+};
+use winit::keyboard::KeyCode;
+
+use crate::{input::Input, time::STEP};
+
+/// Anything closer than this is cut off.
+const NEAR: f32 = 0.05;
+const FLY_SPEED: f32 = 3.0;
+/// Radians turned per pixel of mouse movement.
+const LOOK_SPEED: f32 = 0.003;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub position: Vec3,
+    /// Turn around the up axis in radians. 0 looks along -Z, positive turns left.
+    pub yaw: f32,
+    /// Look up or down in radians.
+    pub pitch: f32,
+    /// Vertical field of view in radians.
+    pub fov_y: f32,
+}
+
+impl Camera {
+    pub fn forward(&self) -> Vec3 {
+        let (yaw_sin, yaw_cos) = self.yaw.sin_cos();
+        let (pitch_sin, pitch_cos) = self.pitch.sin_cos();
+        Vec3::new(-yaw_sin * pitch_cos, pitch_sin, -yaw_cos * pitch_cos)
+    }
+
+    /// World space to clip space. wgpu uses DirectX-style clip space on every backend: y points
+    /// up and depth runs from 0 to 1. Depth is reversed, so the near plane is 1 and infinity is 0.
+    pub fn view_proj(&self, aspect: f32) -> Mat4 {
+        let view = view::look_to_mat4(self.position, self.forward(), Vec3::Y);
+        directx::perspective_infinite_reverse(self.fov_y, aspect, NEAR) * view
+    }
+
+    /// Blends two camera states. Angles are never wrapped, so a plain blend is correct.
+    pub fn lerp(&self, next: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            position: self.position.lerp(next.position, t),
+            yaw: mix(self.yaw, next.yaw),
+            pitch: mix(self.pitch, next.pitch),
+            fov_y: mix(self.fov_y, next.fov_y),
+        }
+    }
+
+    /// One step of free flight: WASD to move, Q and E for down and up, right mouse drag to look.
+    pub fn fly(&mut self, input: &mut Input) {
+        let look = input.take_look() * LOOK_SPEED;
+        self.yaw -= look.x;
+        // Straight up or down would make "right" undefined.
+        self.pitch = (self.pitch - look.y).clamp(-1.5, 1.5);
+
+        let forward = self.forward();
+        let right = forward.cross(Vec3::Y).normalize();
+        let movement = forward * input.axis(KeyCode::KeyS, KeyCode::KeyW)
+            + right * input.axis(KeyCode::KeyA, KeyCode::KeyD)
+            + Vec3::Y * input.axis(KeyCode::KeyQ, KeyCode::KeyE);
+        // Normalised, so moving diagonally is not faster.
+        self.position += movement.normalize_or_zero() * FLY_SPEED * STEP;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAMERA: Camera = Camera {
+        position: Vec3::new(1.0, 2.0, 3.0),
+        yaw: 0.0,
+        pitch: 0.0,
+        fov_y: 1.0,
+    };
+
+    fn project(camera: &Camera, point: Vec3) -> Vec3 {
+        camera.view_proj(1.5).project_point3(point)
+    }
+
+    #[test]
+    fn depth_is_reversed() {
+        let at = |distance: f32| project(&CAMERA, CAMERA.position - Vec3::Z * distance).z;
+        assert!((at(NEAR) - 1.0).abs() < 1e-5);
+        assert!(at(1.0) > at(2.0));
+        assert!(at(1e6) > 0.0 && at(1e6) < 1e-6);
+    }
+
+    #[test]
+    fn screen_axes_point_right_and_up() {
+        let ahead = CAMERA.position - Vec3::Z * 5.0;
+        assert!(project(&CAMERA, ahead).truncate().length() < 1e-5);
+        assert!(project(&CAMERA, ahead + Vec3::X).x > 0.0);
+        assert!(project(&CAMERA, ahead + Vec3::Y).y > 0.0);
+    }
+
+    #[test]
+    fn field_of_view_reaches_the_screen_edge() {
+        let up = (CAMERA.fov_y / 2.0).tan();
+        let edge = project(&CAMERA, CAMERA.position + Vec3::new(0.0, up, -1.0));
+        assert!((edge.y - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn positive_yaw_turns_left_and_positive_pitch_looks_up() {
+        assert!(Camera { yaw: 0.1, ..CAMERA }.forward().x < 0.0);
+        let up = Camera {
+            pitch: 0.1,
+            ..CAMERA
+        };
+        assert!(up.forward().y > 0.0);
+    }
+}
