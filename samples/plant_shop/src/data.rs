@@ -140,6 +140,8 @@ pub struct Rules {
     pub wrong_light: f32,
     pub express: f32,
     pub first_customer: f32,
+    pub first_wish: String,
+    pub first_patience: f32,
     pub customer_every: (f32, f32),
     pub rush: f32,
     pub looks_around: (f32, f32),

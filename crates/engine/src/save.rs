@@ -1,6 +1,7 @@
 //! Saved games. A saved game is a list of differences from a scene file: for each object, the
-//! fields of saved components that no longer have the value they started with. Everything else
-//! still comes from the scene file, so improving a scene also improves games that are under way.
+//! fields of saved components that no longer have the value they started with, and which objects were
+//! added or removed. Everything else still comes from the scene file, so improving a scene also improves
+//! games that are under way.
 
 use std::{
     collections::BTreeMap,
@@ -17,6 +18,7 @@ use crate::{
     game::Component,
     ron_fields::{Fields, parse},
     settings::Settings,
+    transform::Transform,
 };
 
 /// Reads the text of an older saved game, see `App::save_version`.
@@ -32,6 +34,19 @@ pub struct SavedGame {
     scene: String,
     /// By name of the object in the layout, then by name of the component.
     objects: BTreeMap<String, Components>,
+    pub(crate) added: Vec<Added>,
+    /// Names of objects in the layout that are gone.
+    pub(crate) removed: Vec<String>,
+}
+
+/// An object that is not in the layout.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Added {
+    pub prefab: String,
+    pub place: Transform,
+    /// What is different from the prefab.
+    pub components: Components,
 }
 
 impl SavedGame {
@@ -75,9 +90,24 @@ impl SavedGame {
             _version: u32,
             scene: String,
             objects: BTreeMap<String, Components>,
+            #[serde(default)]
+            added: Vec<Added>,
+            #[serde(default)]
+            removed: Vec<String>,
         }
-        let File { scene, objects, .. } = parse(text)?;
-        Ok(Self { scene, objects })
+        let File {
+            scene,
+            objects,
+            added,
+            removed,
+            ..
+        } = parse(text)?;
+        Ok(Self {
+            scene,
+            objects,
+            added,
+            removed,
+        })
     }
 
     fn to_text(&self, version: u32) -> Result<String> {
@@ -86,15 +116,35 @@ impl SavedGame {
             ron::to_string(&self.scene)?
         );
         for (object, components) in &self.objects {
-            text += &format!("        {}: {{\n", ron::to_string(object)?);
-            for (component, fields) in components {
-                let name = ron::to_string(component)?;
-                text += &format!("            {name}: {},\n", fields.get_ron());
-            }
-            text += "        },\n";
+            let (object, components) = (ron::to_string(object)?, list(components)?);
+            text += &format!("        {object}: {components},\n");
         }
-        Ok(text + "    },\n)\n")
+        text += "    },\n";
+        if !self.added.is_empty() {
+            text += "    added: [\n";
+            for added in &self.added {
+                let prefab = ron::to_string(&added.prefab)?;
+                let (place, components) = (ron::to_string(&added.place)?, list(&added.components)?);
+                text += &format!(
+                    "        (prefab: {prefab}, place: {place}, components: {components}),\n"
+                );
+            }
+            text += "    ],\n";
+        }
+        if !self.removed.is_empty() {
+            text += &format!("    removed: {},\n", ron::to_string(&self.removed)?);
+        }
+        Ok(text + ")\n")
     }
+}
+
+fn list(components: &Components) -> Result<String> {
+    let mut text = "{\n".to_owned();
+    for (component, fields) in components {
+        let name = ron::to_string(component)?;
+        text += &format!("            {name}: {},\n", fields.get_ron());
+    }
+    Ok(text + "        }")
 }
 
 /// What the engine can do with a component that is marked as saved.
@@ -132,6 +182,13 @@ impl SavedKind {
 pub(crate) struct SavedKinds(pub BTreeMap<&'static str, SavedKind>);
 
 impl SavedKinds {
+    /// Whether an object that is not in the layout belongs into a saved game. Its place alone is no
+    /// reason: nearly everything has one.
+    pub fn worth_saving(&self, world: &World, entity: Entity) -> bool {
+        let mut kinds = self.0.values().filter(|kind| kind.name != "transform");
+        kinds.any(|kind| (kind.read)(world, entity).is_some())
+    }
+
     /// What is different between an object as it is and as it started.
     pub fn difference(
         &self,
@@ -274,6 +331,11 @@ impl SaveFiles {
                 .apply(patch, &mut EntityBuilder::new())
                 .with_context(|| format!("object {object}"))?;
         }
+        for added in &game.added {
+            self.kinds
+                .apply(&added.components, &mut EntityBuilder::new())
+                .with_context(|| format!("added {}", added.prefab))?;
+        }
         Ok(())
     }
 }
@@ -355,6 +417,20 @@ mod tests {
         let mut game = SavedGame::new("a \"b\"");
         game.set("door.001", "door", &door(0.1)).unwrap();
         game.set("me", "coins", &Coins(3)).unwrap();
+        let text = game.to_text(4).unwrap();
+        assert!(!text.contains("added") && !text.contains("removed"));
+        assert_eq!(SavedGame::from_text(&text).unwrap(), game);
+
+        let mut chest = SavedGame::default();
+        chest.set("", "coins", &Coins(7)).unwrap();
+        for components in [Components::new(), chest.objects.remove("").unwrap()] {
+            game.added.push(Added {
+                prefab: "chest".into(),
+                place: Transform::at(Vec3::new(0.1, 0.0, -2.5e-7)),
+                components,
+            });
+        }
+        game.removed.push("door.002".into());
         let text = game.to_text(4).unwrap();
         assert_eq!(SavedGame::from_text(&text).unwrap(), game);
     }

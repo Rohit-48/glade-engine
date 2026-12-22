@@ -47,6 +47,10 @@
 
     // Seconds until the first customer comes, and between two of them (at least, at most).
     first_customer: 5.0,
+    // Whoever comes first on the first day wants the plant that is ready, pays the usual
+    // price, and waits long enough for the tutorial.
+    first_wish: "star_cactus",
+    first_patience: 240.0,
     customer_every: (18.0, 30.0),
     // With 5 stars, the time between them is only this share.
     rush: 0.55,

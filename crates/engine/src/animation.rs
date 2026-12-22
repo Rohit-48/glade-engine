@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use glam::{Mat4, Quat, Vec3};
 use gltf::animation::{Interpolation, util::ReadOutputs};
 
-use crate::transform::Blend;
+use crate::{time::approach, transform::Blend};
 
 /// Vertices store the number of a joint in one byte.
 const MAX_JOINTS: usize = 256;
@@ -259,6 +259,73 @@ impl Skeleton {
     }
 }
 
+/// Plays the clips of a skeleton and lets one flow into the next.
+#[derive(Debug, Clone)]
+pub struct ClipPlayer {
+    /// How quickly a new clip takes over, see `time::approach`.
+    pub agility: f32,
+    clip: String,
+    /// Seconds since the clip has started. It counts on when a clip repeats.
+    time: f32,
+    before: f32,
+    duration: f32,
+}
+
+impl Default for ClipPlayer {
+    fn default() -> Self {
+        Self {
+            agility: 12.0,
+            clip: String::new(),
+            time: 0.0,
+            before: 0.0,
+            duration: 1.0,
+        }
+    }
+}
+
+impl ClipPlayer {
+    /// Starts another clip. One that is already playing goes on.
+    pub fn play(&mut self, clip: &str) {
+        if self.clip != clip {
+            self.time = 0.0;
+            self.vary(clip);
+        }
+    }
+
+    /// Changes to a variant of the same movement without missing a beat, for example from walking to
+    /// walking with something in the hands.
+    pub fn vary(&mut self, clip: &str) {
+        if self.clip != clip {
+            clip.clone_into(&mut self.clip);
+        }
+    }
+
+    /// What is playing.
+    pub fn clip(&self) -> &str {
+        &self.clip
+    }
+
+    /// Goes on by some seconds, and moves the pose towards the clip. Each step covers the same share of
+    /// what is left, so any pose flows into any clip, also in the middle of another change. A model
+    /// without this clip stands still.
+    pub fn step(&mut self, seconds: f32, skeleton: &Skeleton, pose: &mut Pose) {
+        let Ok(clip) = skeleton.clip(&self.clip) else {
+            return;
+        };
+        self.duration = skeleton.duration(clip);
+        (self.before, self.time) = (self.time, self.time + seconds);
+        let wanted = skeleton.sample(clip, self.time % self.duration);
+        *pose = pose.blend(&wanted, approach(self.agility));
+    }
+
+    /// Whether the last step went past this share of the clip, for a sound or anything else that belongs
+    /// to one moment of it. 0 is the start and 1 the end.
+    pub fn passed(&self, share: f32) -> bool {
+        let rounds = |time: f32| (time / self.duration - share).floor();
+        rounds(self.time) > rounds(self.before)
+    }
+}
+
 impl Clip {
     fn read(
         animation: &gltf::Animation<'_>,
@@ -397,6 +464,43 @@ mod tests {
         let halfway = skeleton.rest().blend(&bent, 0.5);
         let tip = skeleton.matrices(&halfway)[1].transform_point3(Vec3::Y * 3.0);
         assert!((tip.y - 2.0 - 0.5f32.sqrt()).abs() < 1e-4, "{tip}");
+    }
+
+    #[test]
+    fn clips_flow_into_each_other_and_report_moments() {
+        let mut skeleton = arm();
+        let mut still = skeleton.clips[0].clone();
+        still.name = "still".into();
+        still.channels.clear();
+        skeleton.clips.push(still);
+        let mut pose = skeleton.rest();
+        let mut player = ClipPlayer::default();
+        player.play("bend");
+        let mut heard = Vec::new();
+        for step in 1..=300 {
+            let before = pose.clone();
+            player.step(1.0 / 60.0, &skeleton, &mut pose);
+            let turned = before.0[1].rotation.angle_between(pose.0[1].rotation);
+            // Even when the clip jumps back to its start, the pose doesn't.
+            assert!(turned < 0.35, "{turned}");
+            if player.passed(0.25) {
+                heard.push(step);
+            }
+        }
+        // After 0.5 seconds, and once more in each round of 2 seconds.
+        assert_eq!(heard.len(), 3);
+        assert!((30..=31).contains(&heard[0]) && (150..=151).contains(&heard[1]));
+
+        // Playing it again changes nothing, a variant goes on from here, another clip starts.
+        player.play("bend");
+        player.vary("still");
+        assert!(player.time > 4.9);
+        player.play("bend");
+        assert_eq!(player.time, 0.0);
+        player.play("no such clip");
+        let before = pose.clone();
+        player.step(1.0, &skeleton, &mut pose);
+        assert_eq!(pose, before);
     }
 
     #[test]

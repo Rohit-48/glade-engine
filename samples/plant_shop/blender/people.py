@@ -291,9 +291,54 @@ def water(t):
     return moves
 
 
+def look(t):
+    """Bends towards something on a shelf, with one hand at the chin."""
+    a, b = math.sin(math.tau * t), math.sin(math.tau * t + 1.6)
+    return {
+        "hips": ((0, 0.03, -0.005), O),
+        "spine": (O, (13 + 2 * a, 0, 0)), "chest": (O, (7, 0, 5 * b)), "head": (O, (5 + 3 * a, 4 * b, 12 * b)),
+        "upper_arm_left": (O, (14, 12, 0)), "lower_arm_left": (O, (-10, 4, 0)),
+        "upper_arm_right": (O, (-34 + a, -6, 0)), "lower_arm_right": (O, (-108, 0, 26)),
+    }
+
+
+def happy(t):
+    """Two small hops, with a plant in both hands."""
+    hop = abs(math.sin(math.tau * t)) * smooth((1 - t) * 5)
+    crouch = abs(math.cos(math.tau * t)) * smooth(t * 5) * smooth((1 - t) * 5)
+    moves = hold(idle)(t)
+    moves.update({
+        "hips": ((0, 0, 0.09 * hop - 0.03 * crouch), (0, 0, 6 * math.sin(math.tau * t))),
+        "chest": (O, (-5 * hop, 0, 0)), "head": (O, (-9 * hop, 7 * math.sin(2 * math.tau * t), 0)),
+        "carry": ((0, 0, 0.07 * hop), O),
+        "upper_arm_left": (O, (-30 - 10 * hop, 16, 0)), "upper_arm_right": (O, (-30 - 10 * hop, -16, 0)),
+    })
+    for side in ("left", "right"):
+        moves["upper_leg_" + side] = (O, (-14 * crouch, 0, 0))
+        moves["lower_leg_" + side] = (O, (28 * crouch, 0, 0))
+        moves["foot_" + side] = (O, (22 * hop - 14 * crouch, 0, 0))
+    return moves
+
+
+def annoyed(t):
+    """Hands on the hips, shakes the head and taps a foot."""
+    there = smooth(t * 5) * smooth((1 - t) * 5)
+    tap = max(0.0, math.sin(4 * math.tau * t)) * there
+    moves = idle(t)
+    moves.update({
+        "chest": (O, (-3 * there, 0, 0)), "head": (O, (5 * there, 0, 24 * math.sin(3 * math.tau * t) * there)),
+        "foot_right": (O, (-20 * tap, 0, 0)),
+    })
+    for name, side in (("left", 1), ("right", -1)):
+        moves["upper_arm_" + name] = (O, (-4 + 18 * there, side * (13 + 32 * there), 0))
+        moves["lower_arm_" + name] = (O, (-14 - 20 * there, side * (4 - 74 * there), 0))
+    return moves
+
+
 CLIPS = {
     "idle": (72, idle), "walk": (24, walk), "work": (48, work),
     "carry_idle": (72, hold(idle)), "carry_walk": (24, hold(walk)), "water": (48, water),
+    "look": (72, look), "happy": (36, happy), "annoyed": (36, annoyed),
 }
 
 

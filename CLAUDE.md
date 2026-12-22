@@ -1,14 +1,14 @@
 # Glade
 
 A reusable 3D engine in Rust for many small and medium games. The glade is its first sample game and the plant shop its
-second (stages 1 to 3 of 4 are done). Marble and ruins follow. `docs/ENGINE_PLAN.md` holds the rules, design and milestones from 11 on, and wins over `PLAN.md`, which
+second, a complete small game. Marble and ruins follow. `docs/ENGINE_PLAN.md` holds the rules, design and milestones from 11 on, and wins over `PLAN.md`, which
 holds milestones 0 to 10, the glade's style targets and the log.
 `docs/reference.png` is the target of the glade sample only: match its mood and style, never copy it.
 
 ## Where things are
 - `crates/engine`: the engine and its shaders. `src/game.rs` holds what a game sees: `Game`, `Plugin`, `Context`.
 - `crates/engine/src/plugins`: the parts a game switches on.
-- `samples/plant_shop`: a shop game in 4 stages. `docs/MODELS.md` there lists its models, sizes, bones and clips.
+- `samples/plant_shop`: a shop game. `docs/MODELS.md` there lists its models, sizes, bones, clips and sounds.
 - `samples/glade`: the first sample. `template`: the smallest game, copied to start a new one (`template/README.md`).
 - New games live in their own folders outside this repository, with the engine as a path dependency.
 
@@ -19,8 +19,8 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 - `cargo run -p glade` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, Esc menu). `-p my_game` is
   the template. Every game has the F1 panel, and F2 flies with WASD and Q/E.
 - `cargo run -p plant_shop` (click things to use them or the floor to walk, WASD walks, E uses, Q puts away, number
-  keys or arrows and Enter choose from a list, right mouse drag turns a little, wheel zooms). `--busy` builds every upgrade and fills the
-  queue with 8 customers, for measuring. `--evening` starts after the first day.
+  keys or arrows and Enter choose from a list, right mouse drag turns a little, wheel zooms, T skips the tutorial, Esc menu). `--play` starts without the menu. `--busy` builds every upgrade and fills the
+  queue with 8 customers, for measuring. `--evening` starts after the first day. These three never load or save a game.
 - `--ui` next to `--shot` draws the user interface into the picture too.
 - `cargo run -p glade -- --frame 120 --shot out.png`, for every game. `--awake` is the glade's own option.
 - `cargo run -p glade -- --timings` prints the median GPU time per pass and the CPU time per step
@@ -32,7 +32,7 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 - `grep -rniE "lantern|creature|glade|liquid|shop|keeper|customer" crates/engine` must find nothing
 - `python3 tools/compare.py out.png` compares the glade's brightness with the reference
 
-Placeholders: `python3 samples/glade/tools/placeholder_sounds.py`, and Blender with `-b --factory-startup -P` and
+Placeholders: `python3 samples/glade/tools/placeholder_sounds.py` (or `plant_shop`), and Blender with `-b --factory-startup -P` and
 `samples/glade/blender/placeholders.py`, `samples/plant_shop/blender/placeholders.py` (add `-- name` for one model) or
 `template/blender/start.py`. The samples' scripts never overwrite a file, because
 the user replaces placeholders with finished models.
@@ -87,6 +87,11 @@ the user replaces placeholders with finished models.
 - Sounds are listed in the game's `assets/audio.ron` and played with `ctx.play(name, place)`. Each channel there gets a slider.
 - A saved game holds the differences from the scene file, for components marked with `App::saves`, by the object's name in the
   layout. Raise `App::save_version` and extend its convert function when old files no longer fit.
+- Spawned objects are saved if they have a marked component besides `Transform`, and layout objects that are gone are listed. Children
+  are not saved: the game puts them back in `loaded` or when `ctx.ready()` lists the object.
+- `Menu::pauses` stops the game's steps while the menu is open. Plugins go on. The menu only opens in a window or with `--ui`.
+- `ClipPlayer` blends clips: `play` starts one, `vary` changes to a variant without losing the beat, `passed(0.25)` is true in the step
+  in which that share of the clip goes by.
 - Ask for the next frame in `about_to_wait`, never while drawing: Windows can lose that request, and the picture freezes.
 - Files that a game writes go to `%APPDATA%\<title>`: `settings.ron`, saved games and the log. Live tests set their own `APPDATA`, so they
   never touch the user's game. Run a program directly only with `CARGO_MANIFEST_DIR` set to the game's folder, because
@@ -114,7 +119,10 @@ the user replaces placeholders with finished models.
 - `assets/data`: `plants.ron`, `customers.ron` (kinds and hints), `upgrades.ron`, and `shop.ron` with the rules and the balance. After a change
   there, `a_careful_shopkeeper_wins` and `a_lazy_shopkeeper_goes_bankrupt...` show whether the game can still be won and lost.
 - Upgrades are markers in the layout. `for_sale` in the scene file says which prefab appears there once it is bought.
-- 1 unit = 1 metre. The brief, its rules and stages are in `docs/ENGINE_PLAN.md`. Stop for review after each stage.
+- `Books` (`day.rs`) holds everything about the business. The keeper carries a copy, which is what gets saved. New values that must survive a
+  restart go there. It is saved in the evening, after buying something and at the start of a day.
+- `lessons.rs` is the tutorial: it looks at the hands and says what comes next. `the_tutorial_leads_to_the_first_sale` only does what it says.
+- 1 unit = 1 metre. The brief, its rules and stages are in `docs/ENGINE_PLAN.md`.
 
 ## Finishing a milestone
 From 11 on:

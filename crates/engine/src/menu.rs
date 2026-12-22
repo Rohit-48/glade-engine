@@ -16,6 +16,8 @@ pub struct Menu<'a> {
     pub entries: &'a [&'a str],
     /// There is a game to go back to, with "Continue" or Escape.
     pub can_continue: bool,
+    /// The game stands still while the menu is open. Sounds and the wind go on.
+    pub pauses: bool,
     /// Small text at the bottom, for example the keys.
     pub help: &'a str,
 }
@@ -197,11 +199,22 @@ fn settings_page(
     title(ui, "Settings", style);
     egui::Grid::new("volumes").show(ui, |ui| {
         ui.spacing_mut().slider_width = 160.0;
+        // The part up to the knob is filled, and a line makes the knob stand out on any board.
+        ui.visuals_mut().selection.bg_fill = color(style.selected);
+        let widgets = &mut ui.visuals_mut().widgets;
+        for widget in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+        ] {
+            widget.fg_stroke = egui::Stroke::new(1.5, color(style.text));
+        }
         for channel in settings.channels.clone() {
             let name = RichText::new(&channel).size(16.0);
             ui.label(name.color(color(style.text)));
             let mut volume = settings.volume(&channel);
-            ui.add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false));
+            let slider = egui::Slider::new(&mut volume, 0.0..=1.0);
+            ui.add(slider.show_value(false).trailing_fill(true));
             settings.set_volume(&channel, volume);
             ui.end_row();
         }
@@ -269,6 +282,7 @@ mod tests {
                 title: "Test",
                 entries: &["New game"],
                 can_continue: self.can_continue,
+                pauses: false,
                 help: "",
             };
             let (mut event, mut quit) = (None, false);

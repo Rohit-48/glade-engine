@@ -3,8 +3,8 @@
 use std::{collections::VecDeque, f32::consts::PI, sync::Arc};
 
 use engine::{
-    Blend, Start,
-    animation::{Pose, Skeleton},
+    Start,
+    animation::{ClipPlayer, Pose, Skeleton},
     paths::Paths,
     prelude::*,
     time::approach,
@@ -17,7 +17,7 @@ pub const BODY: Walker = Walker {
     step_height: 0.12,
     max_slope_degrees: 40.0,
 };
-/// How quickly people turn and change to another clip, see `approach`.
+/// How quickly people turn, see `approach`.
 const TURN: f32 = 12.0;
 /// The door notices people who are closer than this.
 const DOOR_REACH: f32 = 1.2;
@@ -42,13 +42,14 @@ pub struct Person {
     /// A clip that they play instead of walking on, and the seconds left.
     #[serde(skip)]
     pub busy: Option<(&'static str, f32)>,
+    /// A clip that they play while they stand, and the seconds left. It keeps them from nothing.
+    #[serde(skip)]
+    pub gesture: Option<(&'static str, f32)>,
     /// They were moved by the keys in this step.
     #[serde(skip)]
     pub steered: Vec3,
     #[serde(skip)]
-    clip: &'static str,
-    #[serde(skip)]
-    time: f32,
+    clips: ClipPlayer,
 }
 
 impl Default for Person {
@@ -60,9 +61,9 @@ impl Default for Person {
             look_at: None,
             carries: false,
             busy: None,
+            gesture: None,
             steered: Vec3::ZERO,
-            clip: "",
-            time: 0.0,
+            clips: ClipPlayer::default(),
         }
     }
 }
@@ -75,7 +76,7 @@ impl Person {
 
     pub fn stop(&mut self) {
         self.way.clear();
-        (self.busy, self.look_at) = (None, None);
+        (self.busy, self.gesture, self.look_at) = (None, None, None);
     }
 
     pub fn go(&mut self, paths: &Paths, from: Vec3, to: Vec3) {
@@ -84,7 +85,8 @@ impl Person {
     }
 }
 
-pub fn step(world: &mut World, dt: f32) {
+pub fn step(world: &mut World, ctx: &mut Context) {
+    let dt = ctx.dt();
     type Someone<'a> = (
         &'a mut Person,
         &'a mut Transform,
@@ -109,6 +111,10 @@ pub fn step(world: &mut World, dt: f32) {
             turn_towards(place, ahead);
         }
         animate(person, pose, skeleton, moved.length(), dt);
+        // One foot lands after a quarter of the walk clip and the other after three.
+        if moved.length() > 1e-4 && (person.clips.passed(0.25) || person.clips.passed(0.75)) {
+            ctx.play("step", place.position);
+        }
     }
 }
 
@@ -135,7 +141,13 @@ fn turn_towards(place: &mut Transform, ahead: Vec3) {
 
 fn animate(person: &mut Person, pose: &mut Pose, skeleton: &Skeleton, moved: f32, dt: f32) {
     let walks = moved > 1e-4;
-    let clip = match (&person.busy, walks, person.carries) {
+    if let Some((_, left)) = &mut person.gesture {
+        *left -= dt;
+        if *left < 0.0 || walks {
+            person.gesture = None;
+        }
+    }
+    let clip = match (person.busy.or(person.gesture), walks, person.carries) {
         (Some((clip, _)), ..) => clip,
         (None, true, false) => "walk",
         (None, true, true) => "carry_walk",
@@ -143,23 +155,17 @@ fn animate(person: &mut Person, pose: &mut Pose, skeleton: &Skeleton, moved: f32
         (None, false, true) => "carry_idle",
     };
     // Picking something up doesn't interrupt the legs.
-    let goes_on = clip.trim_start_matches("carry_") == person.clip.trim_start_matches("carry_");
-    if !goes_on {
-        person.time = 0.0;
+    match clip.strip_prefix("carry_") {
+        Some(plain) if person.clips.clip() == plain => person.clips.vary(clip),
+        None if person.clips.clip().strip_prefix("carry_") == Some(clip) => person.clips.vary(clip),
+        _ => person.clips.play(clip),
     }
-    person.clip = clip;
-    // A model without this clip stands still.
-    let Ok(clip) = skeleton.clip(clip) else {
-        return;
-    };
-    let duration = skeleton.duration(clip);
     // Walking advances with the distance instead of with time, so feet don't slide.
-    person.time += match walks {
-        true => moved / person.stride * duration,
-        false => dt,
+    let seconds = match (walks, skeleton.clip(clip)) {
+        (true, Ok(walk)) => moved / person.stride * skeleton.duration(walk),
+        _ => dt,
     };
-    let wanted = skeleton.sample(clip, person.time % duration);
-    *pose = pose.blend(&wanted, approach(TURN));
+    person.clips.step(seconds, skeleton, pose);
 }
 
 /// One half of the door.
@@ -168,20 +174,29 @@ fn animate(person: &mut Person, pose: &mut Pose, skeleton: &Skeleton, moved: f32
 pub struct Slide {
     /// How far it moves to open.
     by: Vec3,
+    #[serde(skip)]
+    is_open: bool,
 }
 
-pub fn open_doors(world: &mut World) {
+pub fn open_doors(world: &mut World, ctx: &mut Context) {
     let mut people = Vec::new();
     for (_, place) in world.query_mut::<(&Person, &Transform)>() {
         people.push(place.position);
     }
-    for (slide, start, place) in world.query_mut::<(&Slide, &Start, &mut Transform)>() {
+    let mut opened = None;
+    for (slide, start, place) in world.query_mut::<(&mut Slide, &Start, &mut Transform)>() {
         let shut = start.0.position;
         let near = |person: &Vec3| person.distance(shut) < DOOR_REACH;
-        let wanted = match people.iter().any(near) {
-            true => shut + slide.by,
-            false => shut,
-        };
+        let is_open = people.iter().any(near);
+        if is_open && !slide.is_open {
+            opened = Some(shut);
+        }
+        slide.is_open = is_open;
+        let wanted = if is_open { shut + slide.by } else { shut };
         place.position = place.position.lerp(wanted, approach(9.0));
+    }
+    // Both halves together make one sound.
+    if let Some(door) = opened {
+        ctx.play("door", door);
     }
 }

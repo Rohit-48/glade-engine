@@ -35,4 +35,12 @@
         line: 2.0,
         corner: 10.0,
     ),
+    menu: (
+        title: "#2a2430",
+        text: "#2a2430",
+        button: "#eadcbf",
+        selected: "#f3c46e",
+        board: "#f7f0e2",
+        board_opacity: 0.96,
+    ),
 )

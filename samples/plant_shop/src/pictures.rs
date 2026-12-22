@@ -5,7 +5,7 @@ use engine::{Runner, headless, image::RgbaImage, prelude::*};
 use crate::{Shop, app, pots::Pot};
 
 fn shop() -> Runner<Shop> {
-    app().headless(Shop::default(), &[]).unwrap()
+    app().headless(Shop::default(), &["play"]).unwrap()
 }
 
 fn shoot(game: &Runner<Shop>) -> RgbaImage {
@@ -79,6 +79,27 @@ fn people_move_and_the_ui_shows() {
     let with_ui = headless::render_with_ui(&mut game, 640, 360).unwrap();
     let covered = changed(&visited, &with_ui);
     assert!((2000..80_000).contains(&covered), "{covered}");
+}
+
+#[test]
+fn the_menu_holds_the_game() {
+    let mut game = app().headless(Shop::default(), &[]).unwrap();
+    let time = |game: &Runner<Shop>| game.game.shop.as_ref().unwrap().books.time;
+    let with_menu = headless::render_with_ui(&mut game, 640, 360).unwrap();
+    let before = time(&game);
+    for _ in 0..60 {
+        game.step().unwrap();
+    }
+    assert_eq!(time(&game), before);
+
+    // The same with nothing on top.
+    let mut game = shop();
+    let without = headless::render_with_ui(&mut game, 640, 360).unwrap();
+    assert!(changed(&with_menu, &without) > 5000);
+    for _ in 0..60 {
+        game.step().unwrap();
+    }
+    assert!(time(&game) > 0.9);
 }
 
 /// What the shop relies on when it marks things, shows wet soil, and puts plants away.

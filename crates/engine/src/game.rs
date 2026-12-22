@@ -92,6 +92,7 @@ plugins_in_brackets!(A B C D);
 plugins_in_brackets!(A B C D E);
 plugins_in_brackets!(A B C D E F);
 plugins_in_brackets!(A B C D E F G);
+plugins_in_brackets!(A B C D E F G H);
 
 /// Data on an entity that a scene file can fill in. Fields that the file leaves out keep their
 /// default.
@@ -197,6 +198,8 @@ pub struct Context {
     pub(crate) sounds: Option<Sounds>,
     /// While it is open, keys and mouse don't reach the game.
     pub(crate) menu: Page,
+    /// An open menu holds the game.
+    pub(crate) paused: bool,
     /// The camera that is really used: the game's, or the one flown with F2.
     pub(crate) shown: Camera,
     /// The camera of the picture that is being drawn, between two steps.
@@ -215,6 +218,8 @@ pub struct Context {
     pub(crate) save_as: Option<String>,
     pub(crate) scene_edited: bool,
     pub(crate) changed: BTreeSet<String>,
+    /// The same for changes that the game hasn't heard of, because it was paused.
+    pub(crate) missed: BTreeSet<String>,
     pub(crate) quit: bool,
     pub(crate) headless: bool,
     pub(crate) flags: BTreeSet<&'static str>,
@@ -310,7 +315,10 @@ impl Context {
     }
 
     /// Saves what has changed in the scene, at the end of this step. That is every component that
-    /// was marked with `App::saves`. Tests and screenshots write nothing.
+    /// was marked with `App::saves`, and which objects of the layout are gone. An object that was spawned
+    /// is saved too if it has such a component, apart from its `Transform`. What it can't save are its
+    /// children and components that no scene file could attach: put those back in `Game::loaded` or when
+    /// the object is in `ready`. Tests and screenshots write nothing.
     pub fn save(&mut self, slot: &str) {
         self.save_as = Some(slot.to_owned());
     }
@@ -333,6 +341,7 @@ impl Context {
         let style = self.style.get::<MenuStyle>();
         let shown = self.menu.show(ui.ctx(), menu, &mut self.settings, style);
         self.quit |= shown.quit;
+        self.paused = menu.pauses && self.menu.is_open();
         shown.event
     }
 

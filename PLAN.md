@@ -664,3 +664,31 @@ What makes the look, most important first:
   - Biggest gaps to `docs/shop_reference.webp`: (1) detail and wear: hull, walls and floor are clean and plain. (2) Light: the reference has one warm patch
     in a dark, cool room, here the floor is lit evenly. (3) People are small in the picture and simple, without folds in their clothes.
   - Screenshot: `docs/shots/shop3.png`.
+- 22 Dec 2026: **Plant shop, stage 4 done: finished.** A tutorial on day 1, 14 placeholder sound files with quiet music, the clips `look`, `happy` and `annoyed`,
+  a main menu that stops the game, volume settings, saving every evening, and a Windows package. What the engine gained and what was awkward is in
+  `docs/ENGINE_PLAN.md`.
+  - Checked: fmt, clippy, 147 tests (92 engine, 30 glade, 25 shop), no wgpu errors. The glade's frames 0, 120 and 400 (awake) and the
+    template's picture are pixel for pixel the same as before.
+  - Played by script with only the mouse and keys: somebody who does nothing but what the tutorial says makes the first sale and hears 9 different sounds.
+    A shop with sold pots, new pots, a stand and a sprinkler comes back from a saved game exactly as it was, and day 2 can be played.
+    The careful shopkeeper still wins and the lazy one still goes bankrupt.
+  - Played in a window with scripted mouse and keys: menu, tutorial, settings, the evening, buying a shelf, quitting, `Continue`, day 2 with the shelf.
+  - **Found by playing:** the tutorial promised that the usual price is always fine, but some customers pay less. The first one now never does.
+  - The package (13.8 MB) was unpacked into another folder and played there. No path or name of this computer is in it.
+  - Editing the scene file while playing no longer starts the day again. Only the customers leave.
+  - GPU time at 1920x1080 on the RTX 3050, median of 200 frames, and CPU time per step, median of 600. The shop has every upgrade and 8 customers:
+
+    | Game | Shadow | Shapes | Opaque | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop | 0.41 | 0.57 | 2.31 | 0.41 | | 0.48 | 0.26 | | 0.19 | 0.10 | 4.81 ms | 0.02 ms | 0.09 ms |
+    | glade | 0.23 | | 0.54 | 0.91 | 0.85 | | 0.33 | 1.16 | 0.20 | 0.10 | 4.38 ms | 0.07 ms | 0.20 ms |
+    | template | 0.03 | | 0.38 | | | | | 1.04 | 0.18 | 0.10 | 1.75 ms | under 0.01 ms | 0.01 ms |
+
+  - Clips that flow into each other: in every step the pose covers the same share of what is left to the wanted pose. After n steps
+    `(1 - share)^n` of the difference remains, so it starts fast and arrives softly, from any pose and in the middle of any other change.
+  - The moment in a loop: a foot lands at a quarter of the clip. Count finished rounds, but let each round begin at that quarter:
+    `floor(time / length - 0.25)`. In the step in which this number grows, the foot lands, no matter how long the steps are.
+  - Music without a seam: every tone gets a whole number of waves in the 32 seconds, and notes that ring past the end go on at the start.
+  - Biggest gaps to `docs/shop_reference.webp`: (1) detail and wear: hull, walls and floor are clean and plain. (2) Light: the reference has one warm patch
+    in a dark, cool room, here the floor is lit evenly. (3) People are small in the picture and simple, without folds in their clothes.
+  - Screenshot: `docs/shots/shop4.png`.

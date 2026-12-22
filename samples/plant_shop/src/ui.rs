@@ -23,8 +23,12 @@ impl PlantShop {
     pub fn draw(&mut self, ui: &Ui, world: &World, ctx: &mut Context) {
         let style = ctx.style.get::<PanelStyle>().clone();
         self.status(ui, &style);
-        if self.phase == Phase::Open {
-            self.hint(ui, &style);
+        if ctx.is_menu_open() {
+            return;
+        }
+        if self.books.phase == Phase::Open {
+            self.hint(ui, world, &style);
+            self.arrow(ui, world, ctx, &style);
             self.bubbles(ui, world, ctx, &style);
             self.label(ui, world, ctx, &style);
         }
@@ -33,15 +37,15 @@ impl PlantShop {
 
     /// Money, the clock and the stars, along the upper edge.
     fn status(&self, ui: &Ui, style: &PanelStyle) {
-        let rent = self.data.rules.rent_on(self.day);
+        let rent = self.data.rules.rent_on(self.books.day);
         style.board(ui, "money", (Align2::LEFT_TOP, [20.0; 2]), false, |ui| {
             ui.horizontal(|ui| {
                 let (coin, _) = ui.allocate_exact_size([20.0; 2].into(), egui::Sense::hover());
                 let gold = Color::hex(GOLD);
                 ui.painter()
                     .circle(coin.center(), 9.0, gold, style.stroke());
-                ui.label(style.title(self.money.to_string(), 24.0));
-                if self.phase == Phase::Open {
+                ui.label(style.title(self.books.money.to_string(), 24.0));
+                if self.books.phase == Phase::Open {
                     ui.label(
                         style
                             .text(format!("rent tonight {rent}"), 15.0)
@@ -53,9 +57,9 @@ impl PlantShop {
         let place = (Align2::CENTER_TOP, [0.0, 20.0]);
         style.board(ui, "clock", place, false, |ui| {
             ui.horizontal(|ui| {
-                ui.label(style.title(format!("Day {}", self.day), 20.0));
+                ui.label(style.title(format!("Day {}", self.books.day), 20.0));
                 let share = self.left() / self.data.rules.day_seconds;
-                match self.phase {
+                match self.books.phase {
                     Phase::Open if share > 0.0 => {
                         let color = if share < 0.15 {
                             style.bad
@@ -74,14 +78,28 @@ impl PlantShop {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for n in 0..self.data.rules.goal as u32 {
-                    star(ui, style, self.stars - n as f32);
+                    star(ui, style, self.books.stars - n as f32);
                 }
             });
         });
     }
 
     /// What the keeper holds and what the player could do next, or a message for a moment.
-    fn hint(&self, ui: &Ui, style: &PanelStyle) {
+    fn hint(&self, ui: &Ui, world: &World, style: &PanelStyle) {
+        let place = (Align2::CENTER_BOTTOM, [0.0, -24.0]);
+        let advice = self.advice(world).filter(|_| self.notice.is_none());
+        if let Some(advice) = advice {
+            style.board(ui, "advice", place, false, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.set_width(520.0);
+                    ui.label(style.title(advice.title, 21.0));
+                    ui.label(style.text(advice.text, 18.0));
+                    let skip = style.text("T skips the tutorial", 14.0);
+                    ui.label(skip.color(style.faint));
+                });
+            });
+            return;
+        }
         let hint = match (&self.notice, &self.hands) {
             (Some((notice, _)), _) => notice.clone(),
             (_, Hands::Empty) => "Click things to use them, or the floor to walk".into(),
@@ -93,9 +111,41 @@ impl PlantShop {
             }
             (_, Hands::Pot(_)) => "Put the pot on a free place, or take it to the counter".into(),
         };
-        let place = (Align2::CENTER_BOTTOM, [0.0, -24.0]);
         style.board(ui, "hint", place, false, |ui| {
             ui.label(style.text(hint, 18.0));
+        });
+    }
+
+    /// Bounces above what the tutorial talks about.
+    fn arrow(&self, ui: &Ui, world: &World, ctx: &Context, style: &PanelStyle) {
+        let target = self.advice(world).and_then(|advice| advice.target);
+        // A label or a bubble is there already.
+        let target = target.filter(|target| self.hovered != Some(*target));
+        let Some(target) = target else {
+            return;
+        };
+        let (Ok(usable), Ok(place)) = (
+            world.get::<&Usable>(target),
+            world.get::<&Transform>(target),
+        ) else {
+            return;
+        };
+        let height = match usable.what {
+            What::Pot => 0.65,
+            What::Customer => 2.25,
+            What::Seeds => 1.6,
+            What::Can => 0.35,
+            _ => 0.95,
+        };
+        let bounce = 0.07 * (self.books.time * 5.0).sin();
+        let place = place.position + Vec3::Y * (height + bounce);
+        ctx.label(ui, "arrow", place, |ui| {
+            let (rect, _) = ui.allocate_exact_size([34.0, 28.0].into(), egui::Sense::hover());
+            let corners = vec![rect.left_top(), rect.right_top(), rect.center_bottom()];
+            let ink = Stroke::new(2.5, style.border);
+            let gold = Color::hex(GOLD);
+            let arrow = Shape::convex_polygon(corners, gold, ink);
+            ui.painter().add(arrow);
         });
     }
 

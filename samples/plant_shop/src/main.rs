@@ -8,6 +8,7 @@ mod customers;
 mod data;
 mod day;
 mod hands;
+mod lessons;
 mod panels;
 mod people;
 #[cfg(test)]
@@ -17,21 +18,28 @@ mod play;
 mod pots;
 mod ui;
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use anyhow::Context as _;
 use engine::{Hidden, Start, paths::Paths, pick::pick, prelude::*};
 
 use camera::{ShopCamera, View};
 use customers::{Browse, Customer, Entrance, Inside, Line, Queue, Today};
 use data::{Adds, Data};
-use day::{ForSale, Ledger, Phase};
+use day::{Books, ForSale, Phase};
 use hands::{Hands, Plan, Usable, What};
 use panels::Open;
 use people::{BODY, Person, Slide};
 use pots::{GrowLamp, Pot, Spot, Sprinkler};
 
 const SCENE: &str = "shop";
+/// Name of the only saved game.
+const SLOT: &str = "shop";
+const HELP: &str = "Your shop is saved every evening
+
+Click or E   use things
+Q   put away
+WASD   walk
+Right mouse   turn the view
+Wheel   zoom";
 /// Opposite corners of the floor that people can walk on.
 const FLOOR: (Vec3, Vec3) = (Vec3::new(-5.4, 0.0, -2.8), Vec3::new(5.4, 0.0, 2.8));
 /// How far away things can be for the E key.
@@ -49,27 +57,19 @@ struct PlantShop {
     view: View,
     paths: Paths,
     keeper: Entity,
-    day: u32,
-    /// Seconds since the shop has opened.
-    time: f32,
-    phase: Phase,
-    ledger: Ledger,
-    money: i32,
-    /// Reputation.
-    stars: f32,
-    /// They had all the stars once.
-    reached_goal: bool,
-    has_won: bool,
-    /// Seeds in the cabinet, by `Plant::id`.
-    seeds: BTreeMap<String, u32>,
-    /// Upgrades that were bought, by their id.
-    owned: BTreeSet<String>,
+    books: Books,
+    /// Something happened that should not get lost.
+    changed: bool,
     /// Something new stands in the shop since the last step.
     rebuilt: bool,
     hands: Hands,
     /// What the keeper is on the way to.
     plan: Option<Plan>,
     line: Line,
+    /// Whoever was at the counter in the last step.
+    welcomed: Option<Entity>,
+    /// Seconds since the last lesson.
+    goodbye: f32,
     /// What the mouse is on.
     hovered: Option<Entity>,
     open: Option<Open>,
@@ -94,27 +94,21 @@ impl PlantShop {
             .find(|(usable, _)| usable.what == What::Counter)
             .map(|(_, place)| place.position);
         let data = Data::load()?;
-        Ok(Self {
+        let mut books = Books::clone(&*world.get::<&Books>(keeper)?);
+        if books.day == 0 {
+            books = Books::new(&data.rules);
+        }
+        let mut shop = Self {
             view: View::new(ctx.camera, ctx.focus, limits.unwrap_or_default()),
             line: Line::new(
                 world,
                 counter.unwrap_or_default(),
                 data.rules.first_customer,
             )?,
-            day: 1,
-            time: 0.0,
-            phase: Phase::Open,
-            ledger: Ledger {
-                stars_before: data.rules.start_reputation,
-                ..Default::default()
-            },
-            money: data.rules.start_money,
-            stars: data.rules.start_reputation,
-            reached_goal: false,
-            has_won: false,
-            seeds: data.rules.start_seeds.clone(),
-            owned: BTreeSet::new(),
+            changed: false,
             rebuilt: false,
+            welcomed: None,
+            goodbye: 0.0,
             paths,
             keeper,
             hands: Hands::Empty,
@@ -125,7 +119,14 @@ impl PlantShop {
             clicked: None,
             notice: None,
             data,
-        })
+            books,
+        };
+        // Bought things are not in the layout.
+        for id in shop.books.owned.clone() {
+            shop.build(world, ctx, &id);
+        }
+        shop.rebuilt = true;
+        Ok(shop)
     }
 
     fn say(&mut self, notice: String) {
@@ -141,13 +142,14 @@ impl PlantShop {
                 Err(error) => log::error!("{error:#}"),
             }
         }
-        if std::mem::take(&mut self.rebuilt)
-            && let Ok(start) = world.get::<&Start>(self.keeper)
-        {
-            self.paths = paths(ctx, start.0.position);
+        if std::mem::take(&mut self.rebuilt) {
+            if let Ok(start) = world.get::<&Start>(self.keeper) {
+                self.paths = paths(ctx, start.0.position);
+            }
+            pots::tidy(world);
         }
         self.choose(world, ctx);
-        match self.phase {
+        match self.books.phase {
             Phase::Open => self.run(world, ctx),
             // The evening stands still.
             _ => {
@@ -155,8 +157,8 @@ impl PlantShop {
                 ctx.input.take_click();
             }
         }
-        people::step(world, ctx.dt());
-        people::open_doors(world);
+        people::step(world, ctx);
+        people::open_doors(world, ctx);
         pots::show(world, ctx);
         self.mark(world);
         if let Some((_, left)) = &mut self.notice {
@@ -166,27 +168,39 @@ impl PlantShop {
             }
         }
         ctx.camera = self.view.step(&mut ctx.input);
+        if let Ok(mut copy) = world.get::<&mut Books>(self.keeper)
+            && *copy != self.books
+        {
+            copy.clone_from(&self.books);
+        }
     }
 
     /// One step of a day.
     fn run(&mut self, world: &mut World, ctx: &mut Context) {
+        self.step_lessons(ctx);
         self.control(world, ctx);
         self.work(world, ctx);
         let today = Today {
-            day: self.day,
+            day: self.books.day,
             is_open: self.left() > 0.0,
-            fame: self.stars / self.data.rules.goal,
+            fame: self.books.stars / self.data.rules.goal,
         };
         let gone = self.line.step(world, ctx, &self.data, &self.paths, &today);
         if gone > 0 {
-            self.ledger.lost += gone;
+            self.books.ledger.lost += gone;
             self.add_stars(self.data.rules.reputation.left * gone as f32);
+            ctx.play("refuse", None);
+        }
+        let first = self.line.first(world);
+        if first.is_some() && first != self.welcomed {
+            ctx.play("welcome", None);
+            self.welcomed = first;
         }
         pots::grow(world, &self.data, ctx.dt());
-        self.time += ctx.dt();
+        self.books.time += ctx.dt();
         let is_empty = world.query_mut::<&Customer>().into_iter().next().is_none();
         if !today.is_open && is_empty {
-            self.end_day();
+            self.end_day(world, ctx);
         }
     }
 
@@ -298,7 +312,11 @@ impl PlantShop {
         for highlight in world.query_mut::<&mut Highlight>() {
             highlight.0 = false;
         }
-        if let Some(target) = self.hovered {
+        let advised = match self.books.phase {
+            Phase::Open => self.advice(world).and_then(|advice| advice.target),
+            _ => None,
+        };
+        for target in [self.hovered, advised].into_iter().flatten() {
             let mut all = vec![target];
             for (entity, child) in world.query_mut::<(Entity, &ChildOf)>() {
                 if child.parent == target {
@@ -329,11 +347,25 @@ fn paths(ctx: &Context, inside: Vec3) -> Paths {
 
 /// The shop, once its scene has loaded.
 #[derive(Default)]
-struct Shop(Option<PlantShop>);
+struct Shop {
+    shop: Option<PlantShop>,
+    /// There is a game to go back to.
+    has_game: bool,
+    /// Started with an option for measuring or trying something, which must not touch the saved game.
+    is_trial: bool,
+}
 
 impl Game for Shop {
     fn start(&mut self, _: &mut World, ctx: &mut Context) {
-        ctx.load_scene(SCENE);
+        self.is_trial = TRIALS.iter().any(|flag| ctx.flag(flag));
+        self.has_game = self.is_trial || ctx.load(SLOT);
+        if self.is_trial || !self.has_game {
+            ctx.load_scene(SCENE);
+        }
+        if !self.is_trial {
+            ctx.open_menu();
+        }
+        ctx.play("music", None);
     }
 
     fn loaded(&mut self, world: &mut World, ctx: &mut Context) -> Result<()> {
@@ -346,6 +378,7 @@ impl Game for Shop {
             rules.customer_every = (0.4, 0.5);
             rules.looks_around = (0.0, 0.0);
             shop.line.next = 0.0;
+            shop.skip_lessons();
             for upgrade in shop.data.upgrades.clone() {
                 if upgrade.adds == Adds::Things {
                     shop.build(world, ctx, &upgrade.id);
@@ -353,31 +386,57 @@ impl Game for Shop {
             }
         }
         if ctx.flag("evening") {
-            shop.end_day();
+            shop.end_day(world, ctx);
         }
-        self.0 = Some(shop);
+        self.shop = Some(shop);
         Ok(())
     }
 
     fn step(&mut self, world: &mut World, ctx: &mut Context) {
-        if let Some(shop) = &mut self.0 {
-            shop.step(world, ctx);
+        let Some(shop) = &mut self.shop else {
+            return;
+        };
+        shop.step(world, ctx);
+        // Customers and what they want are not saved, so this only happens between days.
+        if std::mem::take(&mut shop.changed) && !self.is_trial {
+            ctx.save(SLOT);
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, world: &World, ctx: &mut Context) {
-        if let Some(shop) = &mut self.0 {
+        if let Some(shop) = &mut self.shop {
             shop.draw(ui, world, ctx);
+        }
+        let menu = Menu {
+            title: "Plant shop",
+            entries: match self.has_game {
+                true => &["New game"],
+                false => &["Start"],
+            },
+            can_continue: self.has_game,
+            pauses: true,
+            help: HELP,
+        };
+        if let Some(MenuEvent::Chosen(_)) = ctx.menu(ui, &menu) {
+            // Before the first game, a fresh shop is waiting behind the menu already.
+            if std::mem::replace(&mut self.has_game, true) {
+                ctx.load_scene(SCENE);
+            }
         }
     }
 }
 
+const TRIALS: [&str; 3] = ["busy", "evening", "play"];
+
 fn app() -> App {
     App::new("Plant shop")
-        .plugins((Bloom, Foliage, Glass, Lamps, Outlines, Panels, Physics))
+        .plugins((
+            Audio, Bloom, Foliage, Glass, Lamps, Outlines, Panels, Physics,
+        ))
         .component::<ShopCamera>("shop_camera")
         .component::<Person>("person")
         .component::<Keeper>("keeper")
+        .component::<Books>("books")
         .component::<Usable>("usable")
         .component::<Pot>("pot")
         .component::<Spot>("spot")
@@ -389,8 +448,15 @@ fn app() -> App {
         .component::<ForSale>("for_sale")
         .component::<GrowLamp>("grow_lamp")
         .component::<Sprinkler>("sprinkler")
+        .saves::<Transform>()
+        .saves::<Books>()
+        .saves::<Pot>()
+        // Eight customers and every upgrade, for measuring.
         .flag("busy")
+        // Starts after the first day.
         .flag("evening")
+        // Starts without the menu.
+        .flag("play")
 }
 
 fn main() -> ExitCode {

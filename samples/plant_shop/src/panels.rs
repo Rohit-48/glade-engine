@@ -95,7 +95,7 @@ impl PlantShop {
 
     /// The list that is open now.
     pub fn list(&self, world: &World) -> Option<List> {
-        match (self.phase, self.open) {
+        match (self.books.phase, self.open) {
             (Phase::Open, None) => None,
             (Phase::Open, Some(Open::Seeds)) => Some(self.seed_list()),
             (Phase::Open, Some(Open::Price)) => self.price_list(world),
@@ -106,14 +106,14 @@ impl PlantShop {
                 title: format!("{} stars!", self.data.rules.goal),
                 lines: vec![
                     line("Everybody on the station knows your shop.", "", Tone::Good),
-                    line("Days that it took", self.day, Tone::Normal),
+                    line("Days that it took", self.books.day, Tone::Normal),
                 ],
                 entries: vec![entry("Keep playing", Pick::KeepPlaying)],
             }),
             (Phase::Lost, _) => {
                 let mut list = self.summary();
                 list.title = "Bankrupt".into();
-                let missing = line("Missing for the rent", -self.money, Tone::Bad);
+                let missing = line("Missing for the rent", -self.books.money, Tone::Bad);
                 list.lines.push(missing);
                 list.entries = vec![entry("Start again", Pick::StartAgain)];
                 Some(list)
@@ -124,9 +124,9 @@ impl PlantShop {
     fn seed_list(&self) -> List {
         let mut entries: Vec<_> = self
             .data
-            .plants_on(self.day)
+            .plants_on(self.books.day)
             .map(|plant| {
-                let left = self.seeds.get(&plant.id).copied().unwrap_or(0);
+                let left = self.books.seeds.get(&plant.id).copied().unwrap_or(0);
                 let price = self.data.express_price(plant);
                 Entry {
                     text: format!("{}, for {}", plant.name, plant.light_words()),
@@ -134,7 +134,7 @@ impl PlantShop {
                         0 => format!("buy for {price}"),
                         _ => format!("{left} left"),
                     },
-                    enabled: left > 0 || price <= self.money,
+                    enabled: left > 0 || price <= self.books.money,
                     pick: Pick::Seed(plant.id.clone()),
                 }
             })
@@ -197,8 +197,8 @@ impl PlantShop {
     }
 
     fn summary(&self) -> List {
-        let ledger = &self.ledger;
-        let change = self.stars - ledger.stars_before;
+        let ledger = &self.books.ledger;
+        let change = self.books.stars - ledger.stars_before;
         let tone = |good: bool| if good { Tone::Good } else { Tone::Bad };
         let mut lines = vec![
             line("Plants sold", ledger.sold, Tone::Normal),
@@ -215,7 +215,7 @@ impl PlantShop {
         }
         lines.push(line("Stars", format!("{change:+.1}"), tone(change >= 0.0)));
         List {
-            title: format!("Day {} is over", self.day),
+            title: format!("Day {} is over", self.books.day),
             lines,
             entries: vec![entry("Go shopping", Pick::GoShopping)],
         }
@@ -223,8 +223,8 @@ impl PlantShop {
 
     fn evening_shop(&self, world: &World) -> List {
         let mut entries = Vec::new();
-        for plant in self.data.plants_on(self.day + 1) {
-            let left = self.seeds.get(&plant.id).copied().unwrap_or(0);
+        for plant in self.data.plants_on(self.books.day + 1) {
+            let left = self.books.seeds.get(&plant.id).copied().unwrap_or(0);
             let have = match left {
                 0 => String::new(),
                 _ => format!(" ({left} left)"),
@@ -232,7 +232,7 @@ impl PlantShop {
             entries.push(Entry {
                 text: format!("{} seed{have}, for {}", plant.name, plant.light_words()),
                 note: plant.seed_price.to_string(),
-                enabled: plant.seed_price <= self.money,
+                enabled: plant.seed_price <= self.books.money,
                 pick: Pick::BuySeed(plant.id.clone()),
             });
         }
@@ -252,21 +252,26 @@ impl PlantShop {
                     true => upgrade.price.to_string(),
                     false => "no room".into(),
                 },
-                enabled: is_there && upgrade.price <= self.money,
+                enabled: is_there && upgrade.price <= self.books.money,
                 pick: Pick::BuyUpgrade(upgrade.id.clone()),
             });
         }
         entries.push(entry(
-            format!("Open the shop for day {}", self.day + 1),
+            format!("Open the shop for day {}", self.books.day + 1),
             Pick::NextDay,
         ));
-        let rent = self.data.rules.rent_on(self.day + 1);
+        let rent = self.data.rules.rent_on(self.books.day + 1);
+        let mut lines = vec![
+            line("Your money", self.books.money, Tone::Normal),
+            line("Rent tomorrow", rent, Tone::Normal),
+        ];
+        if self.books.day == 1 {
+            let words = "Seeds are cheaper now than during the day.";
+            lines.push(line(words, "", Tone::Good));
+        }
         List {
             title: "Evening shop".into(),
-            lines: vec![
-                line("Your money", self.money, Tone::Normal),
-                line("Rent tomorrow", rent, Tone::Normal),
-            ],
+            lines,
             entries,
         }
     }
@@ -315,7 +320,7 @@ impl PlantShop {
             Pick::Price(share) => self.sell(world, ctx, *share),
             Pick::Decline => self.decline(world),
             Pick::Close => self.close(),
-            Pick::BuySeed(id) => self.buy_seed(id),
+            Pick::BuySeed(id) => self.buy_seed(ctx, id),
             Pick::BuyUpgrade(id) => self.buy_upgrade(world, ctx, id),
             Pick::GoShopping => self.enter(Phase::Shopping),
             Pick::NextDay => self.next_day(world),
@@ -329,7 +334,7 @@ impl PlantShop {
             return;
         };
         // During the day the counter and the queue stay visible.
-        let place = match self.phase {
+        let place = match self.books.phase {
             Phase::Open => (Align2::RIGHT_CENTER, [-30.0, 40.0]),
             _ => (Align2::CENTER_CENTER, [0.0, 0.0]),
         };

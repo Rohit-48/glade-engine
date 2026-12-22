@@ -191,6 +191,12 @@ pub(crate) struct Placed {
     pub object: usize,
 }
 
+/// An entity that was added later.
+pub(crate) struct Spawned {
+    /// Index into `Scene::prefabs`.
+    prefab: usize,
+}
+
 /// An entity that has a model.
 pub(crate) struct Shown {
     /// Index into `Scene::models`.
@@ -364,14 +370,24 @@ impl Scene {
         Ok(spawned)
     }
 
+    pub(crate) fn has_prefab(&self, name: &str) -> bool {
+        self.prefabs.iter().any(|prefab| prefab.name == name)
+    }
+
+    /// The prefab that something added was made from.
+    pub(crate) fn prefab_of(&self, spawned: &Spawned) -> &str {
+        &self.prefabs[spawned.prefab].name
+    }
+
     /// Turns a reserved entity into an object that is not in the layout. `own` are components that
-    /// the game chose, and they win over those of the prefab.
+    /// the game chose, and they win over those of the prefab. `saved` changes some of their fields.
     pub(crate) fn appear(
         &self,
         world: &mut World,
         entity: Entity,
         prefab: &str,
         own: &mut EntityBuilder,
+        saved: Option<&Components>,
         setup: &Setup,
     ) -> Result<()> {
         let Some(index) = self.prefabs.iter().position(|p| p.name == prefab) else {
@@ -380,12 +396,16 @@ impl Scene {
         };
         let start = own.get::<&Transform>().copied().unwrap_or_default();
         let mut object = EntityBuilder::new();
-        object.add_bundle((start, Start(start)));
+        object.add_bundle((start, Start(start), Spawned { prefab: index }));
         // Behind everything from the layout. Newer entities have higher numbers, more or less.
         let order = self.objects.len() + entity.id() as usize;
         self.build(index, order, start.matrix(), &mut object);
         attach(&self.prefabs[index].components, setup, &mut object)
             .with_context(|| format!("prefab {prefab}"))?;
+        if let Some(saved) = saved {
+            let applied = setup.saved.apply(saved, &mut object);
+            applied.with_context(|| format!("saved {prefab}"))?;
+        }
         world.insert(entity, object.build())?;
         world.insert(entity, own.build())?;
         Ok(())
@@ -594,7 +614,7 @@ mod tests {
         // What the game asks for wins over the prefab.
         let mut appear = |own: &mut EntityBuilder, prefab| {
             let entity = world.reserve_entity();
-            let result = scene.appear(&mut world, entity, prefab, own, &setup);
+            let result = scene.appear(&mut world, entity, prefab, own, None, &setup);
             result.map(|()| {
                 let door = Door::clone(&world.get::<&Door>(entity).unwrap());
                 (door, world.get::<&Transform>(entity).unwrap().position)

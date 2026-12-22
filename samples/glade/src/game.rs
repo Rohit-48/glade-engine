@@ -87,6 +87,7 @@ impl Game for Glade {
                 &["Start"]
             },
             can_continue: self.has_game,
+            pauses: false,
             help: KEYS,
         };
         match ctx.menu(ui, &menu) {

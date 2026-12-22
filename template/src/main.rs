@@ -36,6 +36,7 @@ impl Game for MyGame {
             title: "My game",
             entries: &["New game"],
             can_continue: true,
+            pauses: true,
             help: "Space turns the cube the other way",
         };
         if let Some(MenuEvent::Chosen("New game")) = ctx.menu(ui, &menu) {

@@ -1,0 +1,28 @@
+// Every sound of the shop. Saving this file while the game runs changes what you hear.
+//
+// files:    in assets/audio. With several, they take turns.
+// channel:  one of the channels below. Each of them has a slider in the settings.
+// level:    decibels. 0 plays the file as it is, and every 10 less sounds about half as loud.
+// looped:   repeats for ever.
+// pitch:    how much higher or lower it may be each time.
+// distance: how far from the camera a sound in the world has its level. The camera is about 16 metres away.
+(
+    channels: ["Music", "Effects"],
+    sounds: {
+        "music": (files: ["music.wav"], channel: "Music", level: -18.0, looped: true),
+        "step": (files: ["step_1.wav", "step_2.wav", "step_3.wav"], channel: "Effects", level: -18.0, pitch: 0.08, distance: 16.0),
+        "door": (files: ["door.wav"], channel: "Effects", level: -13.0, pitch: 0.04, distance: 16.0),
+        "water": (files: ["water.wav"], channel: "Effects", level: -9.0, pitch: 0.06, distance: 16.0),
+        "soil": (files: ["soil.wav"], channel: "Effects", level: -8.0, pitch: 0.08, distance: 16.0),
+        "seed": (files: ["seed.wav"], channel: "Effects", level: -13.0, pitch: 0.08, distance: 16.0),
+        "pot": (files: ["pot.wav"], channel: "Effects", level: -11.0, pitch: 0.06, distance: 16.0),
+        // For sales, and for shopping in the evening.
+        "coins": (files: ["coins.wav"], channel: "Effects", level: -11.0, pitch: 0.03),
+        // The first customer in the queue has something to ask.
+        "welcome": (files: ["welcome.wav"], channel: "Effects", level: -15.0),
+        // A price that is too high, or somebody who has waited too long.
+        "refuse": (files: ["refuse.wav"], channel: "Effects", level: -11.0),
+        "evening": (files: ["evening.wav"], channel: "Effects", level: -10.0),
+        "win": (files: ["win.wav"], channel: "Effects", level: -8.0),
+    },
+)

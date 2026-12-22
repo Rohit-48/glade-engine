@@ -217,6 +217,29 @@ pub fn place_for_new(world: &World) -> Option<Vec3> {
     first.map(|(_, place)| place)
 }
 
+/// Puts every pot that hangs in the air on a free place. That happens when the scene is loaded again while
+/// somebody holds one.
+pub fn tidy(world: &mut World) {
+    let mut spots = Vec::new();
+    for (_, start) in world.query_mut::<(&Spot, &Start)>() {
+        spots.push(start.0.position);
+    }
+    let mut pots = world
+        .query::<(Entity, &Pot, &Transform)>()
+        .without::<&ChildOf>();
+    let lost: Vec<_> = pots
+        .iter()
+        .filter(|(.., place)| !spots.iter().any(|s| s.distance(place.position) < ON_SPOT))
+        .map(|(entity, ..)| entity)
+        .collect();
+    drop(pots);
+    for pot in lost {
+        if let Some(spot) = place_for_new(world) {
+            let _ = world.insert_one(pot, Transform::at(spot));
+        }
+    }
+}
+
 /// Pots in the shop, and how many there is room for. A sold plant takes its pot along, but there is
 /// always room for the one that comes back.
 pub fn room(world: &World) -> (usize, usize) {

@@ -1,7 +1,7 @@
 //! Runs a game step by step. `app.rs` does it in real time, `headless.rs` without a window.
 
 use anyhow::{Context as _, Result};
-use hecs::{Entity, World};
+use hecs::{Entity, EntityBuilder, World};
 use winit::keyboard::KeyCode;
 
 use crate::{
@@ -10,14 +10,14 @@ use crate::{
     camera::Camera,
     family::{ChildOf, children_first, place_children},
     files::folder,
-    game::{Context, Game, Plugin, Setup},
+    game::{Appearing, Context, Game, Plugin, Setup},
     input::Input,
     menu::Page,
     plugins::Solids,
     random::Random,
     render::View,
-    save::{SaveFiles, SavedGame},
-    scene::{Placed, Scene},
+    save::{Added, Components, SaveFiles, SavedGame},
+    scene::{Placed, Scene, Spawned},
     settings::Settings,
     time::STEP,
     transform::Transform,
@@ -65,6 +65,7 @@ impl<G: Game> Runner<G> {
             physics: None,
             sounds: setup.channels.is_some().then(Default::default),
             menu: Page::default(),
+            paused: false,
             shown: camera,
             drawn: camera,
             aspect: WIDESCREEN,
@@ -83,6 +84,7 @@ impl<G: Game> Runner<G> {
             save_as: None,
             scene_edited: false,
             changed: Default::default(),
+            missed: Default::default(),
             quit: false,
             headless,
             flags: options.flags,
@@ -118,11 +120,43 @@ impl<G: Game> Runner<G> {
         let is_edited = edited.is_some();
         let scene = edited.as_ref().unwrap_or(&self.scene);
         let mut world = World::new();
-        let entities = scene.spawn(&mut world, &self.setup, saved)?;
-        let physics = match self.setup.physics {
+        let mut entities = scene.spawn(&mut world, &self.setup, saved)?;
+        let mut physics = match self.setup.physics {
             true => Some(Solids::new(scene, &entities)?),
             false => None,
         };
+        for name in saved.iter().flat_map(|game| &game.removed) {
+            let object = scene.objects.iter().position(|object| object.name == *name);
+            // The layout may have lost it too by now.
+            if let Some(object) = object {
+                remove(&mut world, physics.as_mut(), entities[object]);
+            }
+        }
+        for added in saved.iter().flat_map(|game| &game.added) {
+            if !scene.has_prefab(&added.prefab) {
+                let prefab = &added.prefab;
+                log::warn!("the saved game has added {prefab}, which is no longer in the scene");
+                continue;
+            }
+            let mut own = EntityBuilder::new();
+            own.add(added.place);
+            let entity = world.reserve_entity();
+            let appearing = Appearing {
+                entity,
+                prefab: added.prefab.clone(),
+                own,
+            };
+            let saved = Some(&added.components);
+            appear(
+                &mut world,
+                physics.as_mut(),
+                scene,
+                &self.setup,
+                appearing,
+                saved,
+            )?;
+            entities.push(entity);
+        }
         let ctx = &mut self.ctx;
         let old = (
             std::mem::replace(&mut ctx.physics, physics),
@@ -168,12 +202,46 @@ impl<G: Game> Runner<G> {
         let mut start = World::new();
         let started = self.scene.spawn(&mut start, &self.setup, None)?;
         let mut game = SavedGame::new(&self.scene_name);
+        let mut left = vec![false; self.scene.objects.len()];
         for (entity, placed) in self.world.query::<(Entity, &Placed)>().iter() {
+            left[placed.object] = true;
             let before = (&start, started[placed.object]);
             let changed = self.setup.saved.difference((&self.world, entity), before)?;
             if !changed.is_empty() {
                 game.add(&self.scene.objects[placed.object].name, changed);
             }
+        }
+        let gone = self.scene.objects.iter().zip(left);
+        let gone = gone.filter(|(_, left)| !left);
+        game.removed = gone.map(|(object, _)| object.name.clone()).collect();
+
+        let mut query = self.world.query::<(Entity, &Spawned, &Transform)>();
+        // A child belongs to something else, which has to add it again.
+        let query = query.iter().filter(|(entity, ..)| {
+            let is_child = self.world.satisfies::<&ChildOf>(*entity);
+            !is_child && self.setup.saved.worth_saving(&self.world, *entity)
+        });
+        let mut added: Vec<_> = query.collect();
+        // The same things always make the same file, however they got there.
+        let order = |place: &Transform| place.position.to_array().map(|x| x + 0.0);
+        added.sort_by(|(a, .., at), (b, .., other)| {
+            let by_place = order(at).partial_cmp(&order(other));
+            by_place.map_or(a.id().cmp(&b.id()), |o| o.then(a.id().cmp(&b.id())))
+        });
+        for (entity, spawned, place) in added {
+            let prefab = self.scene.prefab_of(spawned);
+            let before = start.reserve_entity();
+            let new = &mut EntityBuilder::new();
+            self.scene
+                .appear(&mut start, before, prefab, new, None, &self.setup)?;
+            let now = (&self.world, entity);
+            let mut components = self.setup.saved.difference(now, (&start, before))?;
+            components.remove("transform");
+            game.added.push(Added {
+                prefab: prefab.to_owned(),
+                place: *place,
+                components,
+            });
         }
         Ok(game)
     }
@@ -224,6 +292,18 @@ impl<G: Game> Runner<G> {
         let ctx = &mut self.ctx;
         self.camera_before = ctx.shown;
         self.focus_before = ctx.focus_distance;
+        self.steps += 1;
+        if ctx.paused {
+            // Plugins go on, because the settings can change how loud something is. What is ready and which
+            // files have changed waits for the game.
+            for plugin in &mut self.plugins {
+                plugin.step(&mut self.world, ctx);
+            }
+            ctx.settings.step();
+            ctx.missed.append(&mut ctx.changed);
+            return self.change_scene();
+        }
+        ctx.changed.append(&mut ctx.missed);
         if ctx.input.take_press(KeyCode::F2) {
             ctx.flying = !ctx.flying;
         }
@@ -244,7 +324,6 @@ impl<G: Game> Runner<G> {
         ctx.settings.step();
         ctx.changed.clear();
         settle(&mut self.world, ctx, &self.scene, &self.setup, Vec::new())?;
-        self.steps += 1;
         self.change_scene()
     }
 
@@ -276,30 +355,47 @@ fn settle(
     setup: &Setup,
     mut new: Vec<Entity>,
 ) -> Result<()> {
-    for mut appearing in std::mem::take(&mut ctx.appearing) {
-        let (entity, prefab) = (appearing.entity, &appearing.prefab);
-        scene.appear(world, entity, prefab, &mut appearing.own, setup)?;
-        if let Some(solids) = &mut ctx.physics
-            && let Some(model) = scene.solid(prefab)
-            && !world.satisfies::<&ChildOf>(entity)
-        {
-            let place = world.get::<&Transform>(entity)?.matrix();
-            let added = solids.add(model, place, entity);
-            added.with_context(|| format!("prefab {prefab} cannot be made solid"))?;
-        }
-        new.push(entity);
+    for appearing in std::mem::take(&mut ctx.appearing) {
+        new.push(appearing.entity);
+        appear(world, ctx.physics.as_mut(), scene, setup, appearing, None)?;
     }
     for entity in std::mem::take(&mut ctx.disappearing) {
-        // Asking twice does no harm.
-        let _ = world.despawn(entity);
-        if let Some(solids) = &mut ctx.physics {
-            solids.remove(entity);
-        }
+        remove(world, ctx.physics.as_mut(), entity);
     }
     place_children(world)?;
     new.retain(|entity| world.contains(*entity));
     ctx.ready = children_first(world, new)?;
     Ok(())
+}
+
+/// Puts something into the world that is not in the layout. `saved` are fields from a saved game.
+fn appear(
+    world: &mut World,
+    solids: Option<&mut Solids>,
+    scene: &Scene,
+    setup: &Setup,
+    mut appearing: Appearing,
+    saved: Option<&Components>,
+) -> Result<()> {
+    let (entity, prefab) = (appearing.entity, &appearing.prefab);
+    scene.appear(world, entity, prefab, &mut appearing.own, saved, setup)?;
+    if let Some(solids) = solids
+        && let Some(model) = scene.solid(prefab)
+        && !world.satisfies::<&ChildOf>(entity)
+    {
+        let place = world.get::<&Transform>(entity)?.matrix();
+        let added = solids.add(model, place, entity);
+        added.with_context(|| format!("prefab {prefab} cannot be made solid"))?;
+    }
+    Ok(())
+}
+
+fn remove(world: &mut World, solids: Option<&mut Solids>, entity: Entity) {
+    // Asking twice does no harm.
+    let _ = world.despawn(entity);
+    if let Some(solids) = solids {
+        solids.remove(entity);
+    }
 }
 
 /// A number that is different each time.

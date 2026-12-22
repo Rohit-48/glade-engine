@@ -6,8 +6,8 @@ The glade stays as the first sample game and as a visual regression test.
 
 This file replaces the "what comes next" part of `PLAN.md` after milestone 10.
 
-**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. Stages 1 to 3 of the plant shop are
-finished, and stage 3 waits for review.**
+**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. All 4 stages of the plant shop
+are finished, and stage 4 waits for review.**
 
 ## Instructions for Claude
 
@@ -49,7 +49,7 @@ Done means, for every milestone
 | Sample | Kind | What it forces the engine to have |
 |---|---|---|
 | **glade** | Mood piece, exists | Painterly look, grass, glass, skeletal animation |
-| **plant_shop** | Run a shop: grow plants, serve customers, buy upgrades. Stages 1 to 3 of 4 exist | Ink outlines, lamps, windows, picking with the mouse, several characters, game UI, paths, spawning |
+| **plant_shop** | Run a shop: grow plants, serve customers, buy upgrades. Finished | Ink outlines, lamps, windows, picking with the mouse, several characters, game UI, paths, spawning, saving what was added |
 | **marble** | Roll a ball through 3 short levels, collect, reach the goal | Rigid bodies, triggers, level changes, score, restart, a plain bright look |
 | **ruins** | Small third-person adventure: explore, avoid 2 kinds of enemies, open doors with keys | Many animated characters, enemy behaviour, checkpoints, indoor lights, saving |
 
@@ -208,7 +208,7 @@ Three volumes, varied pitch, versioned save, menu, live GPU times, Windows packa
   marked with `.saves::<T>()`. `.save_version(2, convert)` reads older files.
 - **Menu:** `ctx.menu(ui, &menu)` adds Continue, Settings and Quit to the game's own entries. Colours are the style section `menu`.
 - Different from the plan: no settings section of a game's own, because no sample needs one.
-- **Known limits:** objects that were added or removed while playing are not saved. The world goes on behind the menu.
+- The two known limits are gone since the shop's stage 4: added and removed objects are saved, and `Menu::pauses` stops the game.
 - **Maths:** none new. Decibels and falloff were in 10.
 
 ### 11. Split engine and game - finished
@@ -255,8 +255,9 @@ those milestones shrink. **Build none of these twice.**
 | | | Spawned things are solid, and stop being solid when they go | 15 |
 | | | `pick` tests the triangles instead of a box | 15 |
 | | | `Random::weighted` | new |
-| 4 | Animations (also `look`, `happy` and `annoyed`), sound, tutorial, menus, saving, package | Blending between clips | 17 |
+| 4, finished | Animations (also `look`, `happy` and `annoyed`), sound, tutorial, menus, saving, package | `ClipPlayer`: clips flow into each other, and report moments such as a footstep | 17 |
 | | | Saving objects that were added or removed | 10b's known limit |
+| | | A menu that stops the game (`Menu::pauses`) | 10b's known limit |
 
 Decided: the fastest plant grows in about 1.5 minutes, the slowest in about two days, and pots stay overnight. The shopkeeper and
 the customers share one skeleton. A day lasts about 4 minutes. 5 stars of reputation win, going bankrupt loses.
@@ -281,11 +282,11 @@ What stage 2 was missing or had to work around:
 |---|---|
 | A place in the queue needs its number in the scene file, because a game can't ask for an object's name in the layout | when a second sample needs it |
 | Spawned objects can only get what their prefab registers one step later, through `ctx.ready()` | stays: it is what `Ready` is for |
-| Editing the scene file while playing starts the shop's day again: customers and money are not in saved components | Shop 4 |
+| Editing the scene file while playing starts the shop's day again: customers and money are not in saved components | Shop 4, done: day, money and pots stay. Customers leave |
 | Finding the counter or the children of an object means looping over everything | when it gets slow |
 | Paths don't see people, so customers can walk through each other and the keeper | 17 |
 | Paths don't see furniture that appears later | Shop 3, done: the game makes new `Paths` after something was built |
-| Blending between clips is written in the game | Shop 4 |
+| Blending between clips is written in the game | Shop 4, done |
 | Colours, frames and fonts of the user interface are set by hand in egui | Shop 3, done |
 | Keys are fixed | 13 |
 
@@ -298,7 +299,19 @@ What stage 3 was missing or had to work around:
 | Bubbles over people cover each other in a long queue. The game only draws the important one on top | 16 |
 | A person counts as a box for `pick`, because the triangles follow the bones | when it bothers someone |
 | Playing by script (point at a thing, click, wait until something is done) is written in the shop's tests | when marble needs it |
-| Still open from stage 2: names from the layout, editing the scene restarts the day, blending between clips, fixed keys | see above |
+| Still open from stage 2: names from the layout, fixed keys | see above |
+
+What stage 4 was missing or had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| Only objects can be saved. The day, money and stars are the game's own, so the keeper carries a copy of them as a component | when a second sample needs it |
+| Children and what the game builds from data are not saved. The game builds bought stands again from the list of what is owned | stays: the list is enough, and it survives a changed layout |
+| Customers are not saved, so a saved game always goes on in the evening or at the start of a day | stays: a rule of this game |
+| `New game` replaces the old game without asking | 16 |
+| The glade still blends its clips itself, because its walk fades by speed. `ClipPlayer` fades by time | 17 |
+| The moments of a clip (a foot lands after a quarter) are numbers in the game, not marks in the clip | 17 |
+| Sounds can't be stopped or faded by a game. Music goes on through menus and evenings | when a sample needs it |
 
 Timers were planned here but not built: a number that counts down was enough every time.
 
@@ -357,7 +370,8 @@ No engine code. The result is a written comparison and the user's decision.
 - egui with a custom style was enough for the shop. Only build more if a sample needs it.
 
 ### 17. Animation and behaviour
-- Animation state machines in RON, clips limited to some bones, events in clips (a footstep, a hit).
+- Animation state machines in RON, clips limited to some bones, events as marks in clips (a footstep, a hit). Blending and asking
+  for a moment of a clip exist (`ClipPlayer`, from the shop).
 - Pathfinding on uneven ground (`Paths` from the shop knows one level floor), avoiding others, simple enemy states, sight checks.
 - **Maths:** A*, additive blending, steering.
 
@@ -389,7 +403,7 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
-- The order is 11, 10b, the plant shop (stages 1 to 4), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
+- The order is 11, 10b and the plant shop (all done), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.
 - 17 to 20 can change order to suit the game you want to make.
@@ -398,5 +412,5 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Prompt for the next session
 
-Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do stage 4 of the plant shop only, and stop for review.`
+Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do milestone 13 only, and stop for review.`
 For each later one: `Read docs/ENGINE_PLAN.md and do the next stage or milestone.`

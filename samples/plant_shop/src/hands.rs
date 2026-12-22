@@ -6,7 +6,8 @@ use engine::{Start, prelude::*};
 
 use crate::{
     PlantShop,
-    customers::{Customer, Match},
+    customers::{ANNOYED, Customer, HAPPY, Match},
+    lessons::Lesson,
     panels::Open,
     people::Person,
     pots::{Pot, place_for_new},
@@ -76,6 +77,16 @@ impl Action {
             Self::EmptyPot => "Empty the pot",
             Self::Offer => "Offer the plant",
             Self::Talk => "Talk to the customer",
+        }
+    }
+
+    fn sound(self) -> Option<&'static str> {
+        match self {
+            Self::PickUp | Self::PutDown | Self::TakeCan => Some("pot"),
+            Self::TakeSoil | Self::AddSoil | Self::EmptyPot => Some("soil"),
+            Self::Plant => Some("seed"),
+            Self::Water => Some("water"),
+            Self::ChooseSeed | Self::Offer | Self::Talk => None,
         }
     }
 
@@ -210,6 +221,9 @@ impl PlantShop {
             && let Ok(mut person) = world.get::<&mut Person>(self.keeper)
         {
             person.look_at = Some(look_at);
+            if let Some(sound) = action.sound() {
+                ctx.play(sound, look_at);
+            }
             if action.clip().is_some() {
                 person.busy = action.clip();
                 plan.doing = Some(action);
@@ -258,16 +272,19 @@ impl PlantShop {
         match (action, self.hands.clone()) {
             (Action::AddSoil, Hands::Soil(scoop)) => {
                 pot.soil = true;
+                self.books.learnt.insert(Lesson::Fill);
                 ctx.despawn(scoop);
                 self.hold(world, Hands::Empty);
             }
             (Action::Plant, Hands::Seed(seed, bag)) => {
                 (pot.plant, pot.growth, pot.wilt) = (Some(seed), 0.0, 0.0);
+                self.books.learnt.insert(Lesson::Sow);
                 ctx.despawn(bag);
                 self.hold(world, Hands::Empty);
             }
             (Action::Water, _) => {
                 pot.water = (pot.water + self.data.rules.watering).min(1.0);
+                self.books.learnt.insert(Lesson::Water);
             }
             (Action::EmptyPot, _) => *pot = Pot::default(),
             _ => {}
@@ -280,15 +297,15 @@ impl PlantShop {
             return;
         };
         self.put_away(world, ctx);
-        match self.seeds.get_mut(id).filter(|left| **left > 0) {
+        match self.books.seeds.get_mut(id).filter(|left| **left > 0) {
             Some(left) => *left -= 1,
             None => {
                 let price = self.data.express_price(&plant);
-                if price > self.money {
+                if price > self.books.money {
                     return self.say("You can't afford that".into());
                 }
-                self.money -= price;
-                self.ledger.express += price;
+                self.books.money -= price;
+                self.books.ledger.express += price;
             }
         }
         let bag = ctx.spawn(world, "seed_bag", (held(self.keeper, What::Seeds),));
@@ -322,6 +339,10 @@ impl PlantShop {
             customer.refused = Some(share);
             customer.patience -= customer.longest * rules.refusal;
             customer.say("That is too much!");
+            ctx.play("refuse", None);
+            if let Ok(person) = world.query_one_mut::<&mut Person>(entity) {
+                person.gesture = Some(ANNOYED);
+            }
             return;
         }
         let price = (usual as f32 * share).round() as i32;
@@ -337,10 +358,10 @@ impl PlantShop {
             _ => "Hm. That was expensive",
         });
         self.add_stars(self.data.rules.stars_for(share, is_good));
-        self.money += price + tip;
-        self.ledger.sold += 1;
-        self.ledger.income += price;
-        self.ledger.tips += tip;
+        self.books.money += price + tip;
+        self.books.ledger.sold += 1;
+        self.books.ledger.income += price;
+        self.books.ledger.tips += tip;
         self.say(match tip {
             0 => format!("+{price}"),
             _ => format!("+{price}, and {tip} as a tip"),
@@ -349,6 +370,11 @@ impl PlantShop {
         let _ = world.insert_one(pot, held(entity, What::Pot));
         self.hold(world, Hands::Empty);
         self.line.leave(world, &self.paths, entity, true);
+        if is_happy && let Ok(person) = world.query_one_mut::<&mut Person>(entity) {
+            person.busy = Some(HAPPY);
+        }
+        ctx.play("coins", None);
+        self.learn(Lesson::Sell);
         // They bring back an old pot, so the shop doesn't run out of them.
         if let Some(spot) = place_for_new(world) {
             ctx.spawn(world, "grow_pot", (Transform::at(spot),));
@@ -379,7 +405,7 @@ impl PlantShop {
         );
     }
 
-    fn put_down(&mut self, world: &mut World, thing: Entity, place: Transform) {
+    pub fn put_down(&mut self, world: &mut World, thing: Entity, place: Transform) {
         let _ = world.remove_one::<ChildOf>(thing);
         let _ = world.insert_one(thing, place);
         self.hold(world, Hands::Empty);
@@ -400,7 +426,7 @@ impl PlantShop {
             }
             Hands::Seed(id, bag) => {
                 ctx.despawn(bag);
-                *self.seeds.entry(id).or_default() += 1;
+                *self.books.seeds.entry(id).or_default() += 1;
                 self.hold(world, Hands::Empty);
             }
         }

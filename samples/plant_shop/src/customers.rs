@@ -10,6 +10,9 @@ use crate::{
 
 /// How long somebody's words stay above their head, in seconds.
 const WORDS: f32 = 3.0;
+/// Clips and their length in seconds.
+pub const HAPPY: (&str, f32) = ("happy", 1.5);
+pub const ANNOYED: (&str, f32) = ("annoyed", 1.5);
 
 /// A place in the queue. 0 is at the counter.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -133,6 +136,8 @@ pub struct Line {
     counter: Vec3,
     /// Seconds until the next customer comes.
     pub next: f32,
+    /// How many have come since the scene was loaded.
+    came: u32,
 }
 
 impl Line {
@@ -162,6 +167,7 @@ impl Line {
             inside: inside.0.position,
             counter,
             next: first,
+            came: 0,
         })
     }
 
@@ -197,6 +203,7 @@ impl Line {
             let rush = 1.0 + (data.rules.rush - 1.0) * today.fame;
             self.next = ctx.random.range(least..longest) * rush;
             self.come_in(world, ctx, data, today);
+            self.came += 1;
         }
         for (entity, customer, person) in world.query::<(Entity, &Customer, &Person)>().iter() {
             if customer.doing == Doing::Leaving && person.is_idle() {
@@ -244,7 +251,7 @@ impl Line {
             _ => Doing::Queuing(queue),
         };
         let patience = random.range(kind.patience.0..kind.patience.1);
-        let customer = Customer {
+        let mut customer = Customer {
             kind: kind.name.clone(),
             want,
             pays: random.range(kind.pays.0..kind.pays.1),
@@ -254,6 +261,12 @@ impl Line {
             refused: None,
             says: None,
         };
+        if today.day == 1 && self.came == 0 {
+            customer.want = Want::Plant(data.rules.first_wish.clone());
+            customer.pays = customer.pays.max(1.0);
+            let patience = data.rules.first_patience;
+            (customer.patience, customer.longest) = (patience, patience);
+        }
         let mut start = Transform::at(self.entrance);
         start.scale = Vec3::splat(kind.size);
         // Into the room.
@@ -300,6 +313,7 @@ impl Line {
                 // Still on the way.
             } else if left > 0.0 || queue >= self.places.len() {
                 person.look_at = Some(self.browse[place].1);
+                person.gesture = Some(("look", 0.1));
                 customer.doing = Doing::Looking(place, left - dt);
             } else {
                 customer.doing = Doing::Queuing(queue);
@@ -311,6 +325,15 @@ impl Line {
 
     /// Closes the gaps in the queue.
     fn move_up(&self, world: &mut World, paths: &Paths) {
+        // Somebody who is happy about a new plant needs the place a moment longer.
+        let mut all = world.query::<(&Customer, &Person)>();
+        let is_happy = |(customer, person): (&Customer, &Person)| {
+            customer.doing == Doing::Leaving && person.busy.is_some()
+        };
+        if all.iter().any(is_happy) {
+            return;
+        }
+        drop(all);
         let mut queue: Vec<_> = world
             .query::<(Entity, &Customer)>()
             .iter()
@@ -354,6 +377,9 @@ impl Line {
         }
         for entity in &gone {
             self.leave(world, paths, *entity, false);
+            if let Ok(person) = world.query_one_mut::<&mut Person>(*entity) {
+                person.busy = Some(ANNOYED);
+            }
         }
         gone.len() as u32
     }

@@ -1,16 +1,21 @@
-//! Days and evenings: what a day has brought, the rent, what the evening shop adds, and how it all ends.
+//! Days and evenings: the books, the rent, what the evening shop adds, and how it all ends.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use engine::{Start, prelude::*};
 
 use crate::{
     PlantShop,
-    data::{Adds, Upgrade},
+    data::{Adds, Rules, Upgrade},
+    hands::Hands,
+    lessons::Lesson,
     people::Person,
     pots,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
+    #[default]
     Open,
     /// What the day has brought.
     Summary,
@@ -21,7 +26,8 @@ pub enum Phase {
 }
 
 /// The books of one day.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Ledger {
     pub sold: u32,
     pub income: i32,
@@ -32,6 +38,47 @@ pub struct Ledger {
     /// Customers who had to wait too long.
     pub lost: u32,
     pub stars_before: f32,
+}
+
+/// How the shop is doing. The keeper carries a copy, and that is what a saved game remembers, next to the
+/// pots.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Books {
+    /// 0 until a new game has begun.
+    pub day: u32,
+    /// Seconds since the shop has opened.
+    pub time: f32,
+    pub phase: Phase,
+    pub ledger: Ledger,
+    pub money: i32,
+    /// Reputation.
+    pub stars: f32,
+    /// They had all the stars once.
+    pub reached_goal: bool,
+    pub has_won: bool,
+    /// Seeds in the cabinet, by `Plant::id`.
+    pub seeds: BTreeMap<String, u32>,
+    /// Upgrades that were bought, by their id.
+    pub owned: BTreeSet<String>,
+    /// What the tutorial doesn't have to explain any more.
+    pub learnt: BTreeSet<Lesson>,
+}
+
+impl Books {
+    pub fn new(rules: &Rules) -> Self {
+        Self {
+            day: 1,
+            ledger: Ledger {
+                stars_before: rules.start_reputation,
+                ..Default::default()
+            },
+            money: rules.start_money,
+            stars: rules.start_reputation,
+            seeds: rules.start_seeds.clone(),
+            ..Default::default()
+        }
+    }
 }
 
 /// Waits in the layout until something is bought.
@@ -47,41 +94,62 @@ pub struct ForSale {
 impl PlantShop {
     pub fn add_stars(&mut self, stars: f32) {
         let goal = self.data.rules.goal;
-        self.stars = (self.stars + stars).clamp(0.0, goal);
-        self.reached_goal |= self.stars >= goal;
+        self.books.stars = (self.books.stars + stars).clamp(0.0, goal);
+        self.books.reached_goal |= self.books.stars >= goal;
     }
 
     /// Seconds until the shop closes.
     pub fn left(&self) -> f32 {
-        (self.data.rules.day_seconds - self.time).max(0.0)
+        (self.data.rules.day_seconds - self.books.time).max(0.0)
     }
 
     /// Pays the rent once everybody has left.
-    pub fn end_day(&mut self) {
+    pub fn end_day(&mut self, world: &mut World, ctx: &mut Context) {
         self.close();
         self.plan = None;
-        self.ledger.rent = self.data.rules.rent_on(self.day);
-        self.money -= self.ledger.rent;
-        let phase = match (self.money, self.reached_goal && !self.has_won) {
+        // Nobody holds a pot all night.
+        match self.hands {
+            Hands::Pot(pot) => {
+                if let Some(spot) = pots::place_for_new(world) {
+                    self.put_down(world, pot, Transform::at(spot));
+                }
+            }
+            _ => self.put_away(world, ctx),
+        }
+        self.books.ledger.rent = self.data.rules.rent_on(self.books.day);
+        self.books.money -= self.books.ledger.rent;
+        let phase = match (
+            self.books.money,
+            self.books.reached_goal && !self.books.has_won,
+        ) {
             (..0, _) => Phase::Lost,
             (_, true) => Phase::Won,
             _ => Phase::Summary,
         };
-        self.has_won |= phase == Phase::Won;
+        self.books.has_won |= phase == Phase::Won;
+        ctx.play(
+            if phase == Phase::Won {
+                "win"
+            } else {
+                "evening"
+            },
+            None,
+        );
         self.enter(phase);
     }
 
     pub fn enter(&mut self, phase: Phase) {
-        self.phase = phase;
+        self.changed = true;
+        self.books.phase = phase;
         self.selected = 0;
         self.notice = None;
     }
 
     pub fn next_day(&mut self, world: &mut World) {
-        self.day += 1;
-        self.time = 0.0;
-        self.ledger = Ledger {
-            stars_before: self.stars,
+        self.books.day += 1;
+        self.books.time = 0.0;
+        self.books.ledger = Ledger {
+            stars_before: self.books.stars,
             ..Default::default()
         };
         self.line.next = self.data.rules.first_customer;
@@ -97,7 +165,7 @@ impl PlantShop {
     /// Whether something can still be bought, whatever it costs.
     pub fn is_for_sale(&self, world: &World, upgrade: &Upgrade) -> bool {
         match upgrade.adds {
-            Adds::Things => !self.owned.contains(&upgrade.id),
+            Adds::Things => !self.books.owned.contains(&upgrade.id),
             Adds::Pot => {
                 let (pots, spots) = pots::room(world);
                 pots < spots
@@ -105,13 +173,19 @@ impl PlantShop {
         }
     }
 
-    pub fn buy_seed(&mut self, id: &str) {
+    fn pay(&mut self, ctx: &mut Context, price: i32) {
+        self.books.money -= price;
+        self.changed = true;
+        ctx.play("coins", None);
+    }
+
+    pub fn buy_seed(&mut self, ctx: &mut Context, id: &str) {
         let Some(price) = self.data.plant(id).map(|plant| plant.seed_price) else {
             return;
         };
-        if price <= self.money {
-            self.money -= price;
-            *self.seeds.entry(id.to_owned()).or_default() += 1;
+        if price <= self.books.money {
+            self.pay(ctx, price);
+            *self.books.seeds.entry(id.to_owned()).or_default() += 1;
         }
     }
 
@@ -119,10 +193,10 @@ impl PlantShop {
         let Some(upgrade) = self.data.upgrades.iter().find(|u| u.id == id).cloned() else {
             return;
         };
-        if upgrade.price > self.money || !self.is_for_sale(world, &upgrade) {
+        if upgrade.price > self.books.money || !self.is_for_sale(world, &upgrade) {
             return;
         }
-        self.money -= upgrade.price;
+        self.pay(ctx, upgrade.price);
         match upgrade.adds {
             Adds::Pot => add_pot(world, ctx),
             Adds::Things => self.build(world, ctx, id),
@@ -130,7 +204,7 @@ impl PlantShop {
     }
 
     pub fn build(&mut self, world: &World, ctx: &mut Context, id: &str) {
-        self.owned.insert(id.to_owned());
+        self.books.owned.insert(id.to_owned());
         for (thing, start) in world.query::<(&ForSale, &Start)>().iter() {
             if thing.upgrade == id {
                 ctx.spawn(world, &thing.adds, (start.0,));

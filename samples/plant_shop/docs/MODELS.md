@@ -1,4 +1,4 @@
-# Models for the plant shop
+# Models and sounds for the plant shop
 
 Every model exists as a placeholder in `assets/models`. Export yours over the same file name and it shows up while the
 game runs. The scripts in `blender/` never overwrite an existing file.
@@ -117,9 +117,9 @@ Clips, 24 frames a second. All stay on the spot, the game moves the person:
 | `carry_idle` | 72 | yes | 2, exists | Arms hold a pot at `carry` |
 | `carry_walk` | 24 | yes | 2, exists | Same steps as `walk` |
 | `water` | 48 | yes | 2, exists | Leans forward and tips the can by turning `carry`. Plays for 1.6 seconds |
-| `look` | 72 | yes | 4 | A customer bends towards a shelf |
-| `happy` | 36 | no | 4 | Small jump or raised arms |
-| `annoyed` | 36 | no | 4 | Shakes the head, taps a foot |
+| `look` | 72 | yes | 4, exists | A customer bends towards a shelf |
+| `happy` | 36 | no | 4, exists | Two small hops, holding a pot at `carry` |
+| `annoyed` | 36 | no | 4, exists | Hands at the hips, shakes the head, taps a foot |
 
 ## Layout and texture
 - `layout.glb` holds only empties. Each is named after its prefab, plus a number: `pot_small.012`. Move them in Blender to
@@ -127,3 +127,22 @@ Clips, 24 frames a second. All stay on the spot, the game moves the person:
   appear, enter, look around and wait. `sunny_stand_a`, `sunny_stand_b`, `shady_shelf`, their `..._spot`, `grow_lamp`, `sprinkler_bench` and
   `sprinkler_window` are places where something appears once it is bought.
 - `leaf_mask.png`, 4096 x 4096: white lets the sun through, black is a leaf shadow.
+
+## Sounds
+WAV files in `assets/audio`, mono, made by `tools/placeholder_sounds.py`. Export yours over the same name. `assets/audio.ron` sets loudness,
+channel and variation, and can name more files for one sound: they take turns.
+
+| File | Length | When |
+|---|---|---|
+| `music` | 32 s, loops without a gap | Always. Quiet and slow |
+| `step_1` to `step_3` | 0.2 s | A foot lands, for everybody in the shop |
+| `door` | 0.8 s | The door starts to open |
+| `soil` | 0.6 s | Taking soil, filling and emptying a pot |
+| `seed` | 0.4 s | Planting |
+| `water` | 1.5 s | Watering, as long as the clip `water` |
+| `pot` | 0.4 s | Picking up and putting down a pot or the can |
+| `coins` | 0.8 s | A sale, and buying something in the evening |
+| `welcome` | 1.2 s | A customer is first in the queue |
+| `refuse` | 0.5 s | A price is too high, or somebody gives up |
+| `evening` | 2.2 s | The day is over |
+| `win` | 2.6 s | 5 stars |

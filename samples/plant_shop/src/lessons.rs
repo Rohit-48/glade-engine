@@ -1,0 +1,202 @@
+//! The tutorial of the first day. It looks at what the player has in their hands and says what comes next,
+//! so nobody can get lost by doing things in another order.
+
+use engine::prelude::*;
+
+use crate::{
+    PlantShop,
+    customers::{Customer, Match},
+    hands::{Hands, Usable, What},
+    panels::Open,
+    pots::Pot,
+};
+
+/// How long the last words stay, in seconds.
+const GOODBYE: f32 = 14.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Lesson {
+    Fill,
+    Sow,
+    Water,
+    Sell,
+    Goodbye,
+}
+
+pub const LESSONS: [Lesson; 5] = [
+    Lesson::Fill,
+    Lesson::Sow,
+    Lesson::Water,
+    Lesson::Sell,
+    Lesson::Goodbye,
+];
+
+/// What to do now, and the thing to do it with.
+pub struct Advice {
+    pub title: String,
+    pub text: String,
+    pub target: Option<Entity>,
+}
+
+impl PlantShop {
+    /// The first one that the player hasn't done yet. None after the first day.
+    pub fn lesson(&self) -> Option<Lesson> {
+        let open = |lesson: &Lesson| !self.books.learnt.contains(lesson);
+        LESSONS
+            .into_iter()
+            .find(open)
+            .filter(|_| self.books.day == 1)
+    }
+
+    pub fn learn(&mut self, lesson: Lesson) {
+        self.books.learnt.insert(lesson);
+    }
+
+    pub fn skip_lessons(&mut self) {
+        self.books.learnt.extend(LESSONS);
+    }
+
+    /// Ends the last lesson after a while.
+    pub fn step_lessons(&mut self, ctx: &mut Context) {
+        if ctx.input.take_press(KeyCode::KeyT) && self.lesson().is_some() {
+            self.skip_lessons();
+        }
+        if self.lesson() == Some(Lesson::Goodbye) {
+            self.goodbye += ctx.dt();
+            if self.goodbye > GOODBYE {
+                self.learn(Lesson::Goodbye);
+            }
+        }
+    }
+
+    pub fn advice(&self, world: &World) -> Option<Advice> {
+        let lesson = self.lesson()?;
+        let (title, (text, target)) = match lesson {
+            Lesson::Fill => ("Fill a pot", self.how_to_fill(world)),
+            Lesson::Sow => ("Plant a seed", self.how_to_sow(world)),
+            Lesson::Water => ("Water it", self.how_to_water(world)),
+            Lesson::Sell => ("Sell a plant", self.how_to_sell(world)),
+            Lesson::Goodbye => {
+                let text = "Point at a plant to see what it needs. Keep growing and selling until the shop \
+                            closes. The rent is due every evening.";
+                return Some(Advice {
+                    title: "Well done!".into(),
+                    text: text.into(),
+                    target: None,
+                });
+            }
+        };
+        let number = 1 + LESSONS.iter().position(|l| *l == lesson)?;
+        Some(Advice {
+            title: format!("{number} of {}: {title}", LESSONS.len() - 1),
+            text: text.into(),
+            target,
+        })
+    }
+
+    fn how_to_fill(&self, world: &World) -> (&'static str, Option<Entity>) {
+        match self.hands {
+            Hands::Soil(_) => (
+                "Click an empty pot to put the soil in.",
+                find_pot(world, |pot| !pot.soil),
+            ),
+            Hands::Pot(_) => PUT_DOWN,
+            _ => ("Click the box of soil.", find(world, What::Soil)),
+        }
+    }
+
+    fn how_to_sow(&self, world: &World) -> (&'static str, Option<Entity>) {
+        match self.hands {
+            _ if self.open == Some(Open::Seeds) => {
+                ("Choose a seed. You have three moon ferns.", None)
+            }
+            Hands::Seed(..) => (
+                "Click a pot with soil in it.",
+                find_pot(world, |pot| pot.soil && pot.plant.is_none()),
+            ),
+            Hands::Pot(_) => PUT_DOWN,
+            _ => (
+                "Click the white cabinet with the seeds.",
+                find(world, What::Seeds),
+            ),
+        }
+    }
+
+    fn how_to_water(&self, world: &World) -> (&'static str, Option<Entity>) {
+        match self.hands {
+            Hands::Can(_) => {
+                let mut pots = world.query::<(Entity, &Pot)>();
+                let planted = pots
+                    .iter()
+                    .filter(|(_, pot)| pot.plant.is_some() && !pot.is_dead());
+                let driest = planted.min_by(|a, b| a.1.water.total_cmp(&b.1.water));
+                (
+                    "Click the pot with the new seed. The mark on its blue bar shows how much water it likes.",
+                    driest.map(|(entity, _)| entity),
+                )
+            }
+            Hands::Pot(_) => PUT_DOWN,
+            _ => ("Take the watering can.", find(world, What::Can)),
+        }
+    }
+
+    fn how_to_sell(&self, world: &World) -> (&'static str, Option<Entity>) {
+        if self.open == Some(Open::Talk) {
+            return ("Send them away, or close this and let them wait.", None);
+        }
+        let Some(first) = self.line.first(world) else {
+            return (
+                "Somebody will come to the counter soon. Look after your plants until then.",
+                None,
+            );
+        };
+        if self.open == Some(Open::Price) {
+            let customer = world.get::<&Customer>(first);
+            let text = match customer.is_ok_and(|customer| customer.refused.is_some()) {
+                true => "That was too much for them. Choose a lower price.",
+                false => "Choose a price. A fair one makes them happy, and that brings stars.",
+            };
+            return (text, None);
+        }
+        let fits = |pot: &Pot| {
+            let plant = pot.plant.as_deref().and_then(|id| self.data.plant(id));
+            let customer = world.get::<&Customer>(first);
+            pot.is_ready()
+                && plant.is_some_and(|plant| {
+                    customer.is_ok_and(|customer| customer.want.fits(plant) != Match::No)
+                })
+        };
+        let is_held = |held: Entity| world.get::<&Pot>(held).is_ok_and(|pot| fits(&pot));
+        match (&self.hands, find_pot(world, fits)) {
+            (Hands::Pot(held), _) if is_held(*held) => ("Click the customer.", Some(first)),
+            (Hands::Pot(_), _) => PUT_DOWN,
+            (_, None) => (
+                "You have nothing for this customer yet. Click them to say so, or let them wait while it grows.",
+                Some(first),
+            ),
+            (Hands::Empty, wanted) => (
+                "This customer wants a plant that is ready. Pick it up.",
+                wanted,
+            ),
+            _ => ("Press Q to empty your hands.", None),
+        }
+    }
+}
+
+const PUT_DOWN: (&str, Option<Entity>) = ("Put the pot down on a free place first.", None);
+
+fn find(world: &World, what: What) -> Option<Entity> {
+    let mut all = world.query::<(Entity, &Usable)>();
+    let found = all.iter().find(|(_, usable)| usable.what == what);
+    found.map(|(entity, _)| entity)
+}
+
+/// The first one from the left.
+fn find_pot(world: &World, fits: impl Fn(&Pot) -> bool) -> Option<Entity> {
+    let mut all = world
+        .query::<(Entity, &Pot, &Transform)>()
+        .without::<&ChildOf>();
+    let fitting = all.iter().filter(|(_, pot, _)| fits(pot));
+    let first = fitting.min_by(|a, b| a.2.position.x.total_cmp(&b.2.position.x));
+    first.map(|(entity, ..)| entity)
+}
