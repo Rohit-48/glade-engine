@@ -1,0 +1,5 @@
+// Every value that shapes the look lives here. Colours are sRGB hex, as in any colour picker.
+(
+    // Darkest background tone measured in docs/reference.png.
+    background: "#011a1a",
+)

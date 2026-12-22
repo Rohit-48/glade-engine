@@ -1,0 +1,320 @@
+# Glade: plan
+
+A small Rust 3D engine and one demo scene: a small creature in a dark forest glade, a pool of
+warm light, and a glass lantern it can wake up. "Glade" is a working name.
+
+**Status: milestone 0 done, waiting for review. Next: milestone 1.**
+
+## 1. Decisions
+
+### Yours
+
+| Topic | Decision |
+|---|---|
+| Reference | Received and saved as `docs/reference.png`. Section 9 holds what I measured. |
+| Build | Native Windows, MSVC toolchain, repo at `C:\dev\glade`. I run cargo from WSL through PowerShell. |
+| Assets | You model them in Blender. I supply the export spec (section 7) and placeholders. |
+| Camera | Guided diorama: follows the character, with limited orbit and zoom. |
+
+### Mine, please check
+
+1. **Vulkan only.** One backend means one set of bugs, and WGSL reaches it without a DirectX
+   shader compiler.
+2. **The player is a small creature**, seen close up. It is a capsule in milestone 8 and your model in milestone 9.
+3. **The one interaction:** walk up to the lantern and press E. The liquid rises, the markings
+   light up and a sound plays. Save/load stores this state and the player position.
+4. **The light pool is sunlight through a gap in the leaves.** The spotlight points the same way
+   as the sun, so one shadow map serves both. A second shadow map would cost GPU time for a
+   difference nobody would see.
+5. **4x MSAA (edge smoothing) is added.** You didn't list anti-aliasing, but thin grass at 1080p
+   shimmers badly without it. TAA would smear moving grass, and it makes screenshots depend on
+   earlier frames.
+6. **Layout comes from Blender, meaning comes from RON.** You place empties named after prefabs
+   (`rock_a.003`) and export `layout.glb`. The RON file says what `rock_a` is. Nobody types
+   coordinates by hand.
+7. **Depth of field runs before bloom**, so blurred highlights glow as they would in a lens.
+8. **Creature-sized units.** The reference is a macro shot: the creature is about as long as one
+   grass blade. So 1 unit = about one creature length, not 1 metre. At true scale the creature
+   would be a few centimetres long, and physics tolerances behave badly that small.
+9. **Rocks grow real moss tufts.** In the reference the moss has a fuzzy, leafy outline that
+   colour blending alone can't give. The grass system also scatters very short blades on
+   up-facing rock surfaces. This adds to your blend by normal and doesn't replace it.
+10. **No sky.** The reference has none. A dark wall of large leaves closes the background.
+11. **Extra crates:** `egui-winit`, `egui-wgpu`, `pollster`, `bytemuck`, `image` (PNG), `log`,
+   `env_logger`, `anyhow`. Random numbers and argument parsing are a few lines of our own.
+
+## 2. Facts checked on 22 Dec 2026
+
+Crate versions come from the crates.io index. API notes come from the published crate source.
+
+| Crate | Pin | Note |
+|---|---|---|
+| wgpu | 30.0.2 | 31 exists. egui-wgpu 0.38.1 requires `^30.0`, as you said. |
+| winit | 0.30.13 | |
+| glam | 0.33.12 | rapier3d 0.36 reaches glam through `glamx`, which requires `^0.33`. |
+| **kira** | **=0.12.5** | **0.12.6 moved to glam 0.34.** An exact pin avoids two glam versions. |
+| rapier3d | 0.36.1 | Includes `KinematicCharacterController`. |
+| egui, egui-wgpu, egui-winit | 0.38.1 | Needs Rust 1.95, which sets our minimum version. |
+| gltf / hecs / ron | 1.4.1 / 0.11.4 / 0.12.3 | |
+| serde / notify | 1.0.230 / 9.0.1 | |
+
+wgpu 30 details that older tutorials get wrong:
+- `push_error_scope` returns a guard, and you call `.pop()` on the guard.
+- Getting the next surface texture returns a `CurrentSurfaceTexture` enum, with cases such as
+  `Suboptimal`, `Timeout` and `Occluded`.
+- `bind_group_layouts` takes `Option`s, and `enumerate_adapters` is async.
+
+Your machine:
+- RTX 3050 6 GB Laptop, 95 W limit. **The Intel GPU drives the 1920x1080 120 Hz display**, so we
+  must request the high-performance adapter and log which one we got.
+- VS Build Tools and the Windows SDK are installed. Rust 1.100.1 was installed for milestone 0.
+- C: has 48 GB free. Rust build folders can grow to many GB, so I will watch the size.
+
+## 3. Architecture
+
+One Cargo package: a library (the engine) and a binary (the demo).
+
+```
+winit events -> input
+                  |
+   fixed update, 60 Hz: input -> character -> physics -> interaction -> animation
+                  |  keeps the previous and current transforms
+   render, any rate: interpolate -> extract visible items -> passes -> present
+```
+
+- **Fixed update.** An accumulator collects real time and spends it in 1/60 s steps. Rendering
+  blends the last two states by the leftover fraction. On your 120 Hz display this matters:
+  without it, every second frame would repeat.
+- **ECS (hecs)** holds game objects. Terrain and grass are plain renderer data, because nothing
+  queries individual blades.
+- **Extract step.** The renderer gets a flat list of draw items and never touches the ECS.
+- **Materials** are a small fixed enum: `Ramp`, `Terrain`, `MossRock`, `Foliage`, `Grass`,
+  `Glass`, `Liquid`, `Glow`. There is no material graph.
+- **Passes** are plain functions called in order. There is no render graph.
+- **Style** is one `Style` struct loaded from `style.ron`, edited by egui and uploaded as one
+  uniform buffer. A "Save style" button writes it back.
+- **Hot reload.** `notify` watches `assets/`. Changes are debounced and applied between frames. A
+  shader is compiled inside an error scope, and the live pipeline is swapped only on success. On
+  failure the old one stays and the error is logged with file and line.
+- **Headless.** `--scene demo --frame 120 --shot out.png` runs 120 fixed steps with a fixed seed,
+  renders offscreen through the same passes and saves a PNG. It hides the UI, disables hot reload
+  and exits non-zero on any wgpu error. `--timings` renders extra frames after a warm-up and
+  prints the median GPU time per pass.
+
+Conventions: 1 unit = one creature length, +Y up, right-handed, colours authored in sRGB and converted to linear once
+on load.
+
+## 4. Render pass order
+
+Scene colour is `Rgba16Float` at 1080p. Depth is `Depth32Float`, reversed (near = 1, far = 0).
+Budgets are **my estimates, not measurements**. Real numbers replace them from milestone 4.
+
+| # | Pass | Output | What happens | Budget ms |
+|---|---|---|---|---|
+| 1 | Sun shadow | 2048² depth | Rocks, props, leaf cards, creature. Grass receives but doesn't cast. | 1.0 |
+| 2 | Opaque | HDR + depth, 4x | Props, rocks and creature, then terrain | 2.0 |
+| 3 | Foliage | same, 4x | Grass, moss tufts, flowers, leaf cards, leaf wall. Resolves to `scene_opaque`. | 3.5 |
+| 4 | Glass | same, 4x | Liquid, glow marks, glass. Reads `scene_opaque` for refraction. Resolves to `scene_hdr`. | 0.6 |
+| 5 | Blur setup | half-res | Nearest depth of 4 samples, blur radius, near/far split | 0.4 |
+| 6 | Depth of field | half-res | Gather blur, near and far layers separately | 1.8 |
+| 7 | Bloom | 5 mips | Downsample, then upsample | 0.8 |
+| 8 | Composite | 8-bit | Combine, exposure, tonemap, grade, vignette, dither, sRGB encode | 0.5 |
+| 9 | UI | 8-bit | egui | 0.3 |
+| | **Total** | | Hard limit 16.6 | **10.9** |
+
+Why it is arranged this way:
+- Passes 2 and 3 are separate so that grass gets its own GPU timing.
+- Glass writes depth. Otherwise the lantern would be blurred by the distance of whatever is
+  *behind* it.
+- The tonemap happens once, in pass 8. Everything before it is linear HDR.
+- From milestone 6 the surface uses a non-sRGB format and pass 8 encodes sRGB itself, because egui
+  blends in gamma space. Until then the surface is sRGB and the GPU does the encoding.
+
+## 5. File layout
+
+```
+glade/
+  Cargo.toml  Cargo.lock  rust-toolchain.toml  .gitattributes
+  CLAUDE.md  PLAN.md
+  docs/        reference.png, shots/m01.png ...
+  src/
+    lib.rs  main.rs        engine library / demo entry and CLI
+    app.rs                 window, event loop, fixed timestep
+    headless.rs            screenshot and timing mode
+    input.rs  camera.rs  style.rs  scene.rs  reload.rs
+    assets/                gltf.rs, texture.rs, mesh.rs
+    render/                mod.rs (pass order), gpu.rs, shader.rs, timing.rs,
+                           shadow.rs, opaque.rs, grass.rs, foliage.rs, glass.rs, post.rs, ui.rs
+    game/                  physics.rs, character.rs, interact.rs, anim.rs, audio.rs, save.rs, menu.rs
+  assets/
+    scenes/demo.ron  style.ron
+    shaders/               common.wgsl, ramp.wgsl, grass.wgsl, ...
+    models/  textures/  audio/
+  blender/                 your .blend sources, placeholders.py
+  tests/
+```
+
+Files appear only when their milestone needs them. WGSL has no includes, so `shader.rs` supports
+one textual `#include "common.wgsl"` line and nothing more.
+
+## 6. Milestones
+
+Every milestone also meets your DONE MEANS list: fmt, clippy, tests, no wgpu errors, screenshot
+compared with the reference, 3 biggest gaps, PLAN.md updated, commit, stop.
+
+### 0. Repo and window
+- **Tasks:** install Rust with rustup (I ask first), move this folder to `C:\dev\glade`, git init,
+  dependencies (each added when first used), window, clear colour, resize and minimise handling, logging, CLAUDE.md.
+- **Maths:** linear versus sRGB colour, and why lighting is computed in linear.
+- **Risk:** wrong GPU chosen. We log the adapter name and warn if it isn't the NVIDIA one.
+- **Screenshot:** screenshot mode arrives in milestone 1, so this one is a window capture.
+
+### 1. Triangle to textured cube, screenshot mode
+- **Tasks:** pipeline, reversed depth, fly camera for development, textured cube, fixed timestep,
+  headless PNG output.
+- **Maths:** model, view and projection matrices, perspective divide, why reversed depth is more
+  precise.
+- **Tests:** projection maps near to 1 and far to 0. Two headless runs give identical pixels.
+- **Risk:** texture readback needs rows padded to 256 bytes, a classic source of skewed images.
+
+### 2. glTF, RON scenes, hot reload
+- **Tasks:** mesh and texture loading with mipmaps, prefab table, `layout.glb` empties, shader,
+  style and scene reload, first egui panel, placeholder models.
+- **Maths:** quaternions, transform hierarchies, tangent-free normals (inverse transpose).
+- **Tests:** RON round trip. A broken shader keeps the old pipeline.
+- **Risk:** editors save in several steps, so a file may be read half-written. Debounce and retry.
+
+### 3. Light, shadow, fog
+- **Tasks:** ramp lighting from colour stops in RON, sun shadow with soft filtering, spotlight with
+  leaf mask, height fog, sliders for all of it.
+- **Maths:** Lambert and half-Lambert, ramps as a 1D lookup, projecting a point into light space,
+  exponential fog.
+- **Risk:** shadow acne or floating shadows. Use slope and normal bias, and snap the shadow map to
+  whole texels. Shadows feed *into* the ramp, so they turn blue-green, not black.
+
+### 4. Terrain, moss rocks, grass
+- **Tasks:** terrain mesh with painted grass density, moss by upward normal plus noise, moss tufts, grass in
+  chunks, wind, frustum culling, distance fade, **GPU timings per pass**.
+- **Grass design:** each blade is real geometry with 7 vertices near and 3 far, so it needs no
+  alpha texture. Blades scatter over terrain triangles by area and painted density, and copy the
+  terrain normal. Each chunk is stored in random order, so drawing only the first N blades thins
+  it evenly. Blades shrink before they disappear, which hides popping.
+- **Starting size:** about 60,000 visible blades plus 40,000 moss tufts, tuned by measurement.
+  The reference uses *broad, long, clearly separate* blades, not a fine lawn, so blade width and
+  curve matter more than count. A few tall, pale blades stand above the rest.
+- **Maths:** plane tests for culling, barycentric scattering, scrolling noise for wind, bending a
+  blade while keeping its length.
+- **Risk:** the largest GPU cost in the project. Fallbacks in order: fewer blades, earlier
+  3-vertex blades, 2x MSAA.
+
+### 5. Flowers and leaf cards
+- **Tasks:** alpha-tested two-sided foliage, alpha-to-coverage edges, light through leaves, sway
+  from vertex colour, dark foreground leaves framing the camera view, leaf wall behind.
+- **Maths:** wrapped and back lighting for fake translucency, why alpha shrinks in mipmaps.
+- **Risk:** leaves thinning out at distance. Rescale alpha per mip to preserve coverage.
+
+### 6. Post chain
+- **Tasks:** passes 5 to 8, focus that follows the subject smoothly, all sliders.
+- **Maths:** thin lens and circle of confusion, why a small-to-large blur chain is cheap, tone
+  curves, lift/gamma/gain.
+- **Risk:** blurred foreground leaves are the hardest part, because they must spread *over* sharp
+  objects. That is why the near layer is separate. Expect tuning here.
+
+### 7. Glass, liquid, glow
+- **Tasks:** fresnel edges, refraction by offset, coloured liquid with a tilting surface, glowing
+  markings that feed bloom.
+- **Maths:** Schlick fresnel, Snell's law and our cheap version, absorption with depth (Beer's
+  law), a damped spring for slosh.
+- **Risk:** transparent sorting. There is one glass object, so the order is fixed: back glass,
+  liquid, marks, front glass.
+
+### 8. Physics, character, camera, interaction
+- **Tasks:** Rapier colliders from `col_` meshes, character controller, follow camera with limits,
+  lantern interaction, grass bending around the player.
+- **Maths:** move-and-slide, slope limits, frame-rate independent smoothing (`1 - exp(-k*dt)`).
+- **Risk:** camera jitter. The camera follows the *interpolated* position, not the physics one.
+
+### 9. Skeletal animation
+- **Tasks:** skin loading, clip sampling, crossfade between idle, walk and interact, GPU skinning
+  in the main and shadow passes.
+- **Maths:** joint matrices and inverse bind matrices, slerp, weighted blending.
+- **Risk:** export mistakes. A loader check reports bad weights or missing clips by name.
+
+### 10. Finish
+- **Tasks:** ambient loop, footsteps and lantern sound (kira), menu (start, continue, volume,
+  quit), save/load in RON, on-screen timings, release zip, run test from a clean folder.
+- **Maths:** decibels and distance falloff.
+- **Risk:** works only on this machine. Link the C runtime statically and find assets relative to
+  the exe.
+
+## 7. Assets you make
+
+Code never waits for you: I make plain placeholders with a Blender script. The *look* of a
+milestone can't be judged properly until your model is in. Triangle counts are guides.
+
+| Needed for | Asset | Guide |
+|---|---|---|
+| M4 | `terrain.glb` | 40 x 40 units, up to 20k tris. Vertex colour R = grass density, G = moss, B = path. |
+| M4 | `rock_a`, `rock_b`, `rock_c` | Up to 2k tris, big rounded boulders, 3 to 6 units wide, smooth shaded, no baked moss |
+| M4 | `layout.glb` | Empties only, named after prefabs |
+| M5 | `flower_a`, `flower_b`, `flower_c` | One tall, one low cluster, one tiny white. Up to 300 tris each. Vertex colour R = sway (0 at root), G = gradient. |
+| M5 | `leaf_card_a`, `leaf_card_b`, `leaf_mask.png` | Broad pointed leaves. One 1024² leaf texture with alpha, plus a greyscale mask for the light |
+| M7 | `lantern.glb` | Separate meshes `glass`, `liquid`, `marks`. Closed surfaces, UVs on `marks`. |
+| M9 | `creature.glb` | Up to 8k tris, 40 bones, 4 weights per vertex. Clips `idle`, `walk`, `interact`. |
+| M10 | Audio | Ambience, footsteps, lantern. Synthesised placeholders until you choose. |
+
+Export rules: glTF binary, +Y up, scale and rotation applied, modifiers applied, 1 Blender metre = 1 unit (one creature length),
+origin at the base. Collision meshes start with `col_`. Material names match the RON material
+table. Your own designs, please: the reference's creature is a red
+frilled caterpillar and its device is a white-capped measuring cylinder with a scale, a pointer,
+a number and a blue hose. Avoid all of those.
+
+## 8. Risks across the project
+
+| Risk | Response |
+|---|---|
+| GPU time over 16.6 ms | Measured from M4. Cut in order: grass count, blur samples, MSAA. |
+| Laptop power limits skew timings | Warm up, use the median, note plugged in or on battery. |
+| Final art arrives late | Placeholders keep the code moving. The look is re-checked when a model lands. |
+| The style drifts toward generic 3D | Compare every milestone with the reference. Style values stay live-editable. |
+| Scope creep | If the demo doesn't use it, it isn't built. |
+
+## 9. Style targets, from `docs/reference.png`
+
+Colours are averages of small areas in the image, so they already include its lighting and grade.
+They are what the final picture should land on, not values to type in as surface colours.
+
+| Area | Colour | Area | Colour |
+|---|---|---|---|
+| Moss, lit | `#93aa3d` | Moss, shade | `#143515` |
+| Rock, lit | `#dcc379` | Rock, shade | `#2d3c31` |
+| Grass, lit | `#729931` | Grass, middle | `#32641e` |
+| Grass, dark front | `#1d2a26` | Background leaves | `#274d2d` |
+| Darkest background | `#011a1a` | Bottom corners | `#041d10`, `#0d210d` |
+| Glow markings | `#c1dbdb` | Coral flower | `#a0664f` |
+
+Brightness on a 0 to 255 scale: median 48, 95th percentile 166, 99th percentile 199. **Half of
+the picture is very dark and almost nothing is pure white.** This is the easiest thing to get
+wrong, so every screenshot is checked against these three numbers.
+
+What makes the look, most important first:
+1. **Hue shifts with light.** Shade is green to teal, light is yellow-green. The ramp must change
+   colour, not only brightness.
+2. **One small pool of light** on the mossy rock, falling off quickly, with leaf-shaped breaks.
+3. **Large shapes.** Broad blades, big round rocks and wide leaves, with little fine texture.
+4. **Low camera and long lens**, close to the ground, with a sharp middle distance. Front flowers
+   and the back leaf wall are soft, but their shapes stay readable. The blur is moderate.
+5. **Fuzzy moss outline** where the rock meets the light.
+6. **Glow is thin and cool:** near-white cyan lines with a tight halo, not a wide haze.
+7. **Glass is almost invisible** except for pale edges. Refraction is weak and the liquid is milky.
+8. **Small warm accents** (coral, magenta, yellow) against the green, kept to the frame edges.
+
+## Log
+
+- 22 Dec 2026: plan written, then revised against the reference image.
+- 22 Dec 2026: plan approved. **Milestone 0 done.**
+  - Checked: fmt, clippy, 4 tests. The window opens on the RTX 3050, survives resize, minimise and
+    restore, and closes with no wgpu errors. A broken style file gives a clear error and a failure
+    exit code.
+  - Screenshot `docs/shots/m00.png` is exactly `#011a1a`, the reference's darkest background.
+  - Biggest gaps to the reference: no geometry, no light, no depth or blur. All expected here.
