@@ -8,8 +8,8 @@ use gltf::animation::{Interpolation, util::ReadOutputs};
 
 use crate::transform::Blend;
 
-/// Must match `MAX_JOINTS` in `common.wgsl`.
-pub const MAX_JOINTS: usize = 64;
+/// Vertices store the number of a joint in one byte.
+const MAX_JOINTS: usize = 256;
 
 /// A joint's place relative to its parent. Kept in three parts because matrices don't blend well:
 /// halfway between two rotation matrices is usually not a rotation.
@@ -63,6 +63,7 @@ impl Blend for Pose {
 
 #[derive(Debug)]
 struct Joint {
+    name: String,
     /// Always comes earlier in the list.
     parent: Option<usize>,
     /// Where a joint without a parent is attached. Identity for all others.
@@ -78,7 +79,7 @@ pub struct Skeleton {
     clips: Vec<Clip>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Clip {
     name: String,
     /// Seconds.
@@ -87,7 +88,7 @@ pub struct Clip {
 }
 
 /// Keyframes of one property of one joint.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Channel {
     joint: usize,
     times: Vec<f32>,
@@ -96,7 +97,7 @@ struct Channel {
     steps: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Keys {
     Translation(Vec<Vec3>),
     Rotation(Vec<Quat>),
@@ -161,6 +162,7 @@ impl Skeleton {
             };
             ours.insert(node.index(), joints.len());
             joints.push(Joint {
+                name: node.name().unwrap_or("unnamed").to_owned(),
                 parent,
                 base,
                 inverse_bind: binds[place],
@@ -178,6 +180,38 @@ impl Skeleton {
             .collect::<Result<_>>()?;
         let order = skin.joints().map(|j| ours[&j.index()] as u8).collect();
         Ok(Some((Self { joints, clips }, order)))
+    }
+
+    /// Finds a joint by the name of its bone in Blender.
+    pub fn joint(&self, name: &str) -> Result<usize> {
+        let found = self.joints.iter().position(|joint| joint.name == name);
+        found.with_context(|| {
+            let names: Vec<_> = self.joints.iter().map(|j| j.name.as_str()).collect();
+            format!("there is no bone called {name}, only {names:?}")
+        })
+    }
+
+    /// Where a joint is, seen from the origin of the model.
+    pub fn place(&self, pose: &Pose, joint: usize) -> Mat4 {
+        let (this, own) = (&self.joints[joint], pose.0[joint].matrix());
+        let parent = this.parent.map(|parent| self.place(pose, parent));
+        parent.unwrap_or(this.base) * own
+    }
+
+    /// Takes over the clips of a skeleton whose bones have the same names, so that several bodies
+    /// need to be animated only once.
+    pub(crate) fn use_clips_of(&mut self, other: &Self) -> Result<()> {
+        for clip in &other.clips {
+            let mut clip = clip.clone();
+            for channel in &mut clip.channels {
+                channel.joint = self.joint(&other.joints[channel.joint].name)?;
+            }
+            // A clip of its own wins.
+            if self.clip(&clip.name).is_err() {
+                self.clips.push(clip);
+            }
+        }
+        Ok(())
     }
 
     /// Finds a clip by name. The error lists what the file has instead.
@@ -323,6 +357,7 @@ mod tests {
     fn arm() -> Skeleton {
         let quarter = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
         let joint = |parent, height: f32| Joint {
+            name: format!("joint {height}"),
             parent,
             base: Mat4::IDENTITY,
             inverse_bind: Mat4::from_translation(Vec3::Y * -height),
@@ -383,6 +418,30 @@ mod tests {
         }
         channel.steps = true;
         assert_eq!(turn(&channel, 2.0), 0.0);
+    }
+
+    #[test]
+    fn places_of_joints_follow_the_pose() {
+        let skeleton = arm();
+        let upper = skeleton.joint("joint 2").unwrap();
+        let mut pose = skeleton.rest();
+        let place = |pose: &Pose| skeleton.place(pose, upper).w_axis.truncate();
+        assert_eq!(place(&pose), Vec3::Y * 2.0);
+        // The lower joint falls over and takes the upper one with it.
+        pose.0[0].rotation = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        assert!(place(&pose).distance(Vec3::new(0.0, 1.0, 1.0)) < 1e-5);
+    }
+
+    #[test]
+    fn clips_can_be_shared_by_bodies_with_the_same_bones() {
+        let mut body = arm();
+        body.clips.clear();
+        // The same bones in another order.
+        body.joints.swap(0, 1);
+        body.use_clips_of(&arm()).unwrap();
+        assert_eq!(body.clips[0].channels[0].joint, 0);
+        body.joints[0].name = "tail".into();
+        assert!(body.use_clips_of(&arm()).is_err());
     }
 
     #[test]

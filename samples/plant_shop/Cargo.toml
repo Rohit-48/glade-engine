@@ -6,5 +6,7 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
+anyhow = "1"
 engine = { path = "../../crates/engine" }
+log = "0.4"
 serde = { version = "1.0.230", features = ["derive"] }

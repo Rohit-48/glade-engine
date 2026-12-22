@@ -39,6 +39,7 @@ pub(crate) use shader::{build, folder as shader_folder, read};
 pub(crate) use shadow::shadow_pipeline;
 pub(crate) use shapes::{Shapes, shape_pipeline};
 pub(crate) use timing::{Timer, Times, median};
+pub(crate) use ui::Painter;
 pub use ui::Panel;
 pub(crate) use window::WindowRenderer;
 
@@ -353,8 +354,9 @@ impl Renderer {
                 targets
             }
         };
-        self.shared.frame.update(queue, view, &scene.lighting);
-        scene.move_objects(queue, view);
+        let joints = scene.place_objects(&self.shared.gpu, view);
+        let frame = &mut self.shared.frame;
+        frame.update(&self.shared.gpu, view, &scene.lighting, &joints);
         for feature in &mut self.features {
             feature.prepare(queue, view);
         }
@@ -545,14 +547,12 @@ mod tests {
             }],
             ..Default::default()
         };
-        let object = Object {
-            name: "square".into(),
-            model: 0,
-            transform: Mat4::IDENTITY,
-            moves: false,
-        };
+        let object = Object::of_model(0, Mat4::IDENTITY, false);
         let camera = Camera::looking_at(Vec3::Z * 3.0, Vec3::ZERO, 1.0);
-        renderer.set_scene(&Scene::from_parts(camera, vec![model], vec![object]));
+        let scene = Scene::from_parts(camera, vec![model], vec![object]);
+        let mut world = World::new();
+        scene.spawn(&mut world, &setup, None).unwrap();
+        renderer.set_scene(&scene);
         let device = &renderer.gpu().device;
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -570,7 +570,7 @@ mod tests {
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         let view = View {
-            world: &World::new(),
+            world: &world,
             style: &setup.style,
             alpha: 1.0,
             aspect: 2.0,

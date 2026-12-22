@@ -1,0 +1,15 @@
+// Rules of the shop. Changes show up while the game runs.
+(
+    start_money: 30,
+    // Share of a full pot that one use of the watering can adds.
+    watering: 0.35,
+    // Seconds with too little or too much water until a healthy plant is dead, and until it is healthy again.
+    wilt_seconds: 50.0,
+    recover_seconds: 20.0,
+    // Seconds until the first customer comes, and between two of them (at least, at most).
+    first_customer: 5.0,
+    customer_every: (12.0, 25.0),
+    most_customers: 3,
+    // Prefabs in scenes/shop.ron.
+    customers: ["customer_a", "customer_a_green", "customer_a_yellow", "customer_a_violet"],
+)

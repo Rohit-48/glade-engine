@@ -27,12 +27,18 @@ impl Plugin for Outlines {
 
     fn setup(&mut self, setup: &mut Setup) -> Result<()> {
         setup.style::<OutlineStyle>();
+        setup.component::<Highlight>("highlight");
         setup.features.push(Box::new(|shared| {
             Ok(Box::new(OutlineFeature::new(shared)?))
         }));
         Ok(())
     }
 }
+
+/// While this is true, the border of an object is drawn in `OutlineStyle::highlight`. Highlighted
+/// objects that touch get one border together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Highlight(pub bool);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -49,6 +55,8 @@ pub struct OutlineStyle {
     /// A step in depth within one object gets a line if it is larger than this share of the
     /// distance to the camera.
     pub step: f32,
+    /// Colour of the border around things with a `Highlight`.
+    pub highlight: Color,
 }
 
 impl Default for OutlineStyle {
@@ -60,6 +68,7 @@ impl Default for OutlineStyle {
             creases: 0.6,
             angle: 40.0,
             step: 0.004,
+            highlight: Color::hex(0xfff2a8),
         }
     }
 }
@@ -75,6 +84,7 @@ impl Section for OutlineStyle {
         panel.slider("Inside objects", &mut self.creases, 0.0..=1.0);
         panel.slider("Sharp from degrees", &mut self.angle, 5.0..=90.0);
         panel.slider("Depth step", &mut self.step, 0.0..=0.05);
+        panel.color("Highlight", &mut self.highlight);
     }
 }
 
@@ -89,6 +99,8 @@ struct OutlineUniform {
     /// Cosine of the angle.
     bend: f32,
     step: f32,
+    highlight: [f32; 3],
+    padding: f32,
 }
 
 struct Pipelines {
@@ -195,6 +207,8 @@ impl Feature for OutlineFeature {
             creases: style.creases,
             bend: style.angle.to_radians().cos(),
             step: style.step,
+            highlight: style.highlight.0,
+            padding: 0.0,
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
     }

@@ -68,6 +68,14 @@ impl TryFrom<Unchecked> for Transform {
 }
 
 impl Transform {
+    /// Not turned, in its normal size.
+    pub fn at(position: Vec3) -> Self {
+        Self {
+            position,
+            ..Default::default()
+        }
+    }
+
     pub fn from_matrix(matrix: Mat4) -> Self {
         let (scale, rotation, position) = matrix.to_scale_rotation_translation();
         Self {

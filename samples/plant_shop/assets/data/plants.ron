@@ -1,0 +1,35 @@
+// Every plant that can be grown. A new one needs an entry here, four models, and four prefabs in
+// scenes/shop.ron called <id>_1 to <id>_4. Changes show up while the game runs.
+[
+    (
+        id: "moon_fern",
+        name: "Moon fern",
+        // What a seed costs, and what customers pay for the grown plant.
+        seed_price: 4,
+        price: 14,
+        // Seconds until it is fully grown, if it always has the right amount of water.
+        seconds: 90.0,
+        // Share of a full pot of water that it uses up in a minute.
+        thirst: 0.5,
+        // It only grows while the water is in this range, and wilts outside of it.
+        comfort: (0.2, 0.9),
+    ),
+    (
+        id: "star_cactus",
+        name: "Star cactus",
+        seed_price: 7,
+        price: 24,
+        seconds: 170.0,
+        thirst: 0.15,
+        comfort: (0.05, 0.5),
+    ),
+    (
+        id: "comet_lily",
+        name: "Comet lily",
+        seed_price: 10,
+        price: 36,
+        seconds: 240.0,
+        thirst: 0.4,
+        comfort: (0.3, 0.8),
+    ),
+]

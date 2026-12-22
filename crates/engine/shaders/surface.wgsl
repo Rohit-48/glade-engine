@@ -10,6 +10,7 @@ struct VertexOut {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) paint: vec3f,
+    @location(4) @interpolate(flat) tint: vec3f,
 }
 
 fn vertex_out(in: VertexIn) -> VertexOut {
@@ -19,11 +20,12 @@ fn vertex_out(in: VertexIn) -> VertexOut {
     out.normal = world_normal(in);
     out.uv = in.uv;
     out.paint = in.paint;
+    out.tint = in.tint_glow.rgb;
     return out;
 }
 
 fn surface_color(in: VertexOut) -> vec3f {
-    return textureSample(material_texture, material_sampler, in.uv).rgb * material_color.rgb;
+    return textureSample(material_texture, material_sampler, in.uv).rgb * material_color.rgb * in.tint;
 }
 
 fn shade(in: VertexOut, albedo: vec3f) -> vec4f {

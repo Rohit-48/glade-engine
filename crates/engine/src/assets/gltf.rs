@@ -8,7 +8,7 @@ use glam::{Mat3, Mat4, Vec2, Vec3};
 use serde::Deserialize;
 
 use super::texture::Image;
-use crate::animation::Skeleton;
+use crate::{animation::Skeleton, color::Color};
 
 #[derive(Debug, Default)]
 pub struct Model {
@@ -161,25 +161,54 @@ pub struct Marker {
     pub transform: Mat4,
 }
 
-/// `kinds` chooses the shading of materials whose name doesn't say it.
-pub fn load_model(path: &Path, kinds: &BTreeMap<String, MaterialKind>) -> Result<Model> {
-    read_model(path, kinds).with_context(|| format!("could not load model {}", path.display()))
+/// `kinds` chooses the shading of materials whose name doesn't say it. `colors` replaces the colours
+/// of materials, by their full name.
+pub fn load_model(
+    path: &Path,
+    kinds: &BTreeMap<String, MaterialKind>,
+    colors: &BTreeMap<String, Color>,
+) -> Result<Model> {
+    read_model(path, kinds, colors)
+        .with_context(|| format!("could not load model {}", path.display()))
 }
 
 pub fn load_layout(path: &Path) -> Result<Vec<Marker>> {
     read_layout(path).with_context(|| format!("could not load layout {}", path.display()))
 }
 
-fn read_model(path: &Path, kinds: &BTreeMap<String, MaterialKind>) -> Result<Model> {
+/// Only the skeleton of a model, for its clips.
+pub fn load_skeleton(path: &Path) -> Result<Skeleton> {
+    let read = || {
+        let (document, buffers, _) = gltf::import(path)?;
+        let skeleton = Skeleton::read(&document, &buffers, &nodes(&document)?)?;
+        anyhow::Ok(skeleton.context("it has no skeleton")?.0)
+    };
+    read().with_context(|| format!("could not load the clips of {}", path.display()))
+}
+
+fn read_model(
+    path: &Path,
+    kinds: &BTreeMap<String, MaterialKind>,
+    colors: &BTreeMap<String, Color>,
+) -> Result<Model> {
     let (document, buffers, images) = gltf::import(path)?;
+    let names = || document.materials().filter_map(|material| material.name());
+    for name in colors.keys() {
+        ensure!(
+            names().any(|n| n == name),
+            "there is no material called {name}, only {}",
+            names().collect::<Vec<_>>().join(", ")
+        );
+    }
 
     let mut materials: Vec<_> = document
         .materials()
         .map(|material| {
             let pbr = material.pbr_metallic_roughness();
             let [r, g, b, _] = pbr.base_color_factor();
+            let replaced = material.name().and_then(|name| colors.get(name));
             MaterialData {
-                color: [r, g, b],
+                color: replaced.map_or([r, g, b], |color| color.0),
                 image: pbr
                     .base_color_texture()
                     .map(|info| info.texture().source().index()),

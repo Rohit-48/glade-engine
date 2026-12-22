@@ -1,12 +1,11 @@
 //! Scene files. RON says what things are, the Blender layout says where they are.
 
-use std::{collections::BTreeMap, path::Path, time::Instant};
+use std::{collections::BTreeMap, path::Path, sync::Arc, time::Instant};
 
 use anyhow::{Context as _, Result, ensure};
 use glam::{Mat4, Vec3};
 use hecs::{Entity, EntityBuilder, World};
-use ron::value::RawValue;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     asset_path,
@@ -15,9 +14,11 @@ use crate::{
         texture::Mask,
     },
     camera::Camera,
-    game::Setup,
+    color::Color,
+    game::{Setup, unknown},
+    pick::Bounds,
     ron_fields::parse,
-    save::SavedGame,
+    save::{Components, SavedGame, merge},
     transform::{Start, Transform},
 };
 
@@ -36,7 +37,10 @@ struct SceneFile {
     growth: Growth,
     /// File in `assets/models` with one empty per object.
     layout: String,
-    prefabs: BTreeMap<String, Prefab>,
+    prefabs: BTreeMap<String, PrefabFile>,
+    /// What single objects of the layout do differently from their prefab, by name.
+    #[serde(default)]
+    objects: BTreeMap<String, Components>,
 }
 
 /// How many blades are planted. The style can only show fewer of them, not more.
@@ -73,21 +77,73 @@ struct CameraFile {
     fov_degrees: f32,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Prefab {
-    /// File in `assets/models`.
-    model: String,
+/// A prefab as the file describes it. With `from`, it only lists what is different from another one.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct PrefabFile {
+    /// The prefab that this one is a variant of.
+    from: Option<String>,
+    /// File in `assets/models`. Without a model it is only a place.
+    model: Option<String>,
     /// The game moves it. Other things can't bump into it by themselves, and grass grows where it
     /// happens to start.
-    #[serde(default)]
-    moves: bool,
+    moves: Option<bool>,
     /// Which shading a material gets, if its name in Blender doesn't say.
-    #[serde(default)]
     materials: BTreeMap<String, MaterialKind>,
+    /// Other colours for materials, by their name in Blender.
+    colors: BTreeMap<String, Color>,
+    /// A model with the same bones whose clips this one uses too.
+    clips: Option<String>,
     /// Values for the components that the game and its plugins have registered.
-    #[serde(default)]
-    components: BTreeMap<String, Box<RawValue>>,
+    components: Components,
+}
+
+impl PrefabFile {
+    /// Fills in what this variant doesn't mention.
+    fn complete(&self, all: &BTreeMap<String, Self>, generations: usize) -> Result<Self> {
+        let Some(from) = &self.from else {
+            return Ok(self.clone());
+        };
+        ensure!(generations < 20, "it is a variant of itself");
+        let Some(base) = all.get(from) else {
+            return Err(unknown("prefab", from, all.keys().map(String::as_str)));
+        };
+        let mut whole = base.complete(all, generations + 1)?;
+        let own = self.clone();
+        whole.model = own.model.or(whole.model);
+        whole.moves = own.moves.or(whole.moves);
+        whole.clips = own.clips.or(whole.clips);
+        whole.materials.extend(own.materials);
+        whole.colors.extend(own.colors);
+        whole.components = patched(&whole.components, &own.components)?;
+        Ok(whole)
+    }
+}
+
+/// `patch` on top of `components`, field by field.
+fn patched(components: &Components, patch: &Components) -> Result<Components> {
+    let mut whole = components.clone();
+    for (name, fields) in patch {
+        let fields = match whole.get(name) {
+            Some(old) => {
+                let merged = merge(old.get_ron(), fields.get_ron())?;
+                ron::value::RawValue::from_boxed_ron(merged.into())?
+            }
+            None => fields.clone(),
+        };
+        whole.insert(name.clone(), fields);
+    }
+    Ok(whole)
+}
+
+/// What objects are made from.
+#[derive(Debug, Default)]
+struct Prefab {
+    name: String,
+    /// Index into `Scene::models`.
+    model: Option<usize>,
+    moves: bool,
+    components: Components,
 }
 
 /// A loaded scene file, before any of its objects are in the world.
@@ -101,7 +157,11 @@ pub struct Scene {
     pub leaf_mask: Option<Mask>,
     pub models: Vec<Model>,
     pub objects: Vec<Object>,
-    prefabs: Vec<(String, Prefab)>,
+    /// Around each model, in the same order.
+    bounds: Vec<Bounds>,
+    prefabs: Vec<Prefab>,
+    /// Patches for objects, by name.
+    changes: BTreeMap<String, Components>,
 }
 
 /// Where light and shadow fall. How they look is up to the style.
@@ -115,17 +175,57 @@ pub struct Lighting {
 pub struct Object {
     /// From the layout, for example `rock_a.003`. No other object has the same.
     pub name: String,
-    /// Index into `Scene::models`.
-    pub model: usize,
+    /// Index into `Scene::prefabs`.
+    prefab: usize,
+    /// Index into `Scene::models`. None for something that is only a place.
+    pub model: Option<usize>,
     pub transform: Mat4,
     /// See `Prefab::moves`.
     pub moves: bool,
 }
 
-/// Connects an entity with the object that shows it.
-pub(crate) struct Shown {
+/// An entity that was placed by the layout.
+pub(crate) struct Placed {
     /// Index into `Scene::objects`.
     pub object: usize,
+}
+
+/// An entity that has a model.
+pub(crate) struct Shown {
+    /// Index into `Scene::models`.
+    pub model: usize,
+    /// Things with the same model are drawn in this order, so that pictures repeat exactly.
+    pub order: usize,
+    /// Its place at the start, without the rounding of a `Transform`.
+    pub start: Mat4,
+}
+
+/// Multiplies the colours of an object. White changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Tint(pub Color);
+
+impl Default for Tint {
+    fn default() -> Self {
+        Self(Color([1.0; 3]))
+    }
+}
+
+/// While this is true, an object is not drawn and has no shadow. Everything else goes on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hidden(pub bool);
+
+impl Object {
+    /// Something made from the prefab that `Scene::from_parts` gives to each model.
+    #[cfg(test)]
+    pub(crate) fn of_model(model: usize, transform: Mat4, moves: bool) -> Self {
+        Self {
+            name: format!("model {model}"),
+            prefab: model,
+            model: Some(model),
+            transform,
+            moves,
+        }
+    }
 }
 
 impl Scene {
@@ -148,20 +248,35 @@ impl Scene {
     fn from_file(file: SceneFile, assets: &Path, setup: &Setup) -> Result<Self> {
         let models_folder = assets.join("models");
         let markers = gltf::load_layout(&models_folder.join(&file.layout))?;
-        let prefabs: Vec<_> = file.prefabs.into_iter().collect();
-        let objects = place(&markers, &prefabs)?;
-        let mut models = Vec::new();
-        for (name, prefab) in &prefabs {
-            let model = gltf::load_model(&models_folder.join(&prefab.model), &prefab.materials)?;
-            // Without its plugin, a material would just be invisible.
-            for plugin in model.materials.iter().filter_map(|m| m.kind.plugin()) {
-                ensure!(
-                    setup.plugins.contains(&plugin),
-                    "prefab {name}: a material of {} needs the plugin {plugin}, which is off",
-                    prefab.model
-                );
+        let (mut models, mut sources, mut prefabs) = (Vec::new(), Vec::new(), Vec::new());
+        for (name, prefab) in &file.prefabs {
+            let prefab = prefab.complete(&file.prefabs, 0);
+            let prefab = prefab.with_context(|| format!("prefab {name}"))?;
+            let mut index = None;
+            if let Some(model) = prefab.model {
+                // Variants that look the same share one model.
+                let source = (model, prefab.materials, prefab.colors, prefab.clips);
+                index = sources.iter().position(|other| *other == source);
+                if index.is_none() {
+                    let model = load_model(&models_folder, &source, setup);
+                    models.push(model.with_context(|| format!("prefab {name}"))?);
+                    sources.push(source);
+                    index = Some(models.len() - 1);
+                }
             }
-            models.push(model);
+            prefabs.push(Prefab {
+                name: name.clone(),
+                model: index,
+                moves: prefab.moves.unwrap_or(false),
+                components: prefab.components,
+            });
+        }
+        let objects = place(&markers, &prefabs)?;
+        for name in file.objects.keys() {
+            ensure!(
+                objects.iter().any(|object| object.name == *name),
+                "the scene file changes {name}, but the layout has no such object"
+            );
         }
         let mask = |file: &String| Mask::load(&assets.join("textures").join(file));
         let camera = &file.camera;
@@ -178,9 +293,11 @@ impl Scene {
             },
             growth: file.growth,
             leaf_mask: file.leaf_mask.as_ref().map(mask).transpose()?,
+            bounds: models.iter().map(Bounds::of_model).collect(),
             models,
             objects,
             prefabs,
+            changes: file.objects,
         })
     }
 
@@ -196,9 +313,17 @@ impl Scene {
             },
             growth: Growth::default(),
             leaf_mask: None,
+            bounds: models.iter().map(Bounds::of_model).collect(),
+            // One without components for each model.
+            prefabs: (0..models.len())
+                .map(|model| Prefab {
+                    model: Some(model),
+                    ..Default::default()
+                })
+                .collect(),
             models,
             objects,
-            prefabs: Vec::new(),
+            changes: BTreeMap::new(),
         }
     }
 
@@ -218,17 +343,15 @@ impl Scene {
         let mut spawned = Vec::with_capacity(self.objects.len());
         for (index, object) in self.objects.iter().enumerate() {
             let start = Transform::from_matrix(object.transform);
-            entity.add(start).add(Start(start));
-            entity.add(Shown { object: index });
-            if let Some(skeleton) = &self.models[object.model].skeleton {
-                entity.add(skeleton.rest()).add(skeleton.clone());
-            }
-            let (name, prefab) = &self.prefabs[object.model];
-            for (component, values) in &prefab.components {
-                setup
-                    .attach(component, values.get_ron(), &mut entity)
-                    .with_context(|| format!("prefab {name}"))?;
-            }
+            entity.add_bundle((start, Start(start), Placed { object: index }));
+            self.build(object.prefab, index, object.transform, &mut entity);
+            let prefab = &self.prefabs[object.prefab];
+            let attached = match self.changes.get(&object.name) {
+                Some(patch) => patched(&prefab.components, patch)
+                    .and_then(|components| attach(&components, setup, &mut entity)),
+                None => attach(&prefab.components, setup, &mut entity),
+            };
+            attached.with_context(|| format!("object {}", object.name))?;
             if let Some(patch) = saved.and_then(|game| game.object(&object.name)) {
                 let applied = setup.saved.apply(patch, &mut entity);
                 applied.with_context(|| format!("saved object {}", object.name))?;
@@ -237,17 +360,96 @@ impl Scene {
         }
         Ok(spawned)
     }
+
+    /// Turns a reserved entity into an object that is not in the layout. `own` are components that
+    /// the game chose, and they win over those of the prefab.
+    pub(crate) fn appear(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        prefab: &str,
+        own: &mut EntityBuilder,
+        setup: &Setup,
+    ) -> Result<()> {
+        let Some(index) = self.prefabs.iter().position(|p| p.name == prefab) else {
+            let names = self.prefabs.iter().map(|p| p.name.as_str());
+            return Err(unknown("prefab", prefab, names));
+        };
+        let start = own.get::<&Transform>().copied().unwrap_or_default();
+        let mut object = EntityBuilder::new();
+        object.add_bundle((start, Start(start)));
+        // Behind everything from the layout. Newer entities have higher numbers, more or less.
+        let order = self.objects.len() + entity.id() as usize;
+        self.build(index, order, start.matrix(), &mut object);
+        attach(&self.prefabs[index].components, setup, &mut object)
+            .with_context(|| format!("prefab {prefab}"))?;
+        world.insert(entity, object.build())?;
+        world.insert(entity, own.build())?;
+        Ok(())
+    }
+
+    /// Adds what every object with this prefab needs to be seen.
+    fn build(&self, prefab: usize, order: usize, start: Mat4, entity: &mut EntityBuilder) {
+        let Some(model) = self.prefabs[prefab].model else {
+            return;
+        };
+        entity.add_bundle((
+            Shown {
+                model,
+                order,
+                start,
+            },
+            self.bounds[model],
+        ));
+        if let Some(skeleton) = &self.models[model].skeleton {
+            entity.add(skeleton.rest()).add(skeleton.clone());
+        }
+    }
 }
 
-/// Matches layout markers with prefab names. There is one model per prefab, in the same order.
-fn place(markers: &[Marker], prefabs: &[(String, Prefab)]) -> Result<Vec<Object>> {
+fn attach(components: &Components, setup: &Setup, entity: &mut EntityBuilder) -> Result<()> {
+    for (name, values) in components {
+        setup.attach(name, values.get_ron(), entity)?;
+    }
+    Ok(())
+}
+
+/// Everything that decides what a model looks like: its file, shading, colours and clips.
+type Source = (
+    String,
+    BTreeMap<String, MaterialKind>,
+    BTreeMap<String, Color>,
+    Option<String>,
+);
+
+fn load_model(folder: &Path, source: &Source, setup: &Setup) -> Result<Model> {
+    let (file, kinds, colors, clips) = source;
+    let mut model = gltf::load_model(&folder.join(file), kinds, colors)?;
+    // Without its plugin, a material would just be invisible.
+    for plugin in model.materials.iter().filter_map(|m| m.kind.plugin()) {
+        ensure!(
+            setup.plugins.contains(&plugin),
+            "a material of {file} needs the plugin {plugin}, which is off"
+        );
+    }
+    if let Some(clips) = clips {
+        let skeleton = model.skeleton.as_mut().and_then(Arc::get_mut);
+        let skeleton = skeleton.with_context(|| format!("{file} has no skeleton"))?;
+        let taken = skeleton.use_clips_of(&gltf::load_skeleton(&folder.join(clips))?);
+        taken.with_context(|| format!("{file} can't use the clips of {clips}"))?;
+    }
+    Ok(model)
+}
+
+/// Matches layout markers with prefab names.
+fn place(markers: &[Marker], prefabs: &[Prefab]) -> Result<Vec<Object>> {
     markers
         .iter()
         .map(|marker| {
             let name = prefab_name(&marker.name);
-            let model = prefabs
+            let prefab = prefabs
                 .iter()
-                .position(|(p, _)| p == name)
+                .position(|prefab| prefab.name == name)
                 .with_context(|| {
                     format!(
                         "the layout contains {}, but the scene file has no prefab {name}",
@@ -256,9 +458,10 @@ fn place(markers: &[Marker], prefabs: &[(String, Prefab)]) -> Result<Vec<Object>
                 })?;
             Ok(Object {
                 name: marker.name.clone(),
-                model,
+                prefab,
+                model: prefabs[prefab].model,
                 transform: marker.transform,
-                moves: prefabs[model].1.moves,
+                moves: prefabs[prefab].moves,
             })
         })
         .collect()
@@ -294,10 +497,11 @@ mod tests {
             name: "rokc_a.001".into(),
             transform: Mat4::IDENTITY,
         }];
-        let prefab = ron::from_str("(model: \"rock_a.glb\")").unwrap();
-        let error = place(&markers, &[("rock_a".into(), prefab)])
-            .unwrap_err()
-            .to_string();
+        let prefab = Prefab {
+            name: "rock_a".into(),
+            ..Default::default()
+        };
+        let error = place(&markers, &[prefab]).unwrap_err().to_string();
         assert!(error.contains("rokc_a.001"), "{error}");
     }
 
@@ -315,23 +519,88 @@ mod tests {
         Key(String),
     }
 
-    /// A scene with one object, whose prefab has these components.
-    fn spawn(components: &str) -> Result<World> {
+    /// Reads prefabs without loading their models, and places one object of the prefab "door".
+    fn scene(prefabs: &str, changes: &str) -> Result<Scene> {
+        let files: BTreeMap<String, PrefabFile> = parse(&format!("{{{prefabs}}}"))?;
+        let camera = Camera::looking_at(Vec3::Z, Vec3::ZERO, 1.0);
+        let mut scene = Scene::from_parts(camera, vec![Model::default()], vec![]);
+        scene.prefabs = files
+            .iter()
+            .map(|(name, prefab)| {
+                Ok(Prefab {
+                    name: name.clone(),
+                    model: Some(0),
+                    moves: false,
+                    components: prefab.complete(&files, 0)?.components,
+                })
+            })
+            .collect::<Result<_>>()?;
+        let marker = Marker {
+            name: "door".into(),
+            transform: Mat4::from_translation(Vec3::X),
+        };
+        scene.objects = place(&[marker], &scene.prefabs)?;
+        scene.changes = parse(&format!("{{{changes}}}"))?;
+        Ok(scene)
+    }
+
+    fn setup() -> Setup {
         let mut setup = Setup::default();
         setup.component::<Door>("door");
-        let text = format!("(model: \"door.glb\", components: {{{components}}})");
-        let camera = Camera::looking_at(Vec3::Z, Vec3::ZERO, 1.0);
-        let door = Object {
-            name: "door".into(),
-            model: 0,
-            transform: Mat4::from_translation(Vec3::X),
-            moves: false,
-        };
-        let mut scene = Scene::from_parts(camera, vec![Model::default()], vec![door]);
-        scene.prefabs = vec![("door".into(), ron::from_str(&text)?)];
+        setup
+    }
+
+    /// A scene with one object, whose prefab has these components.
+    fn spawn(components: &str) -> Result<World> {
+        let scene = scene(&format!("\"door\": (components: {{{components}}})"), "")?;
         let mut world = World::new();
-        scene.spawn(&mut world, &setup, None)?;
+        scene.spawn(&mut world, &setup(), None)?;
         Ok(world)
+    }
+
+    #[test]
+    fn prefabs_and_objects_are_patches() {
+        let scene = scene(
+            r#""plain": (components: {"door": (width: 2.0, lock: Key("blue"))}),
+               "door": (from: "plain", components: {"door": (lock: Key("red"))}),
+               "wide": (from: "door")"#,
+            r#""door": {"door": (width: 3.0)}"#,
+        )
+        .unwrap();
+        let mut world = World::new();
+        let setup = setup();
+        let placed = scene.spawn(&mut world, &setup, None).unwrap()[0];
+        let red = |width| Door {
+            lock: Lock::Key("red".into()),
+            width,
+        };
+        assert_eq!(*world.get::<&Door>(placed).unwrap(), red(3.0));
+
+        // What the game asks for wins over the prefab.
+        let mut appear = |own: &mut EntityBuilder, prefab| {
+            let entity = world.reserve_entity();
+            let result = scene.appear(&mut world, entity, prefab, own, &setup);
+            result.map(|()| {
+                let door = Door::clone(&world.get::<&Door>(entity).unwrap());
+                (door, world.get::<&Transform>(entity).unwrap().position)
+            })
+        };
+        let mut own = EntityBuilder::new();
+        assert_eq!(appear(&mut own, "wide").unwrap(), (red(2.0), Vec3::ZERO));
+        own.add_bundle((Transform::at(Vec3::Y), Door::default()));
+        let expected = (Door::default(), Vec3::Y);
+        assert_eq!(appear(&mut own, "wide").unwrap(), expected);
+        let error = appear(&mut own, "window").unwrap_err().to_string();
+        assert!(
+            error.contains("window") && error.contains("wide"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_prefab_cannot_be_a_variant_of_itself() {
+        assert!(scene(r#""door": (from: "gate"), "gate": (from: "door")"#, "").is_err());
+        assert!(scene(r#""door": (from: "gate")"#, "").is_err());
     }
 
     #[test]

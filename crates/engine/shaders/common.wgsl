@@ -46,11 +46,9 @@ const MAX_LAMPS = 16;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
-// Must match MAX_JOINTS in src/animation.rs.
-const MAX_JOINTS = 64;
-// Each one moves vertices from where they were modelled to where that joint is now. There is one
-// set, so only one thing in a scene can have a skeleton.
-@group(0) @binding(1) var<uniform> joints: array<mat4x4f, MAX_JOINTS>;
+// Each one moves vertices from where they were modelled to where that joint is now. The matrices of
+// all skeletons follow each other.
+@group(0) @binding(1) var<storage, read> joints: array<mat4x4f>;
 
 struct VertexIn {
     @location(0) position: vec3f,
@@ -67,8 +65,10 @@ struct VertexIn {
     // Vertex colour. On terrain, red is grass density and green is moss. On foliage, red is how
     // much it sways and green is brightness.
     @location(10) paint: vec3f,
-    // Brightness of the object's glowing parts.
-    @location(13) glow: f32,
+    // Multiplies the object's colours. The fourth number is the brightness of its glowing parts.
+    @location(13) tint_glow: vec4f,
+    // Its first matrix in `joints`, and 1 if its outline should stand out.
+    @location(14) first_joint_highlight: vec2u,
 }
 
 // Which joints move a vertex, and how much each one counts.
@@ -79,8 +79,9 @@ struct Influence {
 
 // Skinning: the weighted average of where each joint would put the vertex.
 fn skinned(in: VertexIn, by: Influence) -> VertexIn {
-    let m = joints[by.joints.x] * by.weights.x + joints[by.joints.y] * by.weights.y
-        + joints[by.joints.z] * by.weights.z + joints[by.joints.w] * by.weights.w;
+    let j = by.joints + in.first_joint_highlight.x;
+    let m = joints[j.x] * by.weights.x + joints[j.y] * by.weights.y
+        + joints[j.z] * by.weights.z + joints[j.w] * by.weights.w;
     var out = in;
     out.position = (m * vec4f(in.position, 1.0)).xyz;
     // The columns of the inverse transpose, up to a factor. It keeps normals at right angles to the

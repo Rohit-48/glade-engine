@@ -1,5 +1,8 @@
 //! Copies a loaded scene to the GPU.
 
+use std::{ops::Range, sync::Arc};
+
+use glam::Mat4;
 use wgpu::util::{DeviceExt, TextureDataOrder};
 
 use super::{
@@ -8,12 +11,13 @@ use super::{
     mesh::{Instance, Mesh},
 };
 use crate::{
+    animation::{Pose, Skeleton},
     assets::{
         gltf::{MaterialData, MaterialKind},
         texture::{Image, Mask},
     },
-    plugins::Glow,
-    scene::{Lighting, Scene, Shown},
+    plugins::{Glow, Highlight},
+    scene::{Hidden, Lighting, Scene, Shown, Tint},
     transform::{Before, Start, Transform, between},
 };
 
@@ -22,11 +26,11 @@ pub struct GpuScene {
     pub lighting: Lighting,
     /// Shadow map and leaf mask, group 1 in `light.wgsl`.
     pub light_group: wgpu::BindGroup,
+    /// One per visible object. Objects that share a model sit next to each other, so one draw call
+    /// covers them all.
     instances: wgpu::Buffer,
-    /// Where each scene object sits in `instances`.
-    slots: Vec<usize>,
-    /// Which objects are no longer where the layout put them.
-    moved: Vec<bool>,
+    /// Which instances belong to each model.
+    ranges: Vec<Range<u32>>,
     items: Vec<DrawItem>,
 }
 
@@ -35,7 +39,8 @@ struct DrawItem {
     mesh: Mesh,
     material: wgpu::BindGroup,
     kind: MaterialKind,
-    instances: std::ops::Range<u32>,
+    /// Index into `Scene::models`.
+    model: usize,
 }
 
 impl GpuScene {
@@ -62,22 +67,8 @@ impl GpuScene {
             },
         );
 
-        let mut instances = Vec::new();
         let mut items = Vec::new();
-        let mut slots = vec![0; scene.objects.len()];
         for (index, model) in scene.models.iter().enumerate() {
-            // Objects that share a model sit next to each other, so one draw call covers them all.
-            let first = instances.len() as u32;
-            for (object, slot) in scene.objects.iter().zip(&mut slots) {
-                if object.model == index {
-                    *slot = instances.len();
-                    instances.push(Instance::new(object.transform));
-                }
-            }
-            let range = first..instances.len() as u32;
-            if range.is_empty() {
-                continue;
-            }
             let images: Vec<_> = model.images.iter().map(|i| upload_image(gpu, i)).collect();
             let materials: Vec<_> = model
                 .materials
@@ -91,7 +82,7 @@ impl GpuScene {
                 mesh: Mesh::new(device, mesh),
                 material: materials[mesh.material].clone(),
                 kind: model.materials[mesh.material].kind,
-                instances: range.clone(),
+                model: index,
             }));
         }
 
@@ -103,43 +94,73 @@ impl GpuScene {
                 shadow_map,
                 scene.leaf_mask.as_ref(),
             ),
-            instances: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("instances"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            }),
-            moved: vec![false; slots.len()],
-            slots,
+            // Room for some more objects than the layout has.
+            instances: instance_buffer(device, scene.objects.len() + 64),
+            ranges: vec![0..0; scene.models.len()],
             items,
         }
     }
 
-    /// Puts objects where their entities are, and lets them glow.
-    pub fn move_objects(&mut self, queue: &wgpu::Queue, view: &View) {
-        type Moving<'a> = (
+    /// Collects everything that is visible now. Returns the matrices of all skeletons in a row.
+    pub fn place_objects(&mut self, gpu: &Gpu, view: &View) -> Vec<Mat4> {
+        type Look<'a> = (
+            Option<&'a Glow>,
+            Option<&'a Before<Glow>>,
+            Option<&'a Tint>,
+            Option<&'a Highlight>,
+        );
+        type Animated<'a> = (&'a Pose, Option<&'a Before<Pose>>, &'a Arc<Skeleton>);
+        type Visible<'a> = (
             &'a Shown,
             &'a Start,
             &'a Transform,
             Option<&'a Before<Transform>>,
+            Look<'a>,
+            Option<Animated<'a>>,
+            Option<&'a Hidden>,
         );
-        for (shown, start, now, before) in view.world.query::<Moving>().iter() {
+        let mut joints = Vec::new();
+        let mut placed = Vec::new();
+        for (shown, start, now, before, look, animated, hidden) in
+            view.world.query::<Visible>().iter()
+        {
+            if hidden.is_some_and(|hidden| hidden.0) {
+                continue;
+            }
             let place = between(before, now, view.alpha);
             // Most things never move, and those keep the exact matrix from the layout.
-            let moved = &mut self.moved[shown.object];
-            *moved |= place != start.0;
-            if *moved {
-                let offset = self.slots[shown.object] * size_of::<Instance>();
-                let instance = Instance::new(place.matrix());
-                queue.write_buffer(&self.instances, offset as u64, instance.place());
+            let mut instance = Instance::new(match place == start.0 {
+                true => shown.start,
+                false => place.matrix(),
+            });
+            let (glow, glow_before, tint, highlight) = look;
+            if let Some(glow) = glow {
+                instance.glow = between(glow_before, glow, view.alpha).strength;
             }
+            if let Some(tint) = tint {
+                instance.tint = tint.0.0;
+            }
+            instance.highlight = highlight.is_some_and(|highlight| highlight.0).into();
+            if let Some((pose, pose_before, skeleton)) = animated {
+                instance.first_joint = joints.len() as u32;
+                joints.extend(skeleton.matrices(&between(pose_before, pose, view.alpha)));
+            }
+            placed.push((shown.model, shown.order, instance));
         }
-        type Glowing<'a> = (&'a Shown, &'a Glow, Option<&'a Before<Glow>>);
-        for (shown, now, before) in view.world.query::<Glowing>().iter() {
-            let strength = between(before, now, view.alpha).strength;
-            let offset = self.slots[shown.object] * size_of::<Instance>() + Instance::GLOW_OFFSET;
-            let bytes = bytemuck::bytes_of(&strength);
-            queue.write_buffer(&self.instances, offset as u64, bytes);
+        // The world has its own order, which changes when objects get other components.
+        placed.sort_unstable_by_key(|(model, order, _)| (*model, *order));
+        for (model, range) in self.ranges.iter_mut().enumerate() {
+            let start = placed.partition_point(|(other, ..)| *other < model) as u32;
+            let end = placed.partition_point(|(other, ..)| *other <= model) as u32;
+            *range = start..end;
         }
+        let instances: Vec<_> = placed.into_iter().map(|(.., instance)| instance).collect();
+        if size_of_val(instances.as_slice()) as u64 > self.instances.size() {
+            self.instances = instance_buffer(&gpu.device, instances.len() * 2);
+        }
+        gpu.queue
+            .write_buffer(&self.instances, 0, bytemuck::cast_slice(&instances));
+        joints
     }
 
     /// Draws everything of one kind with the current pipeline: either things that follow a skeleton
@@ -171,10 +192,22 @@ impl GpuScene {
         }
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for item in self.items.iter().filter(|item| wanted(item)) {
-            prepare(pass, item);
-            item.mesh.draw(pass, item.instances.clone());
+            let instances = self.ranges[item.model].clone();
+            if !instances.is_empty() {
+                prepare(pass, item);
+                item.mesh.draw(pass, instances);
+            }
         }
     }
+}
+
+fn instance_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("instances"),
+        size: (count * size_of::<Instance>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 /// Must match group 1 in `light.wgsl`.

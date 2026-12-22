@@ -5,7 +5,7 @@ import random
 import bpy
 
 from furniture import POTS
-from ship import AROUND, GROUND, WINDOW_TO, floor_edge, inside, surface
+from ship import AROUND, DOOR_X, GROUND, WINDOW_TO, floor_edge, inside, surface
 
 LIGHT_PLANTS = ("star_cactus", "comet_lily", "ribbon_palm")
 SHADE_PLANTS = ("moon_fern", "star_ivy", "cloud_leaf")
@@ -42,7 +42,7 @@ def layout():
     put("counter", 0.6, 0.2)
     put("register", 1.12, 0.26, 0.96, 12)
     put("keeper", -1.75, 0.98)
-    put("watering_can", -2.55, 0.32, 0.87, 200)
+    put("watering_can", -2.55, -0.04, 0.87, 20)
     put("seed_cabinet", -3.65, wall(-3.65, 1.0) - 0.42)
     put("water_tank", -4.68, 0.95, 0, 60)
     put("soil_bin", -3.75, 0.1, 0, 78)
@@ -51,7 +51,10 @@ def layout():
     put("crate", 2.03, wall(2.0, 0.3) - 0.44, 0.34, -9)
 
     # The back wall.
-    put("door", 3.05, wall(3.05, 0.3) - 0.16)
+    door = wall(DOOR_X, 0.3) - 0.16
+    put("door", DOOR_X, door)
+    for side in (-1, 1):
+        put("door_panel", DOOR_X + side * 0.305, door + 0.03)
     put("console", 0.72, wall(0.72, 0.9) + 0.02)
     put("pipes", 1.95, wall(1.95, 1.4) - 0.0, 1.45, 0, 0.8)
     for x in (-2.18, -0.72):
@@ -94,11 +97,20 @@ def layout():
             potted(size, plant, stage, x - 1.6 + 0.4 * i, -1.98 + (0.13 if i % 2 else -0.12), 0.48, rng, large)
 
     # On the counter and the bench.
-    potted("pot_medium", "comet_lily", 4, 0.15, 0.32, 0.96, rng)
-    potted("pot_small", "star_cactus", 4, 0.55, 0.05, 0.96, rng)
-    potted("pot_small", "moon_fern", 3, -0.72, 0.36, 0.87, rng)
-    put("pot_small", -0.85, -0.02, 0.87)
-    put("pot_small", -1.2, -0.12, 0.87)
+    potted("pot_small", "comet_lily", 4, 0.0, 0.34, 0.96, rng)
+
+    # Pots that the player works with, and the places where they can stand.
+    for x in (-2.49, -2.07, -1.65, -1.23, -0.81):
+        put("spot", x, 0.4, 0.87)
+        put("grow_pot", x, 0.4, 0.87)
+    for x in (0.5, 0.84):
+        put("spot", x, 0.36, 0.96)
+
+    # Where customers come in, where they enter the room, and where they queue. The scene file numbers them.
+    put("entrance", DOOR_X, door + 0.2)
+    put("inside", DOOR_X, door - 0.75)
+    for x, y in ((0.55, -0.72), (1.25, -0.82), (1.95, -0.72), (2.5, -0.3), (2.35, 0.35), (2.95, 0.75), (3.6, 0.45), (3.55, -0.3)):
+        put("queue", x, y)
 
     # Large ones on the floor.
     potted("pot_large", "cloud_leaf", 4, -4.15, -1.45, 0, rng, 1.15)

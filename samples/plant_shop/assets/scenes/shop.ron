@@ -17,10 +17,48 @@
             model: "keeper.glb",
             moves: true,
             components: {
-                "keeper": (clip: "work"),
+                // How fast someone walks, and how far they get in one cycle of the walk clip.
+                "person": (speed: 2.2, stride: 1.1),
+                "keeper": (),
                 "shop_camera": (orbit_degrees: 14.0, tilt_degrees: 7.0, zoom: (0.6, 1.1)),
             },
         ),
+        // Customers share the keeper's bones, so they can use the same clips.
+        "customer_a": (
+            model: "customer_a.glb",
+            moves: true,
+            clips: "keeper.glb",
+            components: {
+                "person": (speed: 1.5, stride: 1.1),
+                "usable": (what: Customer),
+            },
+        ),
+        "customer_a_green": (
+            from: "customer_a",
+            colors: {"shirt": "#7c9a6a", "cap": "#e6d9b8", "hair": "#2f2a2c", "skin": "#8d5b41"},
+        ),
+        "customer_a_yellow": (
+            from: "customer_a",
+            colors: {"shirt": "#d9a94a", "cap": "#4f7f8d", "trousers": "#6b5a4c", "hair": "#b5693a"},
+        ),
+        "customer_a_violet": (
+            from: "customer_a",
+            colors: {"shirt": "#8d79a8", "cap": "#3f4552", "hair": "#c9b9a2", "skin": "#c08a68"},
+        ),
+        // Places without a model: where customers come in, where they enter the room, where they queue.
+        "entrance": (components: {"entrance": ()}),
+        "inside": (components: {"inside": ()}),
+        "queue": (components: {"queue": (place: 0)}),
+        // What the keeper works with. Pots stand on spots, which only show while a pot is carried.
+        "grow_pot": (model: "grow_pot.glb", moves: true, components: {"pot": (), "usable": (what: Pot)}),
+        "spot": (
+            model: "spot.glb",
+            moves: true,
+            components: {"spot": (), "usable": (what: Spot), "hidden": (true)},
+        ),
+        "soil": (model: "soil.glb", moves: true),
+        "soil_scoop": (model: "soil_scoop.glb", moves: true),
+        "seed_bag": (model: "seed_bag.glb", moves: true),
         "strip_light": (
             model: "strip_light.glb",
             components: {
@@ -33,14 +71,24 @@
         "room": (model: "room.glb"),
         "ground": (model: "ground.glb"),
         "door": (model: "door.glb"),
+        // Slides this far when somebody is near.
+        "door_panel": (model: "door_panel.glb", moves: true, components: {"slide": (by: (-0.56, 0.0, 0.0))}),
         "workbench": (model: "workbench.glb"),
-        "counter": (model: "counter.glb"),
+        // `stand` is where the keeper goes to use it, seen from the object. Without it, as near as possible.
+        "counter": (
+            model: "counter.glb",
+            components: {"usable": (what: Counter, stand: Some((0.0, 0.0, -0.8)))},
+        ),
         "register": (model: "register.glb"),
-        "seed_cabinet": (model: "seed_cabinet.glb"),
+        "seed_cabinet": (model: "seed_cabinet.glb", components: {"usable": (what: Seeds)}),
         "water_tank": (model: "water_tank.glb"),
-        "watering_can": (model: "watering_can.glb"),
-        "soil_bin": (model: "soil_bin.glb"),
-        "compost_bin": (model: "compost_bin.glb"),
+        "watering_can": (
+            model: "watering_can.glb",
+            moves: true,
+            components: {"usable": (what: Can, stand: Some((0.0, 0.0, -1.1)))},
+        ),
+        "soil_bin": (model: "soil_bin.glb", components: {"usable": (what: Soil)}),
+        "compost_bin": (model: "compost_bin.glb", components: {"usable": (what: Compost)}),
         "mat": (model: "mat.glb"),
         "rug": (model: "rug.glb"),
         "crate": (model: "crate.glb"),
@@ -83,5 +131,20 @@
         "star_ivy_2": (model: "star_ivy_2.glb"),
         "star_ivy_3": (model: "star_ivy_3.glb"),
         "star_ivy_4": (model: "star_ivy_4.glb"),
+    },
+    // What single objects do differently from their prefab.
+    objects: {
+        "door_panel.001": {"slide": (by: (0.56, 0.0, 0.0))},
+        // The day starts with one plant ready to sell, one on its way, and room for three more.
+        "grow_pot": {"pot": (soil: true, plant: Some("star_cactus"), growth: 1.0, water: 0.3)},
+        "grow_pot.001": {"pot": (soil: true, plant: Some("moon_fern"), growth: 0.4, water: 0.6)},
+        "grow_pot.002": {"pot": (soil: true)},
+        "queue.001": {"queue": (place: 1)},
+        "queue.002": {"queue": (place: 2)},
+        "queue.003": {"queue": (place: 3)},
+        "queue.004": {"queue": (place: 4)},
+        "queue.005": {"queue": (place: 5)},
+        "queue.006": {"queue": (place: 6)},
+        "queue.007": {"queue": (place: 7)},
     },
 )

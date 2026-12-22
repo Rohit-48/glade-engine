@@ -25,13 +25,13 @@ def workbench():
     for x in (-0.55, 0.55):
         m.box((x, -0.41, 0.68), (0.8, 0.03, 0.1), m.mat(*CREAM), 0.01)
         m.box((x, -0.435, 0.72), (0.2, 0.03, 0.025), leg, 0.005)
-    # A cloth, a bowl of soil and some tools.
-    m.box((0.35, 0.02, 0.868), (0.72, 0.62, 0.008), m.mat("cloth", "#e39a5b"), 0, (0, 0, 8))
-    m.lathe([(0.1, 0), (0.17, 0.06), (0.18, 0.09), (0.15, 0.085), (0.02, 0.075)], m.mat(*TERRACOTTA), 20, (-0.45, 0.1, 0.87))
-    m.lathe([(0.02, 0), (0.15, 0.005), (0.1, 0.035), (0.01, 0.05)], m.mat(*SOIL), 14, (-0.45, 0.1, 0.945))
-    m.tube([(0.2, -0.2, 0.89), (0.42, -0.12, 0.89)], 0.018, m.mat(*WOOD))
-    m.box((0.52, -0.085, 0.876), (0.2, 0.08, 0.02), m.mat(*METAL), 0.008, (0, 0, 20))
-    m.tube([(0.65, 0.2, 0.89), (0.85, 0.08, 0.89)], 0.014, m.mat(*DARK))
+    # A cloth, a bowl of soil and some tools, all at the front. Pots stand at the back.
+    m.box((0.35, -0.2, 0.868), (0.8, 0.4, 0.008), m.mat("cloth", "#e39a5b"), 0, (0, 0, 4))
+    m.lathe([(0.1, 0), (0.15, 0.06), (0.16, 0.09), (0.135, 0.085), (0.02, 0.075)], m.mat(*TERRACOTTA), 20, (-0.3, -0.24, 0.87))
+    m.lathe([(0.02, 0), (0.135, 0.005), (0.09, 0.035), (0.01, 0.05)], m.mat(*SOIL), 14, (-0.3, -0.24, 0.945))
+    m.tube([(0.15, -0.28, 0.89), (0.37, -0.2, 0.89)], 0.018, m.mat(*WOOD))
+    m.box((0.47, -0.165, 0.876), (0.2, 0.08, 0.02), m.mat(*METAL), 0.008, (0, 0, 20))
+    m.tube([(0.65, -0.1, 0.89), (0.85, -0.22, 0.89)], 0.014, m.mat(*DARK))
     m.build("workbench")
 
 
@@ -267,6 +267,46 @@ def pot(name):
     m.build(name)
 
 
+def grow_pot():
+    """The pots that the player works with. Empty: the soil is a model of its own, 0.215 above the bottom."""
+    m = Model()
+    height, radius, _ = POTS["pot_medium"]
+    outline = [(0.7, 0), (0.78, 0.04), (0.98, 0.82), (1.06, 0.84), (1.06, 1.0), (0.92, 1.0), (0.88, 0.86), (0.7, 0.2), (0.02, 0.2)]
+    m.lathe([(r * radius, h * height) for r, h in outline], m.mat("grow_pot", "#efe6d6"), 24)
+    m.lathe([(r * radius, h * height) for r, h in ((0.86, 0.34), (0.91, 0.35), (0.96, 0.56), (0.92, 0.57))], m.mat("grow_pot_band", "#4f86a3"), 24, closed=False)
+    m.build("grow_pot")
+
+
+def soil():
+    """Fills a grow pot. The origin is where stems come out."""
+    m = Model()
+    m.lathe([(0.12, -0.05), (0.143, -0.01), (0.13, 0.004), (0.07, 0.01), (0.005, 0.003)], m.mat(*SOIL), 18)
+    m.build("soil")
+
+
+def spot():
+    """Shows where a pot can be put down."""
+    m = Model()
+    m.lathe([(0.15, 0.002), (0.15, 0.01), (0.185, 0.01), (0.185, 0.002)], m.mat("spot", "#fff2b0"), 28, closed=False)
+    m.build("spot")
+
+
+def soil_scoop():
+    m = Model()
+    m.lathe([(0.02, 0), (0.075, 0.02), (0.09, 0.08), (0.08, 0.08), (0.07, 0.04)], m.mat(*METAL), 16)
+    m.ball((0, 0, 0.075), (0.08, 0.08, 0.05), m.mat(*SOIL), 14, 8)
+    m.tube([(0.08, 0, 0.06), (0.22, 0, 0.09)], 0.016, m.mat(*ORANGE))
+    m.build("soil_scoop")
+
+
+def seed_bag():
+    m = Model()
+    m.box((0, 0, 0), (0.15, 0.06, 0.19), m.mat("paper", "#e9d9b4"), 0.02)
+    m.box((0, 0, 0.18), (0.16, 0.035, 0.035), m.mat("paper_fold", "#c9b488"), 0.006)
+    m.ball((0, -0.03, 0.1), (0.045, 0.008, 0.045), m.mat("seed_label", "#7fa650"), 14, 8)
+    m.build("seed_bag")
+
+
 def pot_hanging():
     """The origin is where the strings start. The soil is 0.62 below it."""
     m = Model()
@@ -352,3 +392,4 @@ FURNITURE = {
               ground, shrub)
 }
 FURNITURE.update({name: lambda name=name: pot(name) for name in POTS})
+FURNITURE.update({"grow_pot": grow_pot, "soil": soil, "spot": spot, "soil_scoop": soil_scoop, "seed_bag": seed_bag})

@@ -137,7 +137,7 @@ fn leaves_glow_when_the_sun_is_behind_them() {
         let is_leaf = |m: &engine::assets::gltf::MaterialData| m.kind == MaterialKind::Foliage;
         let mut models = scene.models.iter();
         let flower = models.position(|model| model.materials.iter().any(is_leaf));
-        scene.objects.retain(|object| Some(object.model) == flower);
+        scene.objects.retain(|object| object.model == flower);
         scene.objects.truncate(1);
         let place = scene.objects[0].transform.w_axis.truncate() + Vec3::Y;
         scene.camera = Camera::looking_at(place - toward_sun * 5.0, place, 0.6);

@@ -48,6 +48,8 @@ pub(crate) struct Options {
     frame: Option<u32>,
     /// Render one picture here instead of opening a window.
     shot: Option<PathBuf>,
+    /// Draw the user interface into that picture too.
+    ui: bool,
     /// Print how long everything takes instead of opening a window.
     timings: bool,
     /// The game's own options.
@@ -130,7 +132,7 @@ impl App {
 
     fn start(self, game: impl Game) -> Result<()> {
         let options = Options::parse(std::env::args().skip(1), &self.flags)?;
-        let (shot, timings) = (options.shot.clone(), options.timings);
+        let (shot, timings, ui) = (options.shot.clone(), options.timings, options.ui);
         if shot.is_none() && !timings {
             return run_window(Runner::new(self, game, options, false)?);
         }
@@ -141,7 +143,11 @@ impl App {
         }
         let (width, height) = SHOT_SIZE;
         if let Some(path) = shot {
-            headless::render(&runner, width, height)?
+            let picture = match ui {
+                true => headless::render_with_ui(&mut runner, width, height)?,
+                false => headless::render(&runner, width, height)?,
+            };
+            picture
                 .save(&path)
                 .with_context(|| format!("could not write {}", path.display()))?;
             log::info!("wrote frame {frame} to {}", path.display());
@@ -169,6 +175,7 @@ impl Options {
                     parsed.frame = Some(frame);
                 }
                 "--shot" => parsed.shot = Some(value()?.into()),
+                "--ui" => parsed.ui = true,
                 "--timings" => parsed.timings = true,
                 _ => {
                     let name = option.strip_prefix("--").unwrap_or_default();
@@ -176,7 +183,7 @@ impl Options {
                         let own: String = flags.iter().map(|f| format!(" [--{f}]")).collect();
                         bail!(
                             "unknown option {option}\noptions: [--scene name] [--shot out.png] \
-                             [--timings] [--frame 120]{own}"
+                             [--ui] [--timings] [--frame 120]{own}"
                         );
                     };
                     parsed.flags.insert(flag);
@@ -376,6 +383,21 @@ impl<G: Game> ApplicationHandler for Windowed<G> {
                 button: MouseButton::Right,
                 ..
             } => ctx.input.looking = state == ElementState::Pressed && !used_by_ui,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if !used_by_ui => ctx.input.click(),
+            WindowEvent::CursorMoved { position, .. } => {
+                let size = running.window.inner_size();
+                let share = |at: f64, whole: u32| (2.0 * at / f64::from(whole.max(1)) - 1.0) as f32;
+                let (x, y) = (
+                    share(position.x, size.width),
+                    share(position.y, size.height),
+                );
+                ctx.input.point_at(Some(glam::Vec2::new(x, -y)));
+            }
+            WindowEvent::CursorLeft { .. } => ctx.input.point_at(None),
             WindowEvent::MouseWheel { delta, .. } if !used_by_ui => {
                 ctx.input.mouse_wheel(match delta {
                     MouseScrollDelta::LineDelta(_, lines) => lines,

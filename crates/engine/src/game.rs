@@ -6,8 +6,8 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use glam::Vec3;
-use hecs::{EntityBuilder, World};
+use glam::{Vec2, Vec3};
+use hecs::{DynamicBundle, Entity, EntityBuilder, World};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
@@ -15,10 +15,13 @@ use crate::{
     camera::Camera,
     input::Input,
     menu::{Menu, MenuEvent, MenuStyle, Page},
+    pick::Ray,
     plugins::{self, Solids, Sounds},
+    random::Random,
     render::{MakeFeature, PostOptions},
     ron_fields::parse,
     save::{SaveFiles, SavedGame, SavedKind, SavedKinds},
+    scene::{Hidden, Tint},
     settings::Settings,
     style::{Section, Style},
     time::STEP,
@@ -41,7 +44,7 @@ pub trait Game: 'static {
     /// Exactly 60 times per second, whatever the frame rate.
     fn step(&mut self, world: &mut World, ctx: &mut Context);
 
-    /// For every picture: menus and everything else on top of the world. egui sometimes calls this
+    /// For every picture: labels, menus and everything else on top of the world. egui sometimes calls this
     /// twice to find the right layout, but reports each key and click only once.
     fn ui(&mut self, ui: &mut egui::Ui, world: &World, ctx: &mut Context) {}
 
@@ -162,14 +165,19 @@ pub(crate) fn missing<'a>(
 ) -> anyhow::Error {
     match plugins::owner(name) {
         Some(plugin) => anyhow!("{what} {name} belongs to the plugin {plugin}, which is off"),
-        None => {
-            let known: Vec<_> = known.collect();
-            anyhow!(
-                "there is no {what} called {name}, only {}",
-                known.join(", ")
-            )
-        }
+        None => unknown(what, name, known),
     }
+}
+
+/// Explains a name that is not in a list.
+pub(crate) fn unknown<'a>(
+    what: &str,
+    name: &str,
+    known: impl Iterator<Item = &'a str>,
+) -> anyhow::Error {
+    let known: Vec<_> = known.collect();
+    let known = known.join(", ");
+    anyhow!("there is no {what} called {name}, only {known}")
 }
 
 /// Everything apart from the entities that a game works with.
@@ -182,14 +190,23 @@ pub struct Context {
     pub style: Style,
     /// What the player has chosen. Kept between runs.
     pub settings: Settings,
+    /// Starts with another number each time, except in tests and screenshots.
+    pub random: Random,
     pub(crate) physics: Option<Solids>,
     pub(crate) sounds: Option<Sounds>,
     /// While it is open, keys and mouse don't reach the game.
     pub(crate) menu: Page,
     /// The camera that is really used: the game's, or the one flown with F2.
     pub(crate) shown: Camera,
+    /// The camera of the picture that is being drawn, between two steps.
+    pub(crate) drawn: Camera,
+    /// Width of the picture divided by its height.
+    pub(crate) aspect: f32,
     pub(crate) focus_distance: f32,
     pub(crate) flying: bool,
+    pub(crate) appearing: Vec<Appearing>,
+    pub(crate) disappearing: Vec<Entity>,
+    pub(crate) ready: Vec<Entity>,
     /// The scene to go to, as a saved game that may contain no changes.
     pub(crate) next_scene: Option<SavedGame>,
     pub(crate) save_files: SaveFiles,
@@ -202,7 +219,81 @@ pub struct Context {
     pub(crate) flags: BTreeSet<&'static str>,
 }
 
+/// An object that will be there at the end of the step.
+pub(crate) struct Appearing {
+    pub entity: Entity,
+    pub prefab: String,
+    pub own: EntityBuilder,
+}
+
 impl Context {
+    /// Adds an object made from a prefab of the scene file, at the end of this step. `own` are
+    /// components that differ from those of the prefab, such as `(Transform::at(place),)`. The entity
+    /// can be passed around right away.
+    pub fn spawn(&mut self, world: &World, prefab: &str, own: impl DynamicBundle) -> Entity {
+        let entity = world.reserve_entity();
+        let mut components = EntityBuilder::new();
+        components.add_bundle(own);
+        self.appearing.push(Appearing {
+            entity,
+            prefab: prefab.to_owned(),
+            own: components,
+        });
+        entity
+    }
+
+    /// Removes an object and all its children, at the end of this step.
+    pub fn despawn(&mut self, entity: Entity) {
+        self.disappearing.push(entity);
+    }
+
+    /// Objects that have appeared since the last step, from the layout or spawned. Children come
+    /// before their parents, so an object in this list is complete.
+    pub fn ready(&self) -> &[Entity] {
+        &self.ready
+    }
+
+    /// The line of sight through the mouse, for `pick`. None while the mouse is somewhere else.
+    pub fn pointer_ray(&self) -> Option<Ray> {
+        let pointer = self.input.pointer().filter(|_| !self.menu.is_open())?;
+        Some(self.shown.ray(pointer, self.aspect))
+    }
+
+    /// Where a place in the world is on the screen, in the units of `Input::point_at`.
+    pub fn on_screen(&self, place: Vec3) -> Option<Vec2> {
+        self.shown.project(place, self.aspect)
+    }
+
+    /// Draws text or anything else right above a place in the world. `id` tells labels apart, for
+    /// example the entity it belongs to. The mouse goes through it.
+    pub fn label(
+        &self,
+        ui: &egui::Ui,
+        id: impl std::hash::Hash + std::fmt::Debug,
+        place: Vec3,
+        contents: impl FnOnce(&mut egui::Ui),
+    ) {
+        let Some(at) = self.drawn.project(place, self.aspect) else {
+            return;
+        };
+        let screen = ui.ctx().content_rect();
+        let at = screen.center() + egui::vec2(at.x, -at.y) * screen.size() / 2.0;
+        egui::Area::new(egui::Id::unique(("label", id)))
+            .order(egui::Order::Background)
+            .fixed_pos(at)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .interactable(false)
+            .constrain(false)
+            .fade_in(false)
+            .show(ui.ctx(), contents);
+    }
+
+    /// Whether a file or folder of the game's own, directly in `assets/`, has just changed. See
+    /// `read_asset`.
+    pub fn asset_changed(&self, name: &str) -> bool {
+        self.changed.contains(name)
+    }
+
     /// Replaces all entities by those of `assets/scenes/<name>.ron`, at the end of this step.
     pub fn load_scene(&mut self, name: &str) {
         self.next_scene = Some(SavedGame::new(name));
@@ -289,6 +380,8 @@ impl App {
     /// Collects what the game and its plugins register.
     pub(crate) fn set_up(&mut self) -> Result<Setup> {
         let mut setup = std::mem::take(&mut self.setup);
+        setup.component::<Tint>("tint");
+        setup.component::<Hidden>("hidden");
         setup.blend::<Transform>();
         setup.blend::<crate::animation::Pose>();
         setup.plugins = self.plugins.iter().map(|plugin| plugin.name()).collect();

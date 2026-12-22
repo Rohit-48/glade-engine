@@ -23,12 +23,15 @@ use crate::{
 pub type Convert =
     fn(version: u32, text: &str, settings: &mut Settings) -> Result<Option<SavedGame>>;
 
+/// Fields of components as text, by name of the component.
+pub(crate) type Components = BTreeMap<String, Box<RawValue>>;
+
 /// A scene and what has changed in it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SavedGame {
     scene: String,
     /// By name of the object in the layout, then by name of the component.
-    objects: BTreeMap<String, BTreeMap<String, Box<RawValue>>>,
+    objects: BTreeMap<String, Components>,
 }
 
 impl SavedGame {
@@ -48,7 +51,7 @@ impl SavedGame {
         Ok(())
     }
 
-    pub(crate) fn add(&mut self, object: &str, components: BTreeMap<String, Box<RawValue>>) {
+    pub(crate) fn add(&mut self, object: &str, components: Components) {
         self.objects.insert(object.to_owned(), components);
     }
 
@@ -56,7 +59,7 @@ impl SavedGame {
         &self.scene
     }
 
-    pub(crate) fn object(&self, name: &str) -> Option<&BTreeMap<String, Box<RawValue>>> {
+    pub(crate) fn object(&self, name: &str) -> Option<&Components> {
         self.objects.get(name)
     }
 
@@ -71,7 +74,7 @@ impl SavedGame {
             #[serde(rename = "version")]
             _version: u32,
             scene: String,
-            objects: BTreeMap<String, BTreeMap<String, Box<RawValue>>>,
+            objects: BTreeMap<String, Components>,
         }
         let File { scene, objects, .. } = parse(text)?;
         Ok(Self { scene, objects })
@@ -134,7 +137,7 @@ impl SavedKinds {
         &self,
         (world, entity): (&World, Entity),
         (start_world, start): (&World, Entity),
-    ) -> Result<BTreeMap<String, Box<RawValue>>> {
+    ) -> Result<Components> {
         let mut changed = BTreeMap::new();
         for kind in self.0.values() {
             let Some(now) = (kind.read)(world, entity).transpose()? else {
@@ -150,11 +153,7 @@ impl SavedKinds {
     }
 
     /// Changes the components of an object that is about to be spawned.
-    pub fn apply(
-        &self,
-        patch: &BTreeMap<String, Box<RawValue>>,
-        entity: &mut EntityBuilder,
-    ) -> Result<()> {
+    pub fn apply(&self, patch: &Components, entity: &mut EntityBuilder) -> Result<()> {
         for (name, fields) in patch {
             let Some(kind) = self.0.get(name.as_str()) else {
                 bail!("the component {name} is not one that is saved");
@@ -182,7 +181,7 @@ fn difference(now: &str, start: Option<&str>) -> Result<Option<String>> {
 }
 
 /// `patch` on top of `now`, field by field.
-fn merge(now: &str, patch: &str) -> Result<String> {
+pub(crate) fn merge(now: &str, patch: &str) -> Result<String> {
     let (Ok(Fields(mut now)), Ok(Fields(patch))) = (parse(now), parse(patch)) else {
         return Ok(patch.to_owned());
     };

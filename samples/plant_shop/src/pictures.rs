@@ -2,13 +2,13 @@
 
 use engine::{Runner, headless, image::RgbaImage, prelude::*};
 
-use crate::{PlantShop, app, keeper::Keeper};
+use crate::{Shop, app, pots::Pot};
 
-fn shop() -> Runner<PlantShop> {
-    app().headless(PlantShop::default(), &[]).unwrap()
+fn shop() -> Runner<Shop> {
+    app().headless(Shop::default(), &[]).unwrap()
 }
 
-fn shoot(game: &Runner<PlantShop>) -> RgbaImage {
+fn shoot(game: &Runner<Shop>) -> RgbaImage {
     headless::render(game, 640, 360).unwrap()
 }
 
@@ -68,16 +68,48 @@ fn every_part_of_the_look_shows() {
 }
 
 #[test]
-fn the_shopkeeper_works() {
+fn people_move_and_the_ui_shows() {
     let mut game = shop();
-    game.step().unwrap();
-    let count = game.world.query_mut::<&Keeper>().into_iter().count();
-    assert_eq!(count, 1);
-    let before = shoot(&game);
-    for _ in 0..45 {
+    let empty = shoot(&game);
+    for _ in 0..60 * 12 {
         game.step().unwrap();
     }
-    assert!(changed(&before, &shoot(&game)) > 20);
+    let visited = shoot(&game);
+    assert!(changed(&empty, &visited) > 200, "a customer came in");
+    let with_ui = headless::render_with_ui(&mut game, 640, 360).unwrap();
+    let covered = changed(&visited, &with_ui);
+    assert!((2000..80_000).contains(&covered), "{covered}");
+}
+
+/// What the shop relies on when it marks things, shows wet soil, and puts plants away.
+#[test]
+fn objects_can_be_highlighted_tinted_and_hidden() {
+    let mut game = shop();
+    game.step().unwrap();
+    let pots = game.world.query_mut::<(Entity, &Pot)>().into_iter();
+    let pots: Vec<_> = pots.map(|(entity, _)| entity).collect();
+    let normal = shoot(&game);
+    let mut look = |change: &mut dyn FnMut(&mut World, Entity)| {
+        for pot in &pots {
+            change(&mut game.world, *pot);
+        }
+        shoot(&game)
+    };
+    let highlighted = look(&mut |world, pot| world.insert_one(pot, Highlight(true)).unwrap());
+    let tinted = look(&mut |world, pot| {
+        world
+            .insert(pot, (Highlight(false), Tint(Color([0.2; 3]))))
+            .unwrap();
+    });
+    let hidden =
+        look(&mut |world, pot| world.insert(pot, (Tint::default(), Hidden(true))).unwrap());
+    for picture in [&highlighted, &tinted, &hidden] {
+        assert!(changed(&normal, picture) > 100);
+    }
+    assert!(brightness(&highlighted) > brightness(&normal));
+    assert!(brightness(&tinted) < brightness(&normal));
+    let back = look(&mut |world, pot| world.insert_one(pot, Hidden(false)).unwrap());
+    assert!(back == normal);
 }
 
 #[test]

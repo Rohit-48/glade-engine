@@ -11,50 +11,29 @@ use crate::{
     style::{RampStop, Style},
 };
 
-pub struct Ui {
-    context: egui::Context,
-    state: egui_winit::State,
+/// Draws what egui has laid out.
+pub struct Painter {
+    pub context: egui::Context,
     renderer: egui_wgpu::Renderer,
 }
 
-impl Ui {
-    pub fn new(gpu: &Gpu, window: &Window, output_format: wgpu::TextureFormat) -> Self {
-        let context = egui::Context::default();
-        let state = egui_winit::State::new(
-            context.clone(),
-            ViewportId::ROOT,
-            window,
-            None,
-            None,
-            Some(gpu.device.limits().max_texture_dimension_2d as usize),
-        );
+impl Painter {
+    pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat) -> Self {
         Self {
-            context,
-            state,
+            context: egui::Context::default(),
             renderer: egui_wgpu::Renderer::new(&gpu.device, output_format, Default::default()),
         }
     }
 
-    /// Returns true if the panel or a menu used the event, so the game should ignore it.
-    pub fn on_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
-        self.state.on_window_event(window, event).consumed
-    }
-
-    /// Runs `contents` and draws the result over `target`.
-    pub fn draw(
+    /// Draws over `target`.
+    pub fn paint(
         &mut self,
         gpu: &Gpu,
-        window: &Window,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         size: (u32, u32),
-        contents: impl FnMut(&mut egui::Ui),
+        mut output: egui::FullOutput,
     ) {
-        let input = self.state.take_egui_input(window);
-        let mut output = self.context.run_ui(input, contents);
-        self.state
-            .handle_platform_output(window, output.platform_output);
-
         let triangles = self
             .context
             .tessellate(output.shapes, output.pixels_per_point);
@@ -93,6 +72,75 @@ impl Ui {
         for id in output.textures_delta.free.drain() {
             self.renderer.free_texture(&id);
         }
+    }
+}
+
+/// The user interface in a window.
+pub struct Ui {
+    painter: Painter,
+    state: egui_winit::State,
+    /// The mouse, in egui's units.
+    pointer: egui::Pos2,
+}
+
+impl Ui {
+    pub fn new(gpu: &Gpu, window: &Window, output_format: wgpu::TextureFormat) -> Self {
+        let painter = Painter::new(gpu, output_format);
+        let state = egui_winit::State::new(
+            painter.context.clone(),
+            ViewportId::ROOT,
+            window,
+            None,
+            None,
+            Some(gpu.device.limits().max_texture_dimension_2d as usize),
+        );
+        Self {
+            painter,
+            state,
+            pointer: egui::Pos2::ZERO,
+        }
+    }
+
+    /// Returns true if the panel or a menu used the event, so the game should ignore it.
+    pub fn on_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
+        let used = self.state.on_window_event(window, event).consumed;
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = egui_winit::pixels_per_point(&self.painter.context, window);
+                self.pointer = egui::pos2(position.x as f32, position.y as f32) / scale;
+                used
+            }
+            // egui only knows where the mouse was in the last picture. After a quick move, the click
+            // would go to the world behind a panel.
+            WindowEvent::MouseInput { .. } => {
+                let layer = self.painter.context.layer_id_at(self.pointer);
+                // The background is as large as the window.
+                used || layer.is_some_and(|layer| layer.order != egui::Order::Background)
+            }
+            _ => used,
+        }
+    }
+
+    /// Whether the mouse is on a panel, menu or button.
+    pub fn has_pointer(&self) -> bool {
+        self.painter.context.egui_wants_pointer_input()
+    }
+
+    /// Runs `contents` and draws the result over `target`.
+    pub fn draw(
+        &mut self,
+        gpu: &Gpu,
+        window: &Window,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        contents: impl FnMut(&mut egui::Ui),
+    ) {
+        let input = self.state.take_egui_input(window);
+        let mut output = self.painter.context.run_ui(input, contents);
+        let platform = std::mem::take(&mut output.platform_output);
+        self.state.handle_platform_output(window, platform);
+        self.painter.paint(gpu, encoder, target, size, output);
     }
 }
 

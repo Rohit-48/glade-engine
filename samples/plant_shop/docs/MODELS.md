@@ -20,7 +20,8 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `ship` | 11.6 x 4.7 x 5.9 | Outer hull with landing feet. Its origin is on the shop's floor, the ground is at -1.35. The window opening must fit `ship_window` |
 | `ship_window` | 8.5 x 2.2 x 4.1 | Only the pane, one layer, material `window` |
 | `room` | 11.2 x 3.2 x 5.4 | Floor, walls and ribs, seen from inside. Same origin as `ship` |
-| `door` | 1.54 x 2.25 x 0.64 | Frame and two panels. Stage 2 needs the panels as files of their own, so they can slide |
+| `door` | 1.54 x 2.25 x 0.57 | Frame, and the dark airlock behind it. The mesh `col_door` is never drawn, it keeps the keeper out |
+| `door_panel` | 0.6 x 2.03 x 0.1 | One half of the door, used twice, so it looks the same from left to right. Slides 0.56 to the side |
 | `ground` | 120 x 0.3 x 120 | Slabs and landing pad |
 | `roof_unit` | 2.5 x 0.7 x 1.3 | On the roof |
 | `antenna` | 0.7 x 1.2 x 0.7 | On the roof |
@@ -31,7 +32,7 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 
 | File | Size | Notes |
 |---|---|---|
-| `workbench` | 2.4 x 1.0 x 0.95 | Potting table, top at 0.87 |
+| `workbench` | 2.4 x 1.0 x 0.95 | Potting table, top at 0.87. Five pots stand along the back half: keep tools at the front |
 | `counter` | 1.85 x 0.96 x 0.92 | Customers stand in front (-Y) |
 | `register` | 0.36 x 0.31 x 0.31 | On the counter |
 | `shelf` | 1.5 x 1.5 x 0.42 | Three boards. Another one can be bought in stage 3 |
@@ -45,6 +46,9 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `console`, `wall_parts`, `pipes` | 1.15 x 0.86, 1.2 x 0.78, 1.33 x 1.19 | Wall decoration, about 0.1 to 0.4 deep, back at the wall |
 | `strip_light` | 0.98 x 0.10 x 0.07 | Material `glow` |
 | `mat`, `rug` | 1.5 x 0.8, 2.1 x 1.7 | Flat, under 0.05 high |
+| `soil_scoop` | 0.31 x 0.12 x 0.18 | Carried, full of soil |
+| `seed_bag` | 0.16 x 0.22 x 0.07 | Carried |
+| `spot` | 0.37 x 0.01 x 0.37 | A flat ring that shows where a pot can be put down |
 | `grow_lamp` | 0.4 x 0.65 x 0.4 | Origin at the top, it hangs. Stage 3 |
 | `sprinkler` | 0.26 x 0.38 x 0.25 | Stage 3 |
 
@@ -56,8 +60,10 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `pot_medium` | 0.33 x 0.25 x 0.33 | 0.215 |
 | `pot_large` | 0.52 x 0.40 x 0.52 | 0.35 |
 | `pot_hanging` | 0.35 x 0.80 x 0.35 | Origin at the hook above it, the soil is 0.62 below it |
+| `grow_pot` | 0.34 x 0.25 x 0.34 | The pot the player uses. Empty inside, the game puts `soil` in at 0.215 |
+| `soil` | 0.29 x 0.06 x 0.29 | Origin on top, in the middle, where stems come out |
 
-Material `soil` stays separate, because dry and wet soil will differ in colour. Stage 2 also needs each pot without soil.
+The game makes `soil` lighter when it is dry and darker when it is wet, so give it a medium brown. The other pots are decoration.
 
 ## Plants
 
@@ -76,8 +82,12 @@ those of stage 4 without the pot.
 ## People
 
 The shopkeeper and all customers share **one skeleton**. Animate it once, then change bodies, clothes and colours.
-Only `keeper` exists now, 1.65 m tall without the hair. Three customers join in stages 2 and 3: `customer_a` (1.7 m),
-`customer_b` (1.55 m, wide coat) and `customer_c` (1.8 m, hat).
+`keeper` (1.65 m without the hair) and `customer_a` (1.7 m, cap and bag) exist. `customer_b` (1.55 m, wide coat) and `customer_c`
+(1.8 m, hat) join in stage 3.
+
+**Only `keeper` needs clips.** The scene file gives them to everybody else (`clips: "keeper.glb"`), as long as the bones have the
+same names and rest pose. The scene file also makes several people out of one customer by changing colours, so keep these
+material names: `skin`, `hair`, `shirt`, `trousers`, `cap`.
 
 Style: head about a fifth of the height, simple hands without fingers, plain clothes. Hair must not cover the face when seen
 from above, because that is where the camera is.
@@ -101,14 +111,14 @@ Clips, 24 frames a second. All stay on the spot, the game moves the person:
 | `idle` | 72 | yes | 1, exists | Breathes, looks around a little |
 | `walk` | 24 | yes | 1, exists | Two steps. Left foot lands at frame 6, right foot at 18 |
 | `work` | 48 | yes | 1, exists | Both hands busy at table height, 0.87 |
-| `carry_idle` | 72 | yes | 2 | Arms hold a pot at `carry` |
-| `carry_walk` | 24 | yes | 2 | Same steps as `walk` |
-| `water` | 48 | yes | 2 | Tips the watering can with the right hand |
+| `carry_idle` | 72 | yes | 2, exists | Arms hold a pot at `carry` |
+| `carry_walk` | 24 | yes | 2, exists | Same steps as `walk` |
+| `water` | 48 | yes | 2, exists | Leans forward and tips the can by turning `carry`. Plays for 1.6 seconds |
 | `look` | 72 | yes | 3 | A customer bends towards a shelf |
 | `happy` | 36 | no | 3 | Small jump or raised arms |
 | `annoyed` | 36 | no | 3 | Shakes the head, taps a foot |
 
 ## Layout and texture
 - `layout.glb` holds only empties. Each is named after its prefab, plus a number: `pot_small.012`. Move them in Blender to
-  change the shop.
+  change the shop. `entrance`, `inside` and `queue` are places without a model: where customers appear, enter and wait.
 - `leaf_mask.png`, 4096 x 4096: white lets the sun through, black is a leaf shadow.

@@ -107,6 +107,24 @@ def bun(m, hair, look):
     m.ball((0.0, 0.14, 1.65), (0.085, 0.08, 0.08), hair, 12, 10)
 
 
+def short_hair(m, hair, look):
+    """And a cap, which makes customers easy to tell from the shopkeeper."""
+    m.ball((0, 0.03, 1.49), (0.168, 0.152, 0.165), hair, 18, 12, (-16, 0, 0))
+    cap = m.mat("cap", look["cap"])
+    m.lathe([(0.172, 1.545), (0.168, 1.59), (0.13, 1.655), (0.06, 1.685), (0.004, 1.69)], cap, 20, squash=(1, 0.97))
+    m.ball((0, -0.14, 1.552), (0.13, 0.11, 0.012), cap, 16, 8, (-8, 0, 0))
+
+
+def customer_clothes(m):
+    """An open jacket collar and a bag on a strap."""
+    bag, strap = m.mat("bag", "#8a5a3c"), m.mat("strap", "#5e3d2b")
+    m.bones = spine
+    m.lathe([(0.153, 0.8), (0.165, 0.83), (0.158, 0.88)], m.mat("jacket_rim", "#e8e2da"), 20, squash=(1.08, 0.8))
+    m.tube([(0.1, -0.09, 1.2), (0.0, -0.142, 1.05), (-0.13, -0.11, 0.86), (-0.17, 0.0, 0.8)], 0.012, strap, 6)
+    m.tube([(0.1, 0.08, 1.2), (0.0, 0.13, 1.05), (-0.13, 0.1, 0.86), (-0.17, 0.0, 0.8)], 0.012, strap, 6)
+    m.box((-0.2, 0.05, 0.64), (0.07, 0.2, 0.17), bag, 0.02)
+
+
 def keeper_clothes(m):
     """An apron with a pocket, a neckerchief and gloves in the pocket."""
     apron, strap = m.mat("apron", "#3f7f78"), m.mat("apron_dark", "#2f625d")
@@ -135,6 +153,7 @@ def keeper_clothes(m):
     m.ball((0, -0.1, 1.2), (0.05, 0.03, 0.045), kerchief, 10, 8)
 
 
+CUSTOMER = {"skin": "#e0ab84", "hair": "#6b4a33", "shirt": "#6f8fae", "trousers": "#4c4a55", "shoes": "#37343c", "cap": "#c65b5b", "style": short_hair}
 KEEPER = {"skin": "#c98d66", "hair": "#4a2f33", "shirt": "#f0e6d2", "trousers": "#5b6470", "shoes": "#a2583a", "style": bun}
 
 
@@ -200,7 +219,34 @@ def work(t):
     }
 
 
-CLIPS = {"idle": (72, idle), "walk": (24, walk), "work": (48, work)}
+def hold(pose):
+    """The same movement with both hands around something at `carry`."""
+    def held(t):
+        moves = pose(t)
+        moves.update({
+            "upper_arm_left": (O, (-30, 16, 0)), "lower_arm_left": (O, (-60, 0, -32)),
+            "upper_arm_right": (O, (-30, -16, 0)), "lower_arm_right": (O, (-60, 0, 32)),
+        })
+        return moves
+    return held
+
+
+def water(t):
+    """Leans forward and tips what is in both hands."""
+    tip = smooth(t * 4) * smooth((1 - t) * 4)
+    moves = hold(idle)(t)
+    moves.update({
+        "spine": (O, (7 * tip, 0, 0)), "chest": (O, (5 * tip, 0, 2 * math.sin(2 * math.tau * t) * tip)),
+        "carry": ((0, -0.05 * tip, 0.1 * tip), (36 * tip, 0, 0)),
+        "upper_arm_left": (O, (-30 - 14 * tip, 16, 0)), "upper_arm_right": (O, (-30 - 14 * tip, -16, 0)),
+    })
+    return moves
+
+
+CLIPS = {
+    "idle": (72, idle), "walk": (24, walk), "work": (48, work),
+    "carry_idle": (72, hold(idle)), "carry_walk": (24, hold(walk)), "water": (48, water),
+}
 
 
 def keeper():
@@ -211,3 +257,12 @@ def keeper():
     m.build("keeper_body", sharp=50, rig=rig)
     for name, (frames, pose) in CLIPS.items():
         animate(rig, name, frames, pose)
+
+
+def customer_a():
+    """Has no clips of its own: the scene file takes them from the keeper."""
+    rig = skeleton()
+    m = Model()
+    body(m, CUSTOMER)
+    customer_clothes(m)
+    m.build("customer_body", sharp=50, rig=rig)

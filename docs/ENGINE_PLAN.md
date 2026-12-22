@@ -6,8 +6,8 @@ The glade stays as the first sample game and as a visual regression test.
 
 This file replaces the "what comes next" part of `PLAN.md` after milestone 10.
 
-**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. Stage 1 of the plant shop is
-finished and waits for review.**
+**Status: design approved on 22 Dec 2026. Milestones 0 to 11 are finished, including 10b. Stages 1 and 2 of the plant shop are
+finished, and stage 2 waits for review.**
 
 ## Instructions for Claude
 
@@ -49,7 +49,7 @@ Done means, for every milestone
 | Sample | Kind | What it forces the engine to have |
 |---|---|---|
 | **glade** | Mood piece, exists | Painterly look, grass, glass, skeletal animation |
-| **plant_shop** | Run a shop: grow plants, serve customers, buy upgrades. Stage 1 of 4 exists | Ink outlines, lamps, windows, picking with the mouse, several characters, game UI, paths, spawning |
+| **plant_shop** | Run a shop: grow plants, serve customers, buy upgrades. Stages 1 and 2 of 4 exist | Ink outlines, lamps, windows, picking with the mouse, several characters, game UI, paths, spawning |
 | **marble** | Roll a ball through 3 short levels, collect, reach the goal | Rigid bodies, triggers, level changes, score, restart, a plain bright look |
 | **ruins** | Small third-person adventure: explore, avoid 2 kinds of enemies, open doors with keys | Many animated characters, enemy behaviour, checkpoints, indoor lights, saving |
 
@@ -186,7 +186,7 @@ fn main() -> ExitCode {
 | Walk speed, gravity, capsule size, camera speeds as constants | Component fields in the scene file | 11 started, 12 |
 | Fixed key codes in `sim.rs` | Named actions | 13 |
 | One sun, one light pool, one leaf mask | Many lights, the pool being one of them | 14 |
-| One skeleton per scene | Any number | 14 |
+| One skeleton per scene | Any number | Shop 2, done |
 | Fixed list of solid objects | Bodies that appear, move and vanish | 15 |
 | Path of this computer compiled in as a fallback for `cargo run` | Asked from cargo at run time | 11, done |
 | `Cue`, sound names and levels in `audio.rs` and `style.ron` | Named sounds and channels that a game lists | 10b, done |
@@ -222,7 +222,7 @@ What the glade has to work around, and where it gets fixed:
 | Workaround | Fixed in |
 |---|---|
 | Asks for fixed keys | 13 |
-| Only one skeleton can be shown at a time | Shop 2 |
+| Only one skeleton can be shown at a time | Shop 2, done |
 | Only one filled glass and one thing that bends grass can be shown at a time | 14 |
 
 The task was:
@@ -244,13 +244,14 @@ those milestones shrink. **Build none of these twice.**
 | 1, finished | The look, a still image | `Outlines` | new, was not planned |
 | | | `Lamps` (no shadows), a glow for each object | 14 |
 | | | `window` material in `Glass` | 14, new |
-| 2 | Walk, plant, water, grow, carry, sell to one kind of customer | Any number of skeletons, tint for each object | 14 |
-| | | Spawning, removing, parents, prefab patches, `Ready`, timers, random numbers | 12 |
+| 2, finished | Walk, plant, water, grow, carry, sell to one kind of customer | Any number of skeletons, tint for each object | 14 |
+| | | Spawning, removing, parents, prefab patches, `Ready`, random numbers | 12 |
+| | | Data files of a game's own, with hot reload | 12 |
 | | | Mouse position, clicks, what is under the mouse | 13 and 15 (ray casts) |
 | | | Finding a way around furniture | 17 |
-| | | Labels at a place in the world | 16 |
-| 3 | All plants and customers, patience, reputation, upgrades, day summary, winning and losing | Data files of a game's own, with hot reload | 12 |
-| | | Text, buttons, bars in the game's own style | 16 |
+| | | Labels at a place in the world, the user interface in screenshots | 16 |
+| | | Clips of one model used by another, colours changed by a prefab, highlighted outlines | 17, new |
+| 3 | All plants and customers, patience, reputation, upgrades, day summary, winning and losing | Text, buttons, bars in the game's own style | 16 |
 | | | Solid things that appear later (a bought shelf) | 15 |
 | 4 | Animations, sound, tutorial, menus, saving, package | Blending between clips | 17 |
 | | | Saving objects that were added or removed | 10b's known limit |
@@ -265,29 +266,39 @@ What stage 1 was missing or had to work around:
 
 | Gap | Fixed in |
 |---|---|
-| One skeleton per scene, so only the shopkeeper is there | Shop 2 |
+| One skeleton per scene, so only the shopkeeper is there | Shop 2, done |
 | Lamps cast no shadows and shine through furniture and walls | 14 |
 | The shadow map has a fixed size for a whole scene, so shadow edges get steps when zoomed in | 14 |
 | Glowing parts and see-through panes get no ink line of their own | when it bothers someone |
-| Every copy of a prefab has the same colours | Shop 2 |
-| A plant and its pot are two separate objects, placed by the layout script | Shop 2 |
+| Every copy of a prefab has the same colours | Shop 2, done |
+| A plant and its pot are two separate objects, placed by the layout script | Shop 2: done for pots that can be used. The decoration stays |
 
-- **Maths:** finding lines in a picture of normals and distances, lamp falloff. See the log in `PLAN.md`.
+What stage 2 was missing or had to work around:
 
-### 12. Entities, components and prefabs
-What the shop's stages 2 and 3 already built is left out here.
-- Games register components, and scene files attach them: `"door": (model: .., components: [..])`.
-- Prefabs are patches: a scene names a prefab and lists only what differs. Every other field keeps
-  the prefab's value, or the component's default.
-- A `Ready` event fires once an object and all its children have loaded and spawned, children first.
-- Parent and child transforms, spawning and despawning, events, timers, seeded random numbers.
-- **Sample:** the plant shop. If its stages leave nothing of this list, skip 12.
-- Errors name the file, the object and the field.
-- **Maths:** transform hierarchies, local and world space.
-- **Risk:** inventing a second Bevy. hecs plus plain functions called in a fixed order is enough.
+| Gap | Fixed in |
+|---|---|
+| A place in the queue needs its number in the scene file, because a game can't ask for an object's name in the layout | when a second sample needs it |
+| Spawned objects can only get what their prefab registers one step later, through `ctx.ready()` | stays: it is what `Ready` is for |
+| Editing the scene file while playing starts the shop's day again: customers and money are not in saved components | Shop 4 |
+| Finding the counter or the children of an object means looping over everything | when it gets slow |
+| Paths don't see people, so customers can walk through each other and the keeper | 17 |
+| Paths don't see furniture that appears later | Shop 3 |
+| Blending between clips is written in the game | Shop 4 |
+| Colours, frames and fonts of the user interface are set by hand in egui | Shop 3 |
+| Keys are fixed | 13 |
+
+Timers were planned here but not built: a number that counts down was enough every time.
+
+- **Maths of stage 2:** places inside places, a ray against a turned box, A*. See the log in `PLAN.md`.
+- **Maths of stage 1:** finding lines in a picture of normals and distances, lamp falloff. See the log in `PLAN.md`.
+
+### 12. Entities, components and prefabs - done by the shop
+Registering components came with 11. The shop's stage 2 built the rest: prefab patches, changes for single objects, `Ready`, parents
+and children, spawning, removing and random numbers. Events and timers were not needed. **Skip 12** unless a sample asks for them.
 
 ### 13. Input actions and gamepad
 - A RON file maps keys, mouse and gamepad to actions such as `move`, `jump`, `interact`.
+- The mouse position and clicks exist (shop, stage 2). They become actions too.
 - Remapping while running, dead zones, pressed / held / released, hints that show the right button.
 - **Maths:** round dead zones and response curves.
 
@@ -305,7 +316,7 @@ What the shop's stages 2 and 3 already built is left out here.
 - **Risk:** GPU time. Test 50 lights and 100 characters, and publish the numbers.
 
 ### 15. Physics for games, and the marble sample
-- Rigid bodies, triggers, collision events, layers, ray and shape casts, moving platforms, a jump for
+- Rigid bodies, triggers, collision events, layers, ray and shape casts against solid things (`pick` tests boxes only), moving platforms, a jump for
   the character controller.
 - Debug drawing any game can call: lines, shapes and text in the 3D world. Colliders use it first.
 - **Sample:** `marble`, playable from start to finish with 3 levels.
@@ -333,7 +344,7 @@ No engine code. The result is a written comparison and the user's decision.
 
 ### 17. Animation and behaviour
 - Animation state machines in RON, clips limited to some bones, events in clips (a footstep, a hit).
-- Pathfinding on a walkable mesh, simple enemy states, sight checks.
+- Pathfinding on uneven ground (`Paths` from the shop knows one level floor), avoiding others, simple enemy states, sight checks.
 - **Maths:** A*, additive blending, steering.
 
 ### 18. Effects and atmosphere
@@ -364,7 +375,7 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
-- The order is 11, 10b, the plant shop (stages 1 to 4), what is left of 12, then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
+- The order is 11, 10b, the plant shop (stages 1 to 4), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.
 - 17 to 20 can change order to suit the game you want to make.
@@ -373,5 +384,5 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Prompt for the next session
 
-Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do stage 2 of the plant shop only, and stop for review.`
+Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Do stage 3 of the plant shop only, and stop for review.`
 For each later one: `Read docs/ENGINE_PLAN.md and do the next stage or milestone.`

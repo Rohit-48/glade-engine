@@ -13,7 +13,7 @@ use crate::{
         self, Attached, DEPTH_TEST, Feature, GpuScene, MULTISAMPLE, SCENE_FORMAT, Shared, Stage,
         Uniform, View, vertex_layouts,
     },
-    scene::{Scene, Shown},
+    scene::{Placed, Scene},
     style::{Panel, Section},
     transform::{Before, Blend, between},
 };
@@ -242,7 +242,7 @@ impl Vessel {
     /// Measured by the mesh of the filling, which fills the whole inside.
     fn measure(scene: &Scene, object: usize) -> Option<Self> {
         let object = &scene.objects[object];
-        let model = &scene.models[object.model];
+        let model = &scene.models[object.model?];
         let filling = model
             .meshes
             .iter()
@@ -356,10 +356,10 @@ impl Feature for GlassFeature {
     }
 
     fn prepare(&mut self, queue: &wgpu::Queue, view: &View) {
-        type Filled<'a> = (&'a Shown, &'a Filling, Option<&'a Before<Filling>>);
+        type Filled<'a> = (&'a Placed, &'a Filling, Option<&'a Before<Filling>>);
         let mut filled = view.world.query::<Filled>();
-        let filling = filled.iter().find_map(|(shown, now, before)| {
-            let vessel = self.vessels.get(shown.object).copied().flatten()?;
+        let filling = filled.iter().find_map(|(placed, now, before)| {
+            let vessel = self.vessels.get(placed.object).copied().flatten()?;
             Some((vessel, between(before, now, view.alpha)))
         });
         let (surface, tilt) = filling.map_or_else(Default::default, |(vessel, filling)| {

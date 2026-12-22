@@ -51,7 +51,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
     out.clip = frame.view_proj * vec4f(out.world, 1.0);
     out.normal = world_normal(in);
     out.uv = in.uv;
-    out.glow = in.glow;
+    out.glow = in.tint_glow.a;
     return out;
 }
 

@@ -128,6 +128,7 @@ impl WindowRenderer {
         let size = (self.config.width, self.config.height);
         let shown = runner.view(alpha, size.0 as f32 / size.1 as f32);
         self.renderer.draw(&mut encoder, &view, size, &shown);
+        (runner.ctx.drawn, runner.ctx.aspect) = (shown.camera, shown.aspect);
         let mut save = false;
         let (panel_open, times) = (self.panel_open, self.times.as_ref());
         self.ui.draw(
@@ -144,6 +145,7 @@ impl WindowRenderer {
                 runner.game.ui(ui, &runner.world, &mut runner.ctx);
             },
         );
+        runner.ctx.input.pointer_on_ui = self.ui.has_pointer();
         self.renderer.gpu().queue.submit([encoder.finish()]);
         if let Some(mut timer) = self.renderer.timer.take() {
             self.times = timer.poll(self.renderer.gpu()).or(self.times.take());

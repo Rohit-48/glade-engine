@@ -8,20 +8,25 @@ use crate::{
     app::{App, Options},
     asset_path,
     camera::Camera,
+    family::{children_first, place_children},
     files::folder,
     game::{Context, Game, Plugin, Setup},
     input::Input,
     menu::Page,
     plugins::Solids,
+    random::Random,
     render::View,
     save::{SaveFiles, SavedGame},
-    scene::{Scene, Shown},
+    scene::{Placed, Scene},
     settings::Settings,
     time::STEP,
 };
 
 /// The focus never comes closer than this.
 pub(crate) const NEAREST_FOCUS: f32 = 1.0;
+
+/// Shape of pictures without a window.
+const WIDESCREEN: f32 = 16.0 / 9.0;
 
 /// A game together with everything it runs on, apart from the screen.
 pub struct Runner<G> {
@@ -55,12 +60,18 @@ impl<G: Game> Runner<G> {
             input: Input::default(),
             style,
             settings,
+            random: Random::new(if headless { 1 } else { seconds_now() }),
             physics: None,
             sounds: setup.channels.is_some().then(Default::default),
             menu: Page::default(),
             shown: camera,
+            drawn: camera,
+            aspect: WIDESCREEN,
             focus_distance: NEAREST_FOCUS,
             flying: false,
+            appearing: Vec::new(),
+            disappearing: Vec::new(),
+            ready: Vec::new(),
             next_scene: None,
             save_files: SaveFiles {
                 folder,
@@ -117,9 +128,13 @@ impl<G: Game> Runner<G> {
             std::mem::replace(&mut ctx.camera, scene.camera),
             std::mem::replace(&mut ctx.focus, scene.look_at),
         );
+        // Whatever was about to happen belongs to the old world.
+        ctx.appearing.clear();
+        ctx.disappearing.clear();
         ctx.scene_edited = is_edited;
         let loaded = self.game.loaded(&mut world, ctx);
         ctx.scene_edited = false;
+        let loaded = loaded.and_then(|()| settle(&mut world, ctx, scene, &self.setup, entities));
         if let Err(error) = loaded {
             (ctx.physics, ctx.camera, ctx.focus) = old;
             return Err(error);
@@ -152,11 +167,11 @@ impl<G: Game> Runner<G> {
         let mut start = World::new();
         let started = self.scene.spawn(&mut start, &self.setup, None)?;
         let mut game = SavedGame::new(&self.scene_name);
-        for (entity, shown) in self.world.query::<(Entity, &Shown)>().iter() {
-            let before = (&start, started[shown.object]);
+        for (entity, placed) in self.world.query::<(Entity, &Placed)>().iter() {
+            let before = (&start, started[placed.object]);
             let changed = self.setup.saved.difference((&self.world, entity), before)?;
             if !changed.is_empty() {
-                game.add(&self.scene.objects[shown.object].name, changed);
+                game.add(&self.scene.objects[placed.object].name, changed);
             }
         }
         Ok(game)
@@ -227,6 +242,7 @@ impl<G: Game> Runner<G> {
         }
         ctx.settings.step();
         ctx.changed.clear();
+        settle(&mut self.world, ctx, &self.scene, &self.setup, Vec::new())?;
         self.steps += 1;
         self.change_scene()
     }
@@ -248,4 +264,34 @@ impl<G: Game> Runner<G> {
             time: (self.steps as f32 + alpha - 1.0) * STEP,
         }
     }
+}
+
+/// The end of a step: objects appear and disappear, children follow their parents, and everything
+/// that is new becomes ready. `new` are entities that have just been placed by the layout.
+fn settle(
+    world: &mut World,
+    ctx: &mut Context,
+    scene: &Scene,
+    setup: &Setup,
+    mut new: Vec<Entity>,
+) -> Result<()> {
+    for mut appearing in std::mem::take(&mut ctx.appearing) {
+        let (entity, prefab) = (appearing.entity, &appearing.prefab);
+        scene.appear(world, entity, prefab, &mut appearing.own, setup)?;
+        new.push(entity);
+    }
+    for entity in std::mem::take(&mut ctx.disappearing) {
+        // Asking twice does no harm.
+        let _ = world.despawn(entity);
+    }
+    place_children(world)?;
+    new.retain(|entity| world.contains(*entity));
+    ctx.ready = children_first(world, new)?;
+    Ok(())
+}
+
+/// A number that is different each time.
+fn seconds_now() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |time| time.as_secs())
 }

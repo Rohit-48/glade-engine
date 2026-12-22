@@ -7,7 +7,7 @@ use image::RgbaImage;
 
 use crate::{
     game::Game,
-    render::{Renderer, Timer, Times, create_instance, median},
+    render::{Painter, Renderer, Timer, Times, create_instance, median},
     runner::Runner,
 };
 
@@ -17,40 +17,45 @@ const BYTES_PER_PIXEL: u32 = 4;
 /// Draws what a game shows right now, without its user interface.
 pub fn render<G: Game>(runner: &Runner<G>, width: u32, height: u32) -> Result<RgbaImage> {
     let mut stage = Stage::new(runner, width, height)?;
-    let mut encoder = stage.draw(runner);
-    let gpu = stage.renderer.gpu();
-    let stride = padded_stride(width);
-    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("screenshot readback"),
-        size: u64::from(stride) * u64::from(height),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    encoder.copy_texture_to_buffer(
-        stage.target.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(stride),
-                rows_per_image: None,
-            },
-        },
-        stage.target.size(),
-    );
-    gpu.queue.submit([encoder.finish()]);
+    let encoder = stage.draw(runner);
+    stage.read(encoder)
+}
 
-    let errors = gpu.error_count();
-    ensure!(errors == 0, "{errors} wgpu errors, see the log");
-    // Drop the padding at the end of every row.
-    let row_bytes = (width * BYTES_PER_PIXEL) as usize;
-    let pixels = gpu
-        .read_buffer(&buffer)?
-        .chunks_exact(stride as usize)
-        .flat_map(|row| &row[..row_bytes])
-        .copied()
-        .collect();
-    RgbaImage::from_raw(width, height, pixels).context("screenshot has the wrong size")
+/// The same with `Game::ui` on top.
+pub fn render_with_ui<G: Game>(
+    runner: &mut Runner<G>,
+    width: u32,
+    height: u32,
+) -> Result<RgbaImage> {
+    let mut stage = Stage::new(runner, width, height)?;
+    let mut encoder = stage.draw(runner);
+    let view = runner.view(1.0, width as f32 / height as f32);
+    (runner.ctx.drawn, runner.ctx.aspect) = (view.camera, view.aspect);
+    let mut painter = Painter::new(stage.renderer.gpu(), FORMAT);
+    let context = painter.context.clone();
+    let mut textures = egui::TexturesDelta::default();
+    let mut frame = |number: u32| {
+        let screen = egui::vec2(width as f32, height as f32);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            time: Some(f64::from(number) / 60.0),
+            ..Default::default()
+        };
+        context.run_ui(input, |ui| {
+            runner.game.ui(ui, &runner.world, &mut runner.ctx);
+        })
+    };
+    // egui needs some frames to find the size of things and to fade them in.
+    for number in 0..30 {
+        textures.append(std::mem::take(&mut frame(number).textures_delta));
+    }
+    let mut output = frame(30);
+    textures.append(std::mem::take(&mut output.textures_delta));
+    output.textures_delta = textures;
+    let target = stage.target.create_view(&Default::default());
+    let gpu = stage.renderer.gpu();
+    painter.paint(gpu, &mut encoder, &target, (width, height), output);
+    stage.read(encoder)
 }
 
 /// Draws the same frame many times and reports the median GPU time of each pass. Then lets the
@@ -132,6 +137,44 @@ impl Stage {
         let view = runner.view(1.0, size.0 as f32 / size.1 as f32);
         self.renderer.draw(&mut encoder, &target, size, &view);
         encoder
+    }
+
+    /// Runs the commands and copies the picture out of the GPU.
+    fn read(&self, mut encoder: wgpu::CommandEncoder) -> Result<RgbaImage> {
+        let (width, height) = (self.target.width(), self.target.height());
+        let gpu = self.renderer.gpu();
+        let stride = padded_stride(width);
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("screenshot readback"),
+            size: u64::from(stride) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            self.target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            self.target.size(),
+        );
+        gpu.queue.submit([encoder.finish()]);
+
+        let errors = gpu.error_count();
+        ensure!(errors == 0, "{errors} wgpu errors, see the log");
+        // Drop the padding at the end of every row.
+        let row_bytes = (width * BYTES_PER_PIXEL) as usize;
+        let pixels = gpu
+            .read_buffer(&buffer)?
+            .chunks_exact(stride as usize)
+            .flat_map(|row| &row[..row_bytes])
+            .copied()
+            .collect();
+        RgbaImage::from_raw(width, height, pixels).context("screenshot has the wrong size")
     }
 }
 

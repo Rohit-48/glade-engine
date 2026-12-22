@@ -19,7 +19,7 @@ pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow, WindowStyle};
 pub use grass::{BendsGrass, Grass, GrassStyle, Moss};
 pub(crate) use lamps::nearest as nearest_lamps;
 pub use lamps::{Lamp, Lamps};
-pub use outlines::{OutlineStyle, Outlines};
+pub use outlines::{Highlight, OutlineStyle, Outlines};
 pub use physics::{Physics, Solids, Walked, Walker};
 pub use post::{Bloom, BloomStyle, DepthOfField, Focus};
 
@@ -39,7 +39,7 @@ pub(crate) fn owner(name: &str) -> Option<&'static str> {
         "foliage" => Some("Foliage"),
         "glass" | "filling" | "glow" | "window" => Some("Glass"),
         "lamp" => Some("Lamps"),
-        "outlines" => Some("Outlines"),
+        "outlines" | "highlight" => Some("Outlines"),
         "focus" => Some("DepthOfField"),
         "bloom" => Some("Bloom"),
         _ => None,

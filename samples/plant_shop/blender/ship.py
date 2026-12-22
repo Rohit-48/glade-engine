@@ -181,6 +181,14 @@ def ship_window():
     m.build("ship_window", sharp=180)
 
 
+# The door stands in an opening of the back wall. Behind it is a small dark airlock.
+DOOR_X = 3.05
+
+
+def in_doorway(p):
+    return p.y > 0 and abs(p.x - DOOR_X) < 0.68 and -0.1 < p.z < 2.12
+
+
 def floor_edge(x):
     """How far the floor reaches to the front and back."""
     s = end_scale(x)
@@ -202,7 +210,8 @@ def room():
         return wall2 if math.floor((x + 9) / 1.45) % 2 else wall
 
     def keep(x, t):
-        return not in_window(x, t, -0.12) and inside(x, t).z > -0.15
+        p = inside(x, t)
+        return not in_window(x, t, -0.12) and p.z > -0.15 and not in_doorway(p)
 
     shell(m, WALL, color, keep, True)
     # The floor follows the hull. Plates of two shades get an inked line in between.
@@ -225,24 +234,36 @@ def room():
         line = [t for t in line if inside(x, t).z > 0 and inside(x, t).y > 0]
         frames = [(inside(x, t), Vector((1, 0, 0)), -surface(x, t)[1]) for t in line]
         m.sweep(frames, [(-0.09, -0.02), (0.09, -0.02), (0.06, 0.13), (-0.06, 0.13)], rib)
-    frames = [(Vector((x, floor_edge(x) - 0.03, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))) for x in xs if abs(x) < 5]
-    m.sweep(frames, [(-0.05, 0), (0.08, 0), (0.08, 0.16), (-0.05, 0.13)], skirting)
+    for start, end in ((-5, DOOR_X - 0.7), (DOOR_X + 0.7, 5)):
+        frames = [(Vector((x, floor_edge(x) - 0.03, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))) for x in xs if start < x < end]
+        m.sweep(frames, [(-0.05, 0), (0.08, 0), (0.08, 0.16), (-0.05, 0.13)], skirting)
     m.build("room")
 
 
 def door():
-    """Stands in the back wall. Two halves slide apart. The origin is on the floor, in the middle."""
+    """The frame in the back wall and the airlock behind it. The origin is on the floor, in the middle."""
     m = Model()
-    frame, leaf, trim = m.mat("rib", "#9aabb8"), m.mat("door", "#d8d6ce"), m.mat("orange", "#d9803c")
-    dark, glow = m.mat("seal", "#3d4450"), m.mat("glow", "#b8ff8a")
-    glass = m.mat("door_glass", "#86a9b4")
+    frame, dark, glow = m.mat("rib", "#9aabb8"), m.mat("seal", "#3d4450"), m.mat("glow", "#b8ff8a")
     for side in (-1, 1):
         m.box((side * 0.69, 0, 0), (0.16, 0.3, 2.2), frame, 0.03)
-        m.box((side * 0.305, 0.03, 0.03), (0.6, 0.1, 2.05), leaf, 0.02)
-        m.rounded((side * 0.32, -0.015, 1.4), (0.34, 0.62, 0.03), 0.12, glass, 0.01, (90, 0, 0))
-        m.box((side * 0.305, -0.03, 0.55), (0.58, 0.03, 0.1), trim, 0.01)
-        m.box((side * 0.06, -0.04, 0.95), (0.03, 0.04, 0.3), dark, 0.01)
+        m.box((side * 0.64, 0.24, 0), (0.06, 0.24, 2.1), dark, 0)
     m.box((0, 0, 2.05), (1.54, 0.34, 0.2), frame, 0.03)
     m.box((0, -0.18, 2.11), (0.6, 0.03, 0.06), glow, 0)
-    m.box((0, -0.22, 0), (1.5, 0.5, 0.03), dark, 0.01)
+    m.box((0, 0.08, 0), (1.3, 0.56, 0.03), dark, 0)
+    m.box((0, 0.35, 0), (1.3, 0.04, 2.1), m.mat("airlock", "#2c333f"), 0)
+    m.box((0, 0.24, 2.05), (1.3, 0.24, 0.05), dark, 0)
     m.build("door")
+    # Only customers go through, and they don't bump into anything.
+    solid = Model()
+    solid.box((0, 0.05, 0), (1.54, 0.4, 2.25), solid.mat("solid", "#ffffff"), 0)
+    solid.build("col_door")
+
+
+def door_panel():
+    """One half of the door. The origin is on the floor, in the middle of the panel."""
+    m = Model()
+    m.box((0, 0, 0.03), (0.6, 0.08, 2.03), m.mat("door", "#d8d6ce"), 0.02)
+    m.rounded((0, -0.035, 1.4), (0.34, 0.5, 0.02), 0.12, m.mat("door_glass", "#86a9b4"), 0.008, (90, 0, 0))
+    m.box((0, -0.045, 0.55), (0.58, 0.02, 0.1), m.mat("orange", "#d9803c"), 0.005)
+    m.box((0, -0.05, 0.95), (0.16, 0.03, 0.04), m.mat("seal", "#3d4450"), 0.008)
+    m.build("door_panel")

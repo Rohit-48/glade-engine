@@ -1,7 +1,5 @@
 //! Values that are the same for everything drawn in one frame.
 
-use std::sync::Arc;
-
 use bytemuck::{Pod, Zeroable};
 use glam::{
     Mat4, Vec3,
@@ -9,12 +7,10 @@ use glam::{
 };
 
 use crate::{
-    animation::{MAX_JOINTS, Pose, Skeleton},
     plugins::nearest_lamps,
-    render::View,
+    render::{Gpu, View},
     scene::{Area, Lighting},
     style::{Fog, Light, Wind, bake_ramp},
-    transform::{Before, between},
 };
 
 const RAMP_SIZE: usize = 64;
@@ -160,10 +156,10 @@ impl PoolCone {
     }
 }
 
-/// The uniform buffers and their bind group, used as group 0 by every scene shader.
+/// The buffers and their bind group, used as group 0 by every scene shader.
 pub struct Frame {
     buffer: wgpu::Buffer,
-    /// One matrix per joint of the scene's only skeleton.
+    /// The matrices of all skeletons, one after another.
     joints: wgpu::Buffer,
     pub layout: wgpu::BindGroupLayout,
     pub group: wgpu::BindGroup,
@@ -171,64 +167,83 @@ pub struct Frame {
 
 impl Frame {
     pub fn new(device: &wgpu::Device) -> Self {
-        let entry = |binding, visibility| wgpu::BindGroupLayoutEntry {
+        let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
             ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
+                ty,
                 has_dynamic_offset: false,
                 min_binding_size: None,
             },
             count: None,
         };
+        // A uniform buffer has a fixed size, so the joints of any number of skeletons need storage.
+        let storage = wgpu::BufferBindingType::Storage { read_only: true };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("frame"),
             entries: &[
-                entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
-                entry(1, wgpu::ShaderStages::VERTEX),
+                entry(
+                    0,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    wgpu::BufferBindingType::Uniform,
+                ),
+                entry(1, wgpu::ShaderStages::VERTEX, storage),
             ],
         });
-        let buffer = |label, size| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: size as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let joints = buffer("joints", MAX_JOINTS * size_of::<Mat4>());
-        let buffer = buffer("frame", size_of::<FrameUniform>());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: joints.as_entire_binding(),
-                },
-            ],
+            size: size_of::<FrameUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
+        let joints = joint_buffer(device, 64);
         Self {
+            group: create_group(device, &layout, &buffer, &joints),
             buffer,
             joints,
             layout,
-            group,
         }
     }
 
-    pub fn update(&self, queue: &wgpu::Queue, view: &View, lighting: &Lighting) {
+    pub fn update(&mut self, gpu: &Gpu, view: &View, lighting: &Lighting, joints: &[Mat4]) {
         let uniform = FrameUniform::new(view, lighting);
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
-        type Animated<'a> = (&'a Pose, Option<&'a Before<Pose>>, &'a Arc<Skeleton>);
-        if let Some((now, before, skeleton)) = view.world.query::<Animated>().iter().next() {
-            let joints = skeleton.matrices(&between(before, now, view.alpha));
-            queue.write_buffer(&self.joints, 0, bytemuck::cast_slice(&joints));
+        gpu.queue
+            .write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
+        if size_of_val(joints) as u64 > self.joints.size() {
+            self.joints = joint_buffer(&gpu.device, joints.len() * 2);
+            self.group = create_group(&gpu.device, &self.layout, &self.buffer, &self.joints);
+        }
+        gpu.queue
+            .write_buffer(&self.joints, 0, bytemuck::cast_slice(joints));
+    }
+}
+
+fn joint_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("joints"),
+        size: (count * size_of::<Mat4>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn create_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    frame: &wgpu::Buffer,
+    joints: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+        wgpu::BindGroupEntry {
+            binding,
+            resource: buffer.as_entire_binding(),
         }
     }
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("frame"),
+        layout,
+        entries: &[entry(0, frame), entry(1, joints)],
+    })
 }
 
 #[cfg(test)]

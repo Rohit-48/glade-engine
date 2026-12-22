@@ -21,8 +21,14 @@ struct Vertex {
 pub struct Instance {
     model: [[f32; 4]; 4],
     normal: [[f32; 3]; 3],
+    /// Multiplies its colours.
+    pub tint: [f32; 3],
     /// Brightness of its `Glow` materials.
-    glow: f32,
+    pub glow: f32,
+    /// Where the matrices of its skeleton start.
+    pub first_joint: u32,
+    /// 1 if its outline should stand out.
+    pub highlight: u32,
 }
 
 impl Instance {
@@ -30,23 +36,19 @@ impl Instance {
         Self {
             model: transform.to_cols_array_2d(),
             normal: normal_matrix(transform).to_cols_array_2d(),
+            tint: [1.0; 3],
             glow: 1.0,
+            first_joint: 0,
+            highlight: 0,
         }
     }
-
-    /// The bytes that say where the object is, without its glow.
-    pub fn place(&self) -> &[u8] {
-        &bytemuck::bytes_of(self)[..Self::GLOW_OFFSET]
-    }
-
-    pub const GLOW_OFFSET: usize = std::mem::offset_of!(Self, glow);
 }
 
 const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 10 => Float32x3];
-const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 8] = wgpu::vertex_attr_array![
+const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
-    7 => Float32x3, 8 => Float32x3, 9 => Float32x3, 13 => Float32
+    7 => Float32x3, 8 => Float32x3, 9 => Float32x3, 13 => Float32x4, 14 => Uint32x2
 ];
 
 pub fn vertex_layouts() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {

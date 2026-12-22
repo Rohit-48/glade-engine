@@ -11,19 +11,19 @@ struct ShapeOut {
     @location(1) @interpolate(flat) object: u32,
 }
 
-fn shape_out(in: VertexIn, object: u32) -> ShapeOut {
+fn shape_out(in: VertexIn, index: u32) -> ShapeOut {
     let clip = frame.view_proj * vec4f(world_position(in), 1.0);
-    return ShapeOut(clip, world_normal(in), object);
+    return ShapeOut(clip, world_normal(in), shape_number(in, index));
 }
 
 @vertex
-fn vs_shape(in: VertexIn, @builtin(instance_index) object: u32) -> ShapeOut {
-    return shape_out(in, object);
+fn vs_shape(in: VertexIn, @builtin(instance_index) index: u32) -> ShapeOut {
+    return shape_out(in, index);
 }
 
 @vertex
-fn vs_shape_skinned(in: VertexIn, by: Influence, @builtin(instance_index) object: u32) -> ShapeOut {
-    return shape_out(skinned(in, by), object);
+fn vs_shape_skinned(in: VertexIn, by: Influence, @builtin(instance_index) index: u32) -> ShapeOut {
+    return shape_out(skinned(in, by), index);
 }
 
 @fragment
@@ -40,6 +40,7 @@ struct Outlines {
     // Cosine of the angle from which an edge is sharp.
     bend: f32,
     step: f32,
+    highlight: vec3f,
 }
 
 @group(3) @binding(0) var<uniform> outlines: Outlines;
@@ -79,6 +80,7 @@ fn fs_lines(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let here = look(at, size);
     let normal = from_square(unpack2x16snorm(here.shape.y));
 
+    var highlight = 0.0;
     var edge = 0.0;
     var crease = 0.0;
     var total = 0.0;
@@ -91,6 +93,9 @@ fn fs_lines(@builtin(position) position: vec4f) -> @location(0) vec4f {
         }
         let a = look(at + vec2i(round(offset)), size);
         let b = look(at - vec2i(round(offset)), size);
+        // Only the border between a highlighted object and something else stands out.
+        let outer = (stands_out(a.shape) != stands_out(here.shape)) || (stands_out(b.shape) != stands_out(here.shape));
+        highlight = max(highlight, f32(outer));
         edge += weight * f32(u32(a.shape.x != here.shape.x) + u32(b.shape.x != here.shape.x));
         // The stored depth is 1 / distance, and that changes evenly across any flat surface. So on
         // a flat surface the average of two opposite neighbours is exactly the depth in the middle,
@@ -102,7 +107,8 @@ fn fs_lines(@builtin(position) position: vec4f) -> @location(0) vec4f {
     // Right at a straight border, half of the disc lies on the other side.
     let share = 2.0 / max(total, 0.001);
     let line = max(saturate(edge * share) * outlines.edges, saturate(crease * share) * outlines.creases);
-    return vec4f(outlines.color, line * min(wanted / radius, 1.0));
+    let color = mix(outlines.color, outlines.highlight, highlight);
+    return vec4f(color, max(line * min(wanted / radius, 1.0), highlight));
 }
 
 fn sharp(normal: vec3f, other: Pixel) -> f32 {

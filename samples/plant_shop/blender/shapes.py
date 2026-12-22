@@ -87,8 +87,9 @@ class Model:
             bmesh.ops.bevel(bm, geom=list(top.edges), offset=bevel, segments=2, profile=0.5, affect="EDGES")
         self.add_bmesh(bm, mat, at, turn)
 
-    def lathe(self, profile, mat, segments=20, at=(0, 0, 0), squash=(1, 1)):
-        """Turns a list of (radius, height) around the Z axis. Goes from the bottom outside up."""
+    def lathe(self, profile, mat, segments=20, at=(0, 0, 0), squash=(1, 1), closed=True):
+        """Turns a list of (radius, height) around the Z axis. Goes from the bottom outside up. `closed`
+        fills the first and last circle."""
         points, faces = [], []
         for radius, z in profile:
             for i in range(segments):
@@ -100,8 +101,9 @@ class Model:
                 j = (i + 1) % segments
                 a = ring * segments
                 faces.append((a + i, a + j, a + segments + j, a + segments + i))
-        faces.append(tuple(reversed(range(segments))))
-        faces.append(tuple(range(len(points) - segments, len(points))))
+        if closed:
+            faces.append(tuple(reversed(range(segments))))
+            faces.append(tuple(range(len(points) - segments, len(points))))
         self.add(points, faces, mat)
 
     def ball(self, at, size, mat, segments=16, rings=10, turn=(0, 0, 0)):

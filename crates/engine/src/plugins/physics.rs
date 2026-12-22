@@ -6,7 +6,7 @@ use hecs::Entity;
 use rapier3d::{
     control::{CharacterAutostep, CharacterLength, KinematicCharacterController},
     parry::shape::Capsule,
-    prelude::{ColliderBuilder, PhysicsWorld, Pose, QueryFilter},
+    prelude::{ColliderBuilder, PhysicsWorld, Pose, QueryFilter, QueryPipeline},
 };
 
 use crate::{
@@ -61,10 +61,10 @@ impl Solids {
     pub(crate) fn new(scene: &Scene, entities: &[Entity]) -> Result<Self> {
         let mut world = PhysicsWorld::new();
         for (index, (object, entity)) in scene.objects.iter().zip(entities).enumerate() {
-            if object.moves {
+            let Some(model) = object.model.filter(|_| !object.moves) else {
                 continue;
-            }
-            for (points, triangles) in scene.models[object.model].solid_parts() {
+            };
+            for (points, triangles) in scene.models[model].solid_parts() {
                 let points = points
                     .iter()
                     .map(|p| object.transform.transform_point3(*p))
@@ -99,13 +99,7 @@ impl Solids {
             ..Default::default()
         };
         let to_center = Vec3::Y * (walker.half_height + walker.radius);
-        let world = &self.world;
-        let queries = world.broad_phase.as_query_pipeline(
-            world.narrow_phase.query_dispatcher(),
-            &world.bodies,
-            &world.colliders,
-            QueryFilter::default(),
-        );
+        let (world, queries) = (&self.world, self.queries());
         let mut touched = Vec::new();
         let moved = controller.move_shape(
             STEP,
@@ -126,6 +120,28 @@ impl Solids {
         }
     }
 
+    /// Whether someone could stand here without touching anything that is too high to step on.
+    pub fn is_free(&self, walker: &Walker, feet: Vec3) -> bool {
+        // The capsule without its lowest part. A very low step leaves a ball.
+        let half_height = (walker.half_height - walker.step_height / 2.0).max(0.0);
+        let top = 2.0 * (walker.half_height + walker.radius);
+        let center = feet + Vec3::Y * (top - half_height - walker.radius);
+        let shape = Capsule::new_y(half_height, walker.radius);
+        let queries = self.queries();
+        let mut touched = queries.intersect_shape(Pose::from_translation(center), &shape);
+        touched.next().is_none()
+    }
+
+    fn queries(&self) -> QueryPipeline<'_> {
+        let world = &self.world;
+        world.broad_phase.as_query_pipeline(
+            world.narrow_phase.query_dispatcher(),
+            &world.bodies,
+            &world.colliders,
+            QueryFilter::default(),
+        )
+    }
+
     /// Puts something that floats down on whatever is below it.
     pub fn drop_to_ground(&self, walker: &Walker, feet: Vec3) -> Vec3 {
         let landed = self.walk(walker, feet, Vec3::NEG_Y * 50.0);
@@ -142,12 +158,7 @@ mod tests {
 
     /// A flat square in the plane that `transform` turns away from the ground.
     fn square(transform: Mat4, moves: bool) -> Object {
-        Object {
-            name: "square".into(),
-            model: 0,
-            transform,
-            moves,
-        }
+        Object::of_model(0, transform, moves)
     }
 
     #[test]
@@ -199,5 +210,10 @@ mod tests {
         }
         assert!((feet.z + 2.7).abs() < 0.05, "{feet}");
         assert!(touched.contains(&entities[2]) && !touched.contains(&entities[1]));
+        // Standing on the ground is fine, standing in a wall is not.
+        for (z, free) in [(0.0, true), (-2.5, true), (-2.9, false)] {
+            let feet = Vec3::new(0.0, 0.0, z);
+            assert_eq!(physics.is_free(&walker, feet), free, "{z}");
+        }
     }
 }

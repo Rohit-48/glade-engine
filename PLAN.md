@@ -612,3 +612,29 @@ What makes the look, most important first:
     painted texture. (2) Light: the reference has one warm patch in a dark, cool room, here the floor is lit evenly. (3) The person is small in
     the picture and simple, the reference shows a large figure with folds and a readable face.
   - Screenshot: `docs/shots/shop1.png`.
+- 22 Dec 2026: **Plant shop, stage 2 done: the playable core.** Walk, take soil, choose a seed, plant, water, watch it grow through 4
+  stages, carry it to the counter and sell it. What the engine gained and what was awkward is in `docs/ENGINE_PLAN.md`.
+  - Checked: fmt, clippy, 129 tests (88 engine, 30 glade, 11 shop), no wgpu errors. The glade's frames 0, 120 and 400 (awake) and the
+    template's picture are pixel for pixel the same as before. One test plays a whole sale with only the mouse and keys: soil, seed, water
+    for 90 seconds, sell to a customer, and the money is 30 - 4 + 14.
+  - Played in a window with scripted mouse and keys: the same, with a cactus: 30, 26 after the seed, 50 after the sale. Glade and template too.
+  - **Found by playing in a window:** a click was lost if the mouse left right after it, and a quick click on a panel also hit the world behind it. Both
+    are fixed in the engine.
+  - The scene has 246 objects, 80 of them plants for decoration. Measured with 8 customers in the queue (`--busy --frame 700`).
+  - GPU time at 1920x1080 on the RTX 3050, median of 200 frames, and CPU time per step, median of 600:
+
+    | Game | Shadow | Shapes | Opaque | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop | 0.41 | 0.57 | 2.26 | 0.44 | | 0.49 | 0.26 | | 0.19 | 0.10 | 5.00 ms | 0.02 ms | 0.09 ms |
+    | glade | 0.23 | | 0.54 | 0.90 | 0.85 | | 0.33 | 1.13 | 0.19 | 0.10 | 4.32 ms | 0.08 ms | 0.22 ms |
+    | template | 0.03 | | 0.38 | | | | | 1.03 | 0.17 | 0.10 | 1.73 ms | under 0.01 ms | 0.02 ms |
+
+  - Places inside places: a matrix turns points of an object into points of the space around it. A plant's space is its pot, the pot's is a hand,
+    the hand's is the person. Multiplying the matrices from the outside in gives the plant's place in the world.
+  - A ray against a turned box: turn the ray the opposite way instead, so that the box's sides follow the axes. Between each pair of
+    opposite sides the ray is inside for one stretch of its length. It hits the box if the three stretches overlap.
+  - A*: the floor is a grid. Always go on from the square where the way so far plus the shortest way that could be left is smallest. Because that guess is
+    never too high, the first way found is the shortest. Then every corner that can be skipped in a straight line is left out.
+  - Biggest gaps to `docs/shop_reference.webp`: (1) detail and wear: hull, walls and floor are clean and plain. (2) Light: the reference has one warm patch
+    in a dark, cool room, here the floor is lit evenly. (3) People are simple and small in the picture, without folds in their clothes.
+  - Screenshot: `docs/shots/shop2.png`.

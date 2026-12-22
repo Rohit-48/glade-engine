@@ -7,6 +7,7 @@ use glam::{Mat4, Vec3};
 
 use crate::{
     assets::gltf::{MaterialKind, MeshData, normal_matrix},
+    random::Random,
     scene::Scene,
 };
 
@@ -55,12 +56,14 @@ pub struct Meadow {
 impl Meadow {
     /// Grows grass on terrain and moss on moss rocks. The same scene always gives the same blades.
     pub fn grow(scene: &Scene) -> Self {
-        let mut random = Random(1);
+        let mut random = Random::new(1);
         let cover = Cover::new(scene);
         // An ordered map, because the order of a HashMap changes from run to run.
         let mut cells: BTreeMap<_, Vec<Blade>> = BTreeMap::new();
         for object in &scene.objects {
-            let model = &scene.models[object.model];
+            let Some(model) = object.model.map(|model| &scene.models[model]) else {
+                continue;
+            };
             for mesh in &model.meshes {
                 let (density, moss) = match model.materials[mesh.material].kind {
                     MaterialKind::Terrain => (scene.growth.grass_per_unit, false),
@@ -116,10 +119,10 @@ impl Cover {
         let mut cover = Self(HashMap::new());
         for object in &scene.objects {
             // Walks away, so grass must grow where it starts.
-            if object.moves {
+            let Some(model) = object.model.filter(|_| !object.moves) else {
                 continue;
-            }
-            let model = &scene.models[object.model];
+            };
+            let model = &scene.models[model];
             for mesh in &model.meshes {
                 // Grass grows right up to flowers.
                 let kind = model.materials[mesh.material].kind;
@@ -222,32 +225,6 @@ fn scatter(
     }
 }
 
-/// SplitMix64, a small random number generator that gives the same numbers on every machine.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    /// From 0 up to but not including 1.
-    fn unit(&mut self) -> f32 {
-        // An f32 holds 24 bits exactly.
-        (self.next() >> 40) as f32 / (1 << 24) as f32
-    }
-
-    fn shuffle<T>(&mut self, items: &mut [T]) {
-        for last in (1..items.len()).rev() {
-            let other = self.next() % (last as u64 + 1);
-            items.swap(last, other as usize);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,7 +256,7 @@ mod tests {
             Mat4::IDENTITY,
             50.0,
             moss,
-            &mut Random(7),
+            &mut Random::new(7),
             |blade| roots.push(blade.root),
         );
         roots
@@ -328,12 +305,7 @@ mod tests {
             materials: vec![material],
             ..Default::default()
         };
-        let object = Object {
-            name: "hill".into(),
-            model: 0,
-            transform: Mat4::IDENTITY,
-            moves: false,
-        };
+        let object = Object::of_model(0, Mat4::IDENTITY, false);
         let camera = Camera::looking_at(Vec3::Z, Vec3::ZERO, 1.0);
         let mut scene = Scene::from_parts(camera, vec![model], vec![object]);
         scene.growth.grass_per_unit = 50.0;

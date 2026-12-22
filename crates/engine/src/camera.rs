@@ -1,12 +1,12 @@
 //! Camera maths and the development fly camera.
 
 use glam::{
-    Mat4, Vec3, Vec4,
+    Mat4, Vec2, Vec3, Vec4,
     camera::rh::{proj::directx, view},
 };
 use winit::keyboard::KeyCode;
 
-use crate::{input::Input, time::STEP};
+use crate::{input::Input, pick::Ray, time::STEP};
 
 /// Anything closer than this is cut off.
 pub const NEAR: f32 = 0.05;
@@ -48,6 +48,29 @@ impl Camera {
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
         let view = view::look_to_mat4(self.position, self.forward(), Vec3::Y);
         directx::perspective_infinite_reverse(self.fov_y, aspect, NEAR) * view
+    }
+
+    /// Where a point is on the screen: x from -1 (left) to 1 (right), y from -1 (bottom) to 1 (top).
+    /// None if it is behind the camera.
+    pub fn project(&self, point: Vec3, aspect: f32) -> Option<Vec2> {
+        let ahead = self.distance_ahead(point) > NEAR;
+        ahead.then(|| self.view_proj(aspect).project_point3(point).truncate())
+    }
+
+    /// The line of sight through a point of the screen, the opposite of `project`.
+    ///
+    /// One unit in front of the camera, the picture is a rectangle that is 2 tan(fov / 2) high. The
+    /// ray goes from the camera through a point of that rectangle.
+    pub fn ray(&self, screen: Vec2, aspect: f32) -> Ray {
+        let forward = self.forward();
+        let right = forward.cross(Vec3::Y).normalize();
+        let up = right.cross(forward);
+        let half_height = (self.fov_y / 2.0).tan();
+        let sideways = right * screen.x * half_height * aspect + up * screen.y * half_height;
+        Ray {
+            origin: self.position,
+            direction: (forward + sideways).normalize(),
+        }
     }
 
     /// How far away a point is along the view direction. This is what depth of field works with, so
@@ -156,6 +179,18 @@ mod tests {
         let up = (CAMERA.fov_y / 2.0).tan();
         let edge = project(&CAMERA, CAMERA.position + Vec3::new(0.0, up, -1.0));
         assert!((edge.y - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_ray_goes_through_what_is_seen_there() {
+        let camera = Camera::looking_at(CAMERA.position, Vec3::new(4.0, 0.0, -3.0), 0.8);
+        for point in [Vec3::new(3.0, 1.0, -2.0), Vec3::new(5.0, 0.0, 0.5)] {
+            let ray = camera.ray(camera.project(point, 1.5).unwrap(), 1.5);
+            let nearest = ray.at((point - ray.origin).dot(ray.direction));
+            assert!(nearest.distance(point) < 1e-3, "{nearest} {point}");
+        }
+        let behind = camera.position - camera.forward();
+        assert_eq!(camera.project(behind, 1.5), None);
     }
 
     #[test]

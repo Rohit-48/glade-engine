@@ -1,0 +1,182 @@
+//! Everybody who walks around in the shop, and the door that opens for them.
+
+use std::{collections::VecDeque, f32::consts::PI, sync::Arc};
+
+use engine::{
+    Blend, Start,
+    animation::{Pose, Skeleton},
+    paths::Paths,
+    prelude::*,
+    time::approach,
+};
+
+/// The space that somebody needs.
+pub const BODY: Walker = Walker {
+    radius: 0.24,
+    half_height: 0.55,
+    step_height: 0.12,
+    max_slope_degrees: 40.0,
+};
+/// How quickly people turn and change to another clip, see `approach`.
+const TURN: f32 = 12.0;
+/// The door notices people who are closer than this.
+const DOOR_REACH: f32 = 1.2;
+
+/// Somebody who walks. The game says where to go, `step` does the rest.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Person {
+    /// Units per second.
+    pub speed: f32,
+    /// How far they get in one cycle of the walk clip.
+    pub stride: f32,
+    /// The points that are still ahead.
+    #[serde(skip)]
+    pub way: VecDeque<Vec3>,
+    /// What they look at while they stand.
+    #[serde(skip)]
+    pub look_at: Option<Vec3>,
+    /// Both hands are around something.
+    #[serde(skip)]
+    pub carries: bool,
+    /// A clip that they play instead of walking on, and the seconds left.
+    #[serde(skip)]
+    pub busy: Option<(&'static str, f32)>,
+    /// They were moved by the keys in this step.
+    #[serde(skip)]
+    pub steered: Vec3,
+    #[serde(skip)]
+    clip: &'static str,
+    #[serde(skip)]
+    time: f32,
+}
+
+impl Default for Person {
+    fn default() -> Self {
+        Self {
+            speed: 1.5,
+            stride: 1.1,
+            way: VecDeque::new(),
+            look_at: None,
+            carries: false,
+            busy: None,
+            steered: Vec3::ZERO,
+            clip: "",
+            time: 0.0,
+        }
+    }
+}
+
+impl Person {
+    /// Whether they stand still and have nothing to do.
+    pub fn is_idle(&self) -> bool {
+        self.way.is_empty() && self.busy.is_none()
+    }
+
+    pub fn go(&mut self, paths: &Paths, from: Vec3, to: Vec3) {
+        self.way = paths.find(from, to).into();
+        self.look_at = None;
+    }
+}
+
+pub fn step(world: &mut World, dt: f32) {
+    type Someone<'a> = (
+        &'a mut Person,
+        &'a mut Transform,
+        &'a mut Pose,
+        &'a Arc<Skeleton>,
+    );
+    for (person, place, pose, skeleton) in world.query_mut::<Someone>() {
+        let before = place.position;
+        match &mut person.busy {
+            Some((_, left)) if *left > dt => *left -= dt,
+            Some(_) => person.busy = None,
+            None => follow(&mut person.way, &mut place.position, person.speed * dt),
+        }
+        let moved = place.position - before + std::mem::take(&mut person.steered);
+        let moved = moved.with_y(0.0);
+        let ahead = match person.look_at {
+            _ if moved.length() > 1e-4 => moved,
+            Some(point) => (point - place.position).with_y(0.0),
+            None => Vec3::ZERO,
+        };
+        if ahead.length() > 1e-4 {
+            turn_towards(place, ahead);
+        }
+        animate(person, pose, skeleton, moved.length(), dt);
+    }
+}
+
+/// Goes on along a way, around as many corners as the step reaches.
+fn follow(way: &mut VecDeque<Vec3>, position: &mut Vec3, mut left: f32) {
+    while let Some(next) = way.front() {
+        let distance = position.distance(*next);
+        if distance > left {
+            *position += (*next - *position) / distance * left;
+            return;
+        }
+        (*position, left) = (*next, left - distance);
+        way.pop_front();
+    }
+}
+
+fn turn_towards(place: &mut Transform, ahead: Vec3) {
+    let now = place.rotation * Vec3::Z;
+    // Models look along +Z. The shorter way round is never more than half a turn.
+    let left = ahead.x.atan2(ahead.z) - now.x.atan2(now.z);
+    let left = (left + PI).rem_euclid(2.0 * PI) - PI;
+    place.rotate_y(left * approach(TURN));
+}
+
+fn animate(person: &mut Person, pose: &mut Pose, skeleton: &Skeleton, moved: f32, dt: f32) {
+    let walks = moved > 1e-4;
+    let clip = match (&person.busy, walks, person.carries) {
+        (Some((clip, _)), ..) => clip,
+        (None, true, false) => "walk",
+        (None, true, true) => "carry_walk",
+        (None, false, false) => "idle",
+        (None, false, true) => "carry_idle",
+    };
+    // Picking something up doesn't interrupt the legs.
+    let goes_on = clip.trim_start_matches("carry_") == person.clip.trim_start_matches("carry_");
+    if !goes_on {
+        person.time = 0.0;
+    }
+    person.clip = clip;
+    // A model without this clip stands still.
+    let Ok(clip) = skeleton.clip(clip) else {
+        return;
+    };
+    let duration = skeleton.duration(clip);
+    // Walking advances with the distance instead of with time, so feet don't slide.
+    person.time += match walks {
+        true => moved / person.stride * duration,
+        false => dt,
+    };
+    let wanted = skeleton.sample(clip, person.time % duration);
+    *pose = pose.blend(&wanted, approach(TURN));
+}
+
+/// One half of the door.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Slide {
+    /// How far it moves to open.
+    by: Vec3,
+}
+
+pub fn open_doors(world: &mut World) {
+    let mut people = Vec::new();
+    for (_, place) in world.query_mut::<(&Person, &Transform)>() {
+        people.push(place.position);
+    }
+    for (slide, start, place) in world.query_mut::<(&Slide, &Start, &mut Transform)>() {
+        let shut = start.0.position;
+        let near = |person: &Vec3| person.distance(shut) < DOOR_REACH;
+        let wanted = match people.iter().any(near) {
+            true => shut + slide.by,
+            false => shut,
+        };
+        place.position = place.position.lerp(wanted, approach(9.0));
+    }
+}

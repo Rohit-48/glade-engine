@@ -26,7 +26,7 @@ struct VertexOut {
     @location(0) world: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
-    @location(3) brightness: f32,
+    @location(3) tint: vec3f,
 }
 
 @vertex
@@ -36,7 +36,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
     out.clip = frame.view_proj * vec4f(out.world, 1.0);
     out.normal = world_normal(in);
     out.uv = in.uv;
-    out.brightness = mix(foliage.shade, 1.0, in.paint.g);
+    out.tint = in.tint_glow.rgb * mix(foliage.shade, 1.0, in.paint.g);
     return out;
 }
 
@@ -50,7 +50,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
         discard;
     }
     let normal = normalize(in.normal) * select(-1.0, 1.0, front);
-    let albedo = texel.rgb * material_color.rgb * in.brightness;
+    let albedo = texel.rgb * material_color.rgb * in.tint;
     let light = leaf_light(in.world, normal) + lamp_light(in.world, normal);
     let color = apply_fog(albedo * light, in.world);
     return vec4f(color, saturate(coverage));
@@ -90,9 +90,9 @@ struct ShapeOut {
 }
 
 @vertex
-fn vs_shape(in: VertexIn, @builtin(instance_index) object: u32) -> ShapeOut {
+fn vs_shape(in: VertexIn, @builtin(instance_index) index: u32) -> ShapeOut {
     let clip = frame.view_proj * vec4f(swayed_position(in), 1.0);
-    return ShapeOut(clip, world_normal(in), in.uv, object);
+    return ShapeOut(clip, world_normal(in), in.uv, shape_number(in, index));
 }
 
 @fragment
