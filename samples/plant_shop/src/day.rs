@@ -6,24 +6,40 @@ use engine::{Start, prelude::*};
 
 use crate::{
     PlantShop,
+    clock::Wake,
     customers::Door,
     data::{Adds, Data, Mode, Rules, Upgrade},
     farm::{Bed, Lift, Slip},
-    hands::Hands,
     lessons::Lesson,
     pots,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
+    /// The clock waits until the keeper opens the shop.
+    Morning,
+    /// Until the last customer has left. A saved game that says nothing else is here.
     #[default]
     Open,
     /// What the day has brought.
     Summary,
-    /// The evening shop.
-    Shopping,
+    /// Free time, until the keeper goes to sleep. It once was only a list of things to buy.
+    #[serde(alias = "Shopping")]
+    Evening,
     Won,
     Lost,
+}
+
+impl Phase {
+    /// Something to read, and meanwhile the shop stands still.
+    pub fn is_page(self) -> bool {
+        matches!(self, Self::Summary | Self::Won | Self::Lost)
+    }
+
+    /// The shop is closed, and the keeper can do what they like.
+    pub fn is_free_time(self) -> bool {
+        matches!(self, Self::Morning | Self::Evening)
+    }
 }
 
 /// The books of one day.
@@ -53,6 +69,12 @@ pub struct Books {
     pub day: u32,
     /// Seconds since the shop has opened.
     pub time: f32,
+    /// The time of the day, from 0 to 24. 0 in a shop that was saved before there was a clock.
+    pub hour: f32,
+    /// The keeper has turned the sign before the evening.
+    pub is_closed: bool,
+    /// How many seconds the plants still grow before the next morning.
+    pub night: f32,
     pub door: Door,
     pub phase: Phase,
     pub ledger: Ledger,
@@ -84,6 +106,8 @@ impl Books {
         Self {
             mode,
             day: 1,
+            hour: rules.wakes,
+            phase: Phase::Morning,
             door: opening(rules),
             ledger: Ledger {
                 stars_before: rules.start_reputation,
@@ -94,6 +118,21 @@ impl Books {
             seeds: rules.start_seeds.clone(),
             beds: data.farm.beds.clone(),
             ..Default::default()
+        }
+    }
+
+    /// A shop from before there was a clock.
+    pub fn add_clock(&mut self, rules: &Rules) {
+        if self.hour > 0.0 {
+            return;
+        }
+        self.hour = match self.phase {
+            Phase::Open => rules.opens + self.time / rules.mode.hour_seconds,
+            _ => rules.closes,
+        };
+        self.hour = self.hour.min(rules.closes);
+        if self.phase != Phase::Open {
+            self.night = rules.mode.night_growth;
         }
     }
 }
@@ -127,34 +166,21 @@ impl PlantShop {
         self.books.reached_goal |= self.books.stars >= goal;
     }
 
-    /// Seconds until the shop closes. Without a clock it never does.
+    /// Hours until the shop closes.
     pub fn left(&self) -> f32 {
-        match self.data.rules.mode.customers {
-            Some(_) => f32::INFINITY,
-            None => (self.data.rules.day_seconds - self.books.time).max(0.0),
-        }
+        (self.data.rules.closes - self.books.hour).max(0.0)
     }
 
     /// Whether more customers come today.
     pub fn is_open(&self) -> bool {
-        let customers = self.data.rules.mode.customers;
-        customers.is_none_or(|all| self.books.door.came < all) && self.left() > 0.0
+        self.books.phase == Phase::Open && !self.books.is_closed && self.left() > 0.0
     }
 
     /// Pays the rent once everybody has left.
-    pub fn end_day(&mut self, world: &mut World, ctx: &mut Context) {
+    pub fn end_day(&mut self, ctx: &mut Context) {
         self.close();
         self.plan = None;
-        // Nobody holds a pot all night.
-        match self.hands {
-            Hands::Pot(_) if self.just_fetched(world).is_some() => self.send_back(world, ctx),
-            Hands::Pot(pot) => {
-                if let Some(spot) = pots::place_for_new(world) {
-                    self.put_down(world, pot, Transform::at(spot));
-                }
-            }
-            _ => self.put_away(world, ctx),
-        }
+        self.books.night = self.data.rules.mode.night_growth;
         self.books.ledger.broken = self.end_promises();
         let broken = self.books.ledger.broken as f32;
         self.add_stars(self.data.rules.reputation.broken_promise * broken);
@@ -190,19 +216,25 @@ impl PlantShop {
 
     pub fn next_day(&mut self, world: &mut World) {
         self.close();
+        self.grow_at_night(world, f32::INFINITY);
+        self.learn(Lesson::Sleep);
         self.books.liked = std::mem::take(&mut self.books.liked_tomorrow);
         self.books.day += 1;
         self.books.time = 0.0;
+        self.books.hour = self.data.rules.wakes;
+        self.books.is_closed = false;
         self.books.ledger = Ledger {
             stars_before: self.books.stars,
             ..Default::default()
         };
         self.books.door = opening(&self.data.rules);
-        self.enter(Phase::Open);
-        // Behind the counter, where a day starts.
-        let keeper = world.query_one_mut::<(&mut Eyes, &mut Transform, &Start)>(self.keeper);
-        if let Ok((eyes, place, Start(start))) = keeper {
-            *place = *start;
+        self.enter(Phase::Morning);
+        // Next to the bunk.
+        let bunk = world.query_mut::<(&Wake, &Start)>().into_iter().next();
+        let bunk = bunk.map(|(_, start)| start.0);
+        let keeper = world.query_one_mut::<(&mut Eyes, &mut Transform)>(self.keeper);
+        if let (Ok((eyes, place)), Some(bunk)) = (keeper, bunk) {
+            *place = bunk;
             eyes.arrive();
         }
     }

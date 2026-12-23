@@ -7,6 +7,7 @@ use engine::prelude::*;
 
 use crate::{
     PlantShop,
+    clock::time_of_day,
     customers::{Customer, Doing, Match},
     day::Phase,
     hands::{Hands, Usable, What},
@@ -23,12 +24,12 @@ const OVERHEAD: f32 = 1.85;
 impl PlantShop {
     pub fn draw(&mut self, ui: &Ui, world: &World, ctx: &mut Context) {
         let style = ctx.style.get::<PanelStyle>().clone();
-        self.status(ui, world, &style);
+        self.status(ui, &style);
         self.slips(ui, world, &style);
         if ctx.is_menu_open() {
             return;
         }
-        if self.books.phase == Phase::Open {
+        if !self.books.phase.is_page() && self.asleep.is_none() {
             self.hint(ui, world, &style);
             self.bubbles(ui, world, ctx, &style);
             if self.open.is_none() {
@@ -38,10 +39,35 @@ impl PlantShop {
             }
         }
         self.draw_list(ui, world, &style);
+        self.night(ui, &style);
+    }
+
+    /// Eyes that are closed, and what day it is when they open.
+    fn night(&self, ui: &Ui, style: &PanelStyle) {
+        let darkness = self.darkness();
+        if darkness == 0.0 {
+            return;
+        }
+        let screen = ui.ctx().content_rect();
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("night"));
+        let painter = ui.ctx().layer_painter(layer);
+        let smooth = darkness * darkness * (3.0 - 2.0 * darkness);
+        let color = Color32::from_black_alpha((smooth * 255.0) as u8);
+        painter.rect_filled(screen, 0.0, color);
+        if self.books.phase == Phase::Morning {
+            let words = style.title(format!("Day {}", self.books.day), 44.0);
+            let color = Color32::from(style.board).gamma_multiply(smooth);
+            egui::Area::new(egui::Id::unique("new day"))
+                .order(egui::Order::Tooltip)
+                .anchor(Align2::CENTER_CENTER, [0.0; 2])
+                .interactable(false)
+                .fade_in(false)
+                .show(ui.ctx(), |ui| ui.label(words.color(color)));
+        }
     }
 
     /// Money, the clock and the stars, along the upper edge.
-    fn status(&self, ui: &Ui, world: &World, style: &PanelStyle) {
+    fn status(&self, ui: &Ui, style: &PanelStyle) {
         let rent = self.data.rules.rent_on(self.books.day);
         style.board(ui, "money", (Align2::LEFT_TOP, [20.0; 2]), false, |ui| {
             ui.horizontal(|ui| {
@@ -50,7 +76,7 @@ impl PlantShop {
                 ui.painter()
                     .circle(coin.center(), 9.0, gold, style.stroke());
                 ui.label(style.title(self.books.money.to_string(), 24.0));
-                if self.books.phase == Phase::Open && rent > 0 {
+                if !self.books.phase.is_page() && self.books.phase != Phase::Evening && rent > 0 {
                     ui.label(
                         style
                             .text(format!("rent tonight {rent}"), 15.0)
@@ -63,28 +89,15 @@ impl PlantShop {
         style.board(ui, "clock", place, false, |ui| {
             ui.horizontal(|ui| {
                 ui.label(style.title(format!("Day {}", self.books.day), 20.0));
-                let share = self.left() / self.data.rules.day_seconds;
-                match self.books.phase {
-                    Phase::Open if let Some(all) = self.data.rules.mode.customers => {
-                        let mut here = world.query::<&Customer>();
-                        let is_new = |c: &&Customer| c.doing != Doing::Leaving && c.slip.is_none();
-                        let here = here.iter().filter(is_new);
-                        let done = self.books.door.came - here.count() as u32;
-                        for n in 0..all {
-                            dot(ui, style, n < done);
-                        }
-                    }
-                    Phase::Open if share > 0.0 => {
-                        let color = if share < 0.15 {
-                            style.bad
-                        } else {
-                            Color::hex(GOLD)
-                        };
-                        style.bar(ui, [150.0, 12.0], share, color, None);
-                    }
-                    Phase::Open => _ = ui.label(style.text("closed", 17.0).color(style.bad)),
-                    _ => _ = ui.label(style.text("evening", 17.0).color(style.faint)),
-                }
+                ui.label(style.title(time_of_day(self.books.hour), 20.0));
+                let (words, color) = match self.books.phase {
+                    Phase::Open if !self.is_open() => ("closing", style.bad),
+                    // The last two hours.
+                    Phase::Open if self.left() < 2.0 => ("open", style.bad),
+                    Phase::Open => ("open", style.good),
+                    _ => ("closed", style.faint),
+                };
+                ui.label(style.text(words, 17.0).color(color));
             });
         });
         let place = (Align2::RIGHT_TOP, [-20.0, 20.0]);
@@ -166,6 +179,10 @@ impl PlantShop {
             });
             return;
         }
+        // The lists in the evening are in the middle, and they are long.
+        if self.open.is_some() && self.books.phase != Phase::Open {
+            return;
+        }
         let hint = match (&self.notice, &self.hands) {
             (Some((notice, _)), _) => notice.clone(),
             (_, Hands::Empty) => return,
@@ -231,12 +248,14 @@ impl PlantShop {
             What::Pot => 0.5,
             What::Customer => 2.25,
             What::Seeds => 1.6,
+            What::Sign | What::Register => 0.4,
+            What::Bunk => 0.9,
             What::Can => 0.35,
             What::Lift => 2.0,
             _ => 0.95,
         };
         let place = place.position + Vec3::Y * height;
-        let bounce = 6.0 * (self.books.time * 5.0).sin();
+        let bounce = 6.0 * (self.age * 5.0).sin();
         let screen = ui.ctx().content_rect();
         // Leaves room for the boards along the edges.
         let room = screen.shrink2(vec2(60.0, 110.0));
@@ -345,6 +364,12 @@ impl PlantShop {
             What::Compost => "Compost",
             What::Counter => "Counter",
             What::Lift => "Roof lift",
+            What::Sign => match self.is_open() {
+                true => "The shop is open",
+                false => "The shop is closed",
+            },
+            What::Register => "Register",
+            What::Bunk => "Bunk",
             What::Customer => "Customer",
         };
         let pot = world.get::<&Pot>(target).ok();
@@ -413,18 +438,6 @@ impl PlantShop {
             Some(plant.comfort),
         );
     }
-}
-
-/// One customer of the day, full when they have been helped.
-fn dot(ui: &mut Ui, style: &PanelStyle, is_full: bool) {
-    let (place, _) = ui.allocate_exact_size([16.0; 2].into(), egui::Sense::hover());
-    let color = if is_full {
-        Color::hex(GOLD)
-    } else {
-        style.empty
-    };
-    let ink = Stroke::new(1.5, style.border);
-    ui.painter().circle(place.center(), 6.5, color, ink);
 }
 
 /// A star that is full at 1.

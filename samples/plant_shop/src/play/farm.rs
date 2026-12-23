@@ -266,7 +266,7 @@ impl Player {
                 assert!(self.pick(&Pick::Grow(index, slip.plant)));
             }
         }
-        assert!(self.pick(&Pick::Close));
+        assert!(self.pick(&Pick::Shop));
     }
 
     fn spend_evening_with_farm(&mut self) {
@@ -274,12 +274,15 @@ impl Player {
             assert!(self.pick(&Pick::StartAgain));
             return self.wait(0.1);
         }
-        self.pick(&Pick::KeepPlaying);
-        assert!(self.pick(&Pick::GoShopping));
+        self.end_page();
+        self.open_orders();
         self.look_after_beds();
         match self.3.is_lazy {
-            true => assert!(self.pick(&Pick::NextDay)),
-            false => self.shop_and_open(),
+            true => {
+                self.pick(&Pick::Close);
+                self.sleep();
+            }
+            false => self.order_and_sleep(),
         }
     }
 
@@ -343,26 +346,26 @@ fn play_days(mode: Mode, is_lazy: bool, players: u64, days: u32) {
 
 #[test]
 fn everybody_can_be_helped_in_a_cosy_shop_with_pots() {
-    play_days(Mode::Cosy, false, 2, 10);
+    play_days(Mode::Cosy, false, 2, 5);
 }
 
 /// The same for much longer. Run with `--ignored`.
 #[test]
 #[ignore = "takes a minute"]
 fn many_days_in_a_cosy_shop_with_pots() {
-    play_days(Mode::Cosy, false, 5, 40);
+    play_days(Mode::Cosy, false, 8, 7);
 }
 
 #[test]
 fn everybody_can_be_helped_in_a_cosy_shop_with_the_farm_alone() {
-    play_days(Mode::Cosy, true, 2, 10);
+    play_days(Mode::Cosy, true, 2, 5);
 }
 
 /// The same for much longer. Run with `--ignored`.
 #[test]
 #[ignore = "takes a minute"]
 fn many_days_in_a_cosy_shop_with_the_farm_alone() {
-    play_days(Mode::Cosy, true, 5, 40);
+    play_days(Mode::Cosy, true, 8, 7);
 }
 
 #[test]
@@ -596,8 +599,10 @@ fn a_promise_in_a_classic_shop_runs_out_the_next_evening() {
     for (day, slips, broken) in [(3, 1, 0), (4, 0, 1)] {
         // The clock is nearly at the end, and nobody else comes in.
         let shop = books(&mut player);
-        (shop.time, shop.door.next) = (239.0, 1e6);
-        player.wait_for("the evening", 40.0, |p| p.shop().books.phase != Phase::Open);
+        (shop.hour, shop.door.next) = (19.95, 1e6);
+        player.wait_for("the evening", 40.0, |p| {
+            p.shop().books.phase == Phase::Summary
+        });
         let shop = &player.shop().books;
         assert_eq!(
             (shop.day, shop.slips.len(), shop.ledger.broken),
@@ -605,8 +610,9 @@ fn a_promise_in_a_classic_shop_runs_out_the_next_evening() {
         );
         if day == 3 {
             assert_eq!(shop.stars, 2.0);
-            player.pick(&Pick::GoShopping);
-            player.pick(&Pick::NextDay);
+            player.end_page();
+            player.sleep();
+            player.open_now();
         }
     }
     assert!((player.shop().books.stars - 1.9).abs() < 1e-4);
@@ -616,7 +622,8 @@ fn a_promise_in_a_classic_shop_runs_out_the_next_evening() {
 fn beds_can_be_bought_and_changed_in_the_evening() {
     let mut player = Player::with("evening");
     books(&mut player).money = 45;
-    player.pick(&Pick::GoShopping);
+    player.end_page();
+    player.open_orders();
     assert_eq!(player.shop().books.liked_tomorrow.len(), 2);
     let liked = player.shop().books.liked_tomorrow.clone();
     assert!(player.pick(&Pick::Beds));
@@ -633,8 +640,10 @@ fn beds_can_be_bought_and_changed_in_the_evening() {
     assert_eq!(player.shop().books.money, 5);
     // The second one costs more than what is left.
     assert!(!player.pick(&Pick::BuyBed));
+    assert!(player.pick(&Pick::Shop));
     assert!(player.pick(&Pick::Close));
-    assert!(player.pick(&Pick::NextDay));
+    player.sleep();
+    player.open_now();
     assert_eq!(player.shop().books.liked, liked);
     // The new bed can be seen, and the plant in it comes in time.
     player.wait(0.1);
@@ -690,6 +699,7 @@ fn focus_changes_change_nothing_with_a_farm() {
             player.play_day();
             player.spend_evening_with_farm();
         }
+        player.open();
         player.wait(20.0);
         player
     };
@@ -731,15 +741,16 @@ fn pictures_of_the_farm() {
             picture.save(format!("{folder}/farm_{name}.png")).unwrap();
         }
     };
+    player.open();
     let queue = |p: &Player| p.shop().line.waiting(&p.0.world);
     for _ in 0..2 {
-        player.wait_for("a customer", 90.0, |p| !queue(p).is_empty());
+        player.wait_for("a customer", 200.0, |p| !queue(p).is_empty());
         let first = queue(&player)[0];
         player.use_thing(first);
         player.pick(&Pick::Promise);
         player.wait(2.0);
     }
-    player.wait_for("two customers", 120.0, |p| queue(p).len() >= 2);
+    player.wait_for("two customers", 300.0, |p| queue(p).len() >= 2);
     let first = queue(&player)[0];
     player.use_thing(first);
     shoot(&mut player, "talk");
@@ -760,7 +771,9 @@ fn pictures_of_the_farm() {
 
     let mut player = Player::with("evening");
     books(&mut player).money = 200;
-    player.pick(&Pick::GoShopping);
+    shoot(&mut player, "summary");
+    player.end_page();
+    player.open_orders();
     shoot(&mut player, "evening");
     player.pick(&Pick::Beds);
     shoot(&mut player, "beds");

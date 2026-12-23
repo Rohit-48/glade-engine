@@ -6,8 +6,16 @@ use engine::{Runner, headless, image::RgbaImage, prelude::*};
 
 use crate::{Shop, app, pots::Pot};
 
+/// A shop that has just opened.
 fn shop() -> Runner<Shop> {
-    app().headless(Shop::default(), &["play"]).unwrap()
+    open(&["play"])
+}
+
+fn open(flags: &[&'static str]) -> Runner<Shop> {
+    let mut game = app().headless(Shop::default(), flags).unwrap();
+    let shop = game.game.shop.as_mut().unwrap();
+    shop.open_shop(&mut game.ctx);
+    game
 }
 
 fn shoot(game: &Runner<Shop>) -> RgbaImage {
@@ -90,7 +98,7 @@ fn people_move_and_the_ui_shows() {
 
 #[test]
 fn the_menu_holds_the_game() {
-    let mut game = app().headless(Shop::default(), &[]).unwrap();
+    let mut game = open(&[]);
     let time = |game: &Runner<Shop>| game.game.shop.as_ref().unwrap().books.time;
     let with_menu = headless::render_with_ui(&mut game, 640, 360).unwrap();
     let before = time(&game);

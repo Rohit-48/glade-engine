@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     game::{Context, Plugin, Setup},
     runner::NEAREST_FOCUS,
-    style::{Panel, Section},
+    style::{Panel, Section, mix},
     time::approach,
 };
 
@@ -114,5 +114,12 @@ impl Section for BloomStyle {
     fn sliders(&mut self, panel: &mut Panel) {
         panel.slider("Strength", &mut self.strength, 0.0..=0.5);
         panel.slider("Spread", &mut self.spread, 0.0..=1.0);
+    }
+
+    fn blend(&self, next: &Self, t: f32) -> Self {
+        Self {
+            strength: mix(self.strength, next.strength, t),
+            spread: mix(self.spread, next.spread, t),
+        }
     }
 }

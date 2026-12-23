@@ -11,6 +11,10 @@ CREAM, WHITE, ORANGE = ("cream", "#e8e2da"), ("white", "#e9ecec"), ("orange", "#
 DARK, METAL, WOOD = ("seal", "#3d4450"), ("metal", "#8d97a3"), ("wood", "#b98555")
 SOIL, TERRACOTTA = ("soil", "#4b3428"), ("terracotta", "#c56f45")
 GREEN_LIGHT = ("glow", "#b8ff8a")
+WARM_LIGHT = ("glow.warm", "#ffd9a0")
+# Half the length of the string of lights, and where the large lamps hang on it.
+CABLE = 4.35
+LAMPS = (-1.65, 0.75, 3.05)
 
 
 def workbench():
@@ -268,6 +272,126 @@ def grow_lamp():
     m.build("grow_lamp")
 
 
+def cable(x):
+    """How high the string of lights hangs above the floor at x. Both ends are at the ceiling."""
+    return 2.42 + 0.3 * (x / CABLE) ** 2
+
+
+def light_string():
+    """Hangs from one end of the shop to the other. Its origin is on the floor."""
+    m = Model()
+    m.tube([(x / 8 * CABLE, 0, cable(x / 8 * CABLE)) for x in range(-8, 9)], 0.008, m.mat(*DARK), 6)
+    for i in range(-7, 8):
+        x = i * 0.56
+        # The large lamps hang there.
+        if min(abs(x - lamp) for lamp in LAMPS) < 0.2:
+            continue
+        m.lathe([(0.014, -0.05), (0.014, 0.0), (0.006, 0.012)], m.mat(*ORANGE), 8, (x, 0, cable(x)))
+        m.ball((x, 0, cable(x) - 0.075), (0.028, 0.028, 0.034), m.mat(*WARM_LIGHT), 8, 6)
+    for x in (-CABLE, CABLE):
+        m.ball((x, 0, cable(x)), (0.035, 0.035, 0.035), m.mat(*ORANGE), 10, 6)
+    m.build("light_string")
+
+
+def hanging_lamp():
+    """An old bowl turned over, with a bulb in it. The origin is where the cord begins, on the string of lights."""
+    m = Model()
+    m.tube([(0, 0, 0), (0, 0, -0.16)], 0.007, m.mat(*DARK), 6)
+    m.lathe([(0.2, -0.31), (0.185, -0.25), (0.12, -0.19), (0.035, -0.165), (0.02, -0.15)], m.mat(*TERRACOTTA), 22)
+    m.lathe([(0.185, -0.312), (0.2, -0.312), (0.2, -0.296), (0.185, -0.296)], m.mat(*CREAM), 22, closed=False)
+    m.ball((0, 0, -0.3), (0.075, 0.075, 0.07), m.mat(*WARM_LIGHT), 14, 10)
+    m.build("hanging_lamp")
+
+
+def bunk():
+    """Where the keeper sleeps until there is a house: a shelf from the ship, a mattress and a warm blanket. The
+    pillow is at -Y, next to the window."""
+    m = Model()
+    frame, wood = m.mat(*CREAM), m.mat(*WOOD)
+    m.rounded((0, 0, 0.08), (0.84, 1.78, 0.2), 0.08, frame, 0.02)
+    m.box((0, 0, 0), (0.7, 1.6, 0.1), m.mat(*DARK), 0.01)
+    # Two drawers below, with their handles towards the shop.
+    for y in (-0.42, 0.42):
+        m.box((0.415, y, 0.115), (0.025, 0.72, 0.13), m.mat("drawer", "#d3dadd"), 0.008)
+        m.box((0.435, y, 0.17), (0.02, 0.2, 0.022), m.mat(*DARK), 0.005)
+    m.box((0, -0.87, 0.08), (0.84, 0.05, 0.62), wood, 0.02)
+    m.box((0, 0.87, 0.08), (0.84, 0.05, 0.4), wood, 0.02)
+    m.rounded((0, 0, 0.27), (0.76, 1.66, 0.13), 0.08, m.mat("sheet", "#f2ebdc"), 0.035)
+    m.ball((0, -0.62, 0.43), (0.27, 0.16, 0.075), m.mat("pillow", "#e9ecec"), 16, 10)
+    # The blanket is patched, like most things here.
+    m.rounded((0, 0.24, 0.29), (0.82, 1.16, 0.145), 0.07, m.mat("blanket", "#4d918a"), 0.04)
+    m.box((0, -0.29, 0.425), (0.8, 0.16, 0.02), m.mat("blanket_edge", "#e9dcc3"), 0.008)
+    for x, y, color in ((-0.2, 0.05, "#d9803c"), (0.18, 0.32, "#e6b54a"), (-0.1, 0.58, "#c65b5b"), (0.24, 0.66, "#e9dcc3")):
+        m.box((x, y, 0.43), (0.2, 0.2, 0.008), m.mat("patch" + color, color), 0, (0, 0, 6))
+    m.build("bunk")
+
+
+def bed_lamp():
+    """Stands on the end of the bunk."""
+    m = Model()
+    m.lathe([(0.05, 0), (0.05, 0.012), (0.015, 0.02)], m.mat(*ORANGE), 14)
+    m.tube([(0, 0, 0.01), (0, 0, 0.2), (0.03, 0.03, 0.27), (0.08, 0.06, 0.28)], 0.008, m.mat(*DARK), 6)
+    m.lathe([(0.07, 0.2), (0.055, 0.26), (0.02, 0.29)], m.mat(*CREAM), 16, (0.08, 0.06, 0))
+    m.ball((0.08, 0.06, 0.205), (0.04, 0.04, 0.035), m.mat(*WARM_LIGHT), 10, 8)
+    m.build("bed_lamp")
+
+
+def wall_clock():
+    m = Model()
+    # Standing up: the circles are made lying down, and then face -Y.
+    m.place = Matrix.Rotation(math.radians(90), 4, "X")
+    m.lathe([(0.25, -0.1), (0.25, 0.05), (0.235, 0.065), (0.21, 0.065), (0.205, 0.04)], m.mat(*ORANGE), 40)
+    m.lathe([(0.208, 0.03), (0.208, 0.042)], m.mat("clock_face", "#f7f0e2"), 40)
+    for i in range(12):
+        a = TAU * i / 12
+        long, wide = (0.05, 0.016) if i % 3 == 0 else (0.028, 0.009)
+        m.box((math.sin(a) * (0.192 - long / 2), math.cos(a) * (0.192 - long / 2), 0.04), (wide, long, 0.005), m.mat(*DARK), 0,
+              (0, 0, -math.degrees(a)))
+    m.build("wall_clock")
+
+
+def clock_hour():
+    m = Model()
+    m.box((0, -0.053, -0.025), (0.02, 0.005, 0.135), m.mat(*DARK), 0)
+    m.build("clock_hour")
+
+
+def clock_minute():
+    m = Model()
+    m.box((0, -0.06, -0.03), (0.011, 0.005, 0.205), m.mat("minute_hand", "#b8642c"), 0)
+    m.place = Matrix.Rotation(math.radians(90), 4, "X")
+    m.lathe([(0.017, 0.045), (0.017, 0.066), (0.008, 0.07)], m.mat(*DARK), 12)
+    m.build("clock_minute")
+
+
+def sign_bracket():
+    """Holds the sign away from the wall. The origin is on the wall, and the sign hangs 0.27 in front of it."""
+    m = Model()
+    m.box((0, 0.0, -0.07), (0.07, 0.03, 0.14), m.mat(*ORANGE), 0.01)
+    m.tube([(0, 0.08, 0), (0, -0.34, 0)], 0.012, m.mat(*DARK), 8)
+    m.ball((0, -0.35, 0), (0.02, 0.02, 0.02), m.mat(*ORANGE), 10, 6)
+    m.tube([(0, 0, -0.06), (0, -0.09, -0.02), (0, -0.16, 0)], 0.007, m.mat(*DARK), 6)
+    m.build("sign_bracket")
+
+
+def sign():
+    """Hangs below its origin and turns around it. The closed side faces -Y."""
+    m = Model()
+    for x in (-0.13, 0.13):
+        m.tube([(0, 0, -0.012), (x, 0, -0.13)], 0.005, m.mat(*DARK), 6)
+    m.box((0, 0, -0.4), (0.46, 0.022, 0.28), m.mat(*WOOD), 0.008)
+    letters = m.mat("letters", "#f7f0e2")
+    for turn, words, color in ((0, "CLOSED", "#4a5f86"), (180, "OPEN", "#5c8f4a")):
+        side = -1 if turn == 0 else 1
+        m.box((0, side * 0.012, -0.38), (0.42, 0.006, 0.24), m.mat("sign" + color, color), 0)
+        m.text(words, (0, side * 0.0145, -0.2), 0.07 if turn == 0 else 0.095, letters, turn)
+        for i in range(3):
+            # Leaves below, folded at night.
+            m.ball(((i - 1) * 0.06, side * 0.016, -0.315), (0.012 if turn == 0 else 0.022, 0.004, 0.028), letters, 10, 6,
+                   (0, (i - 1) * (8 if turn == 0 else 32), 0))
+    m.build("sign")
+
+
 def plant_stand():
     """Four pots stand on it in a row, at 0.45."""
     m = Model()
@@ -486,7 +610,8 @@ def shrub():
 FURNITURE = {
     f.__name__: f
     for f in (workbench, counter, register, shelf, wall_shelf, window_bench, seed_cabinet, water_tank, watering_can, soil_bin,
-              mat, rug, compost_bin, crate, farm_lift, farm_lift_platform, farm_bed, pipes, wall_parts, strip_light, grow_lamp, plant_stand, sprinkler, pot_hanging, roof_unit, antenna, planter,
+              mat, rug, compost_bin, crate, farm_lift, farm_lift_platform, farm_bed, pipes, wall_parts, strip_light, grow_lamp, light_string, hanging_lamp,
+              bunk, bed_lamp, wall_clock, clock_hour, clock_minute, sign_bracket, sign, plant_stand, sprinkler, pot_hanging, roof_unit, antenna, planter,
               ground, meadow, shrub)
 }
 FURNITURE.update({name: lambda name=name: pot(name) for name in POTS})

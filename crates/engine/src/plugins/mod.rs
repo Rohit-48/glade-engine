@@ -1,6 +1,7 @@
 //! Features that a game switches on with `App::plugins`.
 
 mod audio;
+mod daytime;
 mod first_person;
 mod foliage;
 mod glass;
@@ -16,6 +17,7 @@ use crate::game::{Plugin, Plugins};
 
 pub use audio::Audio;
 pub(crate) use audio::Sounds;
+pub use daytime::{Daytime, LitAt, SkyStyle};
 pub use first_person::{Eyes, FirstPerson};
 pub use foliage::{Foliage, FoliageStyle};
 pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow, WindowStyle};
@@ -44,6 +46,7 @@ pub(crate) fn owner(name: &str) -> Option<&'static str> {
         "glass" | "filling" | "glow" | "window" => Some("Glass"),
         "eyes" => Some("FirstPerson"),
         "lamp" => Some("Lamps"),
+        "sky" | "lit_at" => Some("Daytime"),
         "outlines" | "highlight" => Some("Outlines"),
         "panels" => Some("Panels"),
         "focus" => Some("DepthOfField"),

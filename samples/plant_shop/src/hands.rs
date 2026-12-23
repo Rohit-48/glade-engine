@@ -5,6 +5,7 @@ use engine::{Start, Unsaved, prelude::*};
 use crate::{
     PlantShop,
     customers::{ANNOYED, Customer, HAPPY, Match},
+    day::Phase,
     lessons::Lesson,
     panels::Open,
     people::Person,
@@ -35,6 +36,11 @@ pub enum What {
     Counter,
     Customer,
     Lift,
+    /// Turns between open and closed.
+    Sign,
+    /// Orders seeds and things for the shop.
+    Register,
+    Bunk,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -67,6 +73,10 @@ pub enum Action {
     AskRoof,
     TakeFromLift,
     SendBack,
+    OpenShop,
+    CloseShop,
+    Order,
+    Sleep,
 }
 
 impl Action {
@@ -86,6 +96,10 @@ impl Action {
             Self::AskRoof => "Look what is ready on the roof",
             Self::TakeFromLift => "Take the plant",
             Self::SendBack => "Send it back to the roof",
+            Self::OpenShop => "Open the shop",
+            Self::CloseShop => "Close the shop for today",
+            Self::Order => "Order something",
+            Self::Sleep => "Go to sleep",
         }
     }
 
@@ -97,6 +111,8 @@ impl Action {
             Self::Water => Some("water"),
             Self::SendBack => Some("door"),
             Self::ChooseSeed | Self::Offer | Self::Talk | Self::AskRoof => None,
+            // They make their own sound, if any.
+            Self::OpenShop | Self::CloseShop | Self::Order | Self::Sleep => None,
         }
     }
 
@@ -194,6 +210,20 @@ impl PlantShop {
                 Some(lift) if lift.left > 0.0 => no("It is on its way"),
                 Some(_) => Ok(Action::TakeFromLift),
                 None => Ok(Action::AskRoof),
+            },
+            (What::Sign, _) => match self.books.phase {
+                Phase::Evening => no("The shop opens again tomorrow"),
+                Phase::Open if self.left() == 0.0 => no("It is late, and the shop is closed"),
+                Phase::Open if self.is_open() => Ok(Action::CloseShop),
+                _ => Ok(Action::OpenShop),
+            },
+            (What::Register, _) if self.books.phase.is_free_time() => Ok(Action::Order),
+            (What::Register, _) => no("Orders are for when the shop is closed"),
+            (What::Bunk, _) => match self.books.phase {
+                Phase::Evening => Ok(Action::Sleep),
+                Phase::Morning => no("You have only just got up"),
+                _ if self.is_open() => no("The shop is still open"),
+                _ => no("Somebody is still in the shop"),
             },
             (_, Hands::Pot(_)) => no("Put the pot down first"),
             (What::Can, _) => Ok(Action::TakeCan),
@@ -302,6 +332,10 @@ impl PlantShop {
             }
             Action::ChooseSeed => self.open(Open::Seeds),
             Action::AskRoof => self.open(Open::Roof),
+            Action::OpenShop => self.open_shop(ctx),
+            Action::CloseShop => self.open(Open::Sign),
+            Action::Order => self.open(Open::Shop),
+            Action::Sleep => self.open(Open::Sleep),
             Action::TakeFromLift => self.take_from_lift(world, ctx),
             Action::SendBack => self.send_back(world, ctx),
             Action::AddSoil | Action::Plant | Action::Water | Action::EmptyPot => {

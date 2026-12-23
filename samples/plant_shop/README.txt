@@ -6,19 +6,26 @@ You look after a small plant shop inside a parked spacecraft. Grow plants, find 
 customers want, and ask for a fair price. Reach 5 stars.
 
 There are two modes, in Settings. Each has its own shop, so you can switch at any time.
-Cosy       nobody is in a hurry, plants get sleepy but never die, and there is no rent. A day has
-           6 customers.
+Cosy       nobody is in a hurry, plants get sleepy but never die, and there is no rent.
 Classic    customers lose their patience, plants can die, and if you can't pay the rent, the shop
            closes. A shop that you saved before there were modes is here.
+
+A day
+Morning    the clock waits. Water your plants, and turn the sign by the door when you are ready.
+8 to 20    customers come. You can also close early with the sign.
+Evening    the time is yours. The register on the counter orders seeds and things for the shop.
+Night      the bunk in the corner takes you to the next morning. In cosy, plants grow overnight if
+           they have water. Nobody has to go to bed: at midnight the clock stands still.
+In Settings you can make a cosy day longer (18 minutes) or shorter (8 instead of 12).
 
 Somebody wants a plant that isn't ready? There is always a way to help:
 Roof lift  two beds on the roof grow plants by themselves. Use the lift behind the counter and
            choose one. Plants from the roof cost less than those you raise in a pot. More beds are
-           for sale in the evening.
+           for sale at the register in the evening.
 Similar    many people also take a plant that is a bit like the one they want, for a lower price.
 Promise    say that you will keep one. They come back when it is ready and pay a fifth more. You
            can have three promises at a time. In classic you have until the next evening.
-The evening shop says what people will like tomorrow.
+The register says in the evening what people will like tomorrow.
 
 Mouse         look around
 WASD          walk

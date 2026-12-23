@@ -146,6 +146,8 @@ impl WindowRenderer {
                 if panel_open {
                     // On a second call the click is already gone, so it must not be overwritten.
                     save |= show_panel(ui.ctx(), &runner.name, &mut runner.ctx.style, times);
+                } else {
+                    runner.ctx.style.choose(None);
                 }
                 runner.game.ui(ui, &runner.world, &mut runner.ctx);
             },

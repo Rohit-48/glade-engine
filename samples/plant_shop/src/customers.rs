@@ -141,10 +141,8 @@ impl Customer {
 /// What customers know of the shop.
 pub struct Today {
     pub day: u32,
-    /// Somebody may still come in.
+    /// Somebody may still come in. When the shop has closed, whoever only looks around goes.
     pub is_open: bool,
-    /// Whoever only looks around has to go.
-    pub is_closing: bool,
     /// From 0 to 1, where 1 is the goal.
     pub fame: f32,
     /// Plants that people ask for more often, by `Plant::id`.
@@ -387,7 +385,7 @@ impl Line {
             let Doing::Looking(place, left) = customer.doing else {
                 continue;
             };
-            if today.is_closing {
+            if !today.is_open {
                 gone.push(entity);
             } else if !person.is_idle() {
                 // Still on the way.
@@ -566,7 +564,6 @@ mod tests {
         Today {
             day,
             is_open: true,
-            is_closing: false,
             fame: 0.0,
             liked: Vec::new(),
             is_help_coming: false,

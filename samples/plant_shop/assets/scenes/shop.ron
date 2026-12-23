@@ -116,7 +116,41 @@
         "door_panel": (model: "door_panel.glb", moves: true, components: {"slide": (by: (-0.56, 0.0, 0.0))}),
         "workbench": (model: "workbench.glb"),
         "counter": (model: "counter.glb", components: {"usable": (what: Counter)}),
-        "register": (model: "register.glb"),
+        "register": (model: "register.glb", components: {"usable": (what: Register)}),
+        // The keeper sleeps here until there is a house, and gets up at the place called "wake".
+        "bunk": (model: "bunk.glb", components: {"usable": (what: Bunk)}),
+        "wake": (components: {"wake": ()}),
+        // Turns between its two sides.
+        "sign": (model: "sign.glb", moves: true, components: {"sign": (), "usable": (what: Sign)}),
+        "sign_bracket": (model: "sign_bracket.glb"),
+        "wall_clock": (model: "wall_clock.glb"),
+        // `hours` is how long a hand takes to go around once.
+        "clock_hour": (model: "clock_hour.glb", moves: true, components: {"clock_hand": (hours: 12.0)}),
+        "clock_minute": (model: "clock_minute.glb", moves: true, components: {"clock_hand": (hours: 1.0)}),
+        // They switch themselves on in the evening.
+        "light_string": (
+            model: "light_string.glb",
+            components: {
+                "glow": (strength: 1.8),
+                "lit_at": (from: 17.6, to: 7.0, fade: 0.2, off: 0.35),
+            },
+        ),
+        "hanging_lamp": (
+            from: "light_string",
+            model: "hanging_lamp.glb",
+            components: {
+                "glow": (strength: 2.0),
+                "lamp": (color: "#ffc27a", strength: 0.8, range: 3.6, offset: (0.0, -0.75, 0.0)),
+            },
+        ),
+        "bed_lamp": (
+            from: "hanging_lamp",
+            model: "bed_lamp.glb",
+            components: {
+                "lamp": (strength: 1.0, range: 2.6, offset: (0.2, 0.15, -0.3)),
+                "lit_at": (from: 18.4),
+            },
+        ),
         "seed_cabinet": (model: "seed_cabinet.glb", components: {"usable": (what: Seeds)}),
         "water_tank": (model: "water_tank.glb"),
         "watering_can": (

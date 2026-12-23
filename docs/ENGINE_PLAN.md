@@ -457,7 +457,7 @@ What C0 had to work around:
 | Something spawned has no components until the end of the step. For that one step the shop has to remember by itself which plant came out of the lift, or it would count as gone | stays: the rule keeps a step simple |
 | The lift's platform and the plant on it are moved by the shop's own code. There is no small tool for "go from here to there in 2 s" | 17, if a second game needs it |
 
-### Places of the plant shop: stage 1 (first person) finished
+### Places of the plant shop: stages 1 and 2 finished
 The stages are in `samples/plant_shop/docs/LIFE_PLAN.md`. This section says what the engine got.
 
 - **`FirstPerson`** with the component `Eyes`: walking, looking, steps up and down, head movement, footsteps. Three settings: mouse speed, field of
@@ -476,8 +476,23 @@ What stage 1 had to work around:
 |---|---|
 | People are not solid. The shop pushes the player back gently when somebody comes too close (`keep_distance`) | when a second game needs it |
 | Shadows reach 10 m around the shop. The landscape outside has none | stage 4 |
-| The sky is one flat colour | stage 2 |
+| The sky is one flat colour | done in stage 2 |
 | How the hands hold and move things is a table of numbers in code, not clips from Blender | when the user models hands of their own |
+
+**Stage 2, day and night**, brought:
+
+- **Looks by the hour** in the style file (`times`). Each one lists only what differs, and everything in between is blended. The F1 panel changes one look at a time.
+- **`Daytime`**, a plugin: a drawn sky with sun or moon, stars and flat clouds, and `LitAt`, which turns lamps on and off by the hour.
+- The glade and the template don't use either, and look the same as before.
+
+What stage 2 had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| There is one large light. Sun and moon take turns while both are below the horizon, so they can't shine at the same time | stays: one shadow map is enough |
+| Small lamps cast no shadows, so their light goes through walls | when a sample shows it. The house may |
+| The clouds are only in the sky. They cast no shadows on the ground | when the player can walk outside, stage 4 |
+| Fading the picture to black for the night is a dark board in the shop's own user interface | when a second game needs it |
 
 ### 12. Entities, components and prefabs - done by the shop
 Registering components came with 11. The shop's stage 2 built the rest: prefab patches, changes for single objects, `Ready`, parents
@@ -563,8 +578,8 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
-- C1 and C0 of the cosy mode and stage 1 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person) are done. Next is its stage 2, day and night, once the
-  user has reviewed stage 1.
+- C1 and C0 of the cosy mode and stages 1 and 2 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person, day and night) are done. Next is
+  its stage 3, once the user has reviewed stage 2.
 - The order is 11, 10b and the plant shop (all done), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.

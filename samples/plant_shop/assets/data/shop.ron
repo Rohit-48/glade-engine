@@ -4,8 +4,16 @@
     modes: {
         // For a few minutes in between. Nothing gets lost, and nobody is in a hurry.
         Cosy: (
-            // A day is over after this many customers. With None it ends with the clock, see day_seconds.
-            customers: 6,
+            // How many seconds an hour takes. The shop is open from `opens` to `closes`, see below.
+            hour_seconds: 60.0,
+            // What the player can choose in the settings, and how much longer an hour is then. Without any,
+            // the setting doesn't count.
+            day_lengths: {"Calm": 1.5, "Normal": 1.0, "Short": 0.67},
+            // How many seconds plants grow between two days. They need no water for it, but those that were
+            // left dry don't grow. Going to bed early or late makes no difference.
+            night_growth: 360.0,
+            // Seconds between two customers (at least, at most).
+            customer_every: (40.0, 75.0),
             // Whether they go when they have waited too long.
             customers_leave: false,
             // Whether anybody in the queue can be served, or only the first.
@@ -29,7 +37,10 @@
             frames: 60,
         ),
         Classic: (
-            customers: None,
+            hour_seconds: 20.0,
+            day_lengths: {},
+            night_growth: 0.0,
+            customer_every: (18.0, 30.0),
             customers_leave: true,
             any_order: false,
             stars_fall: true,
@@ -46,8 +57,11 @@
     // Seconds between two automatic saves. A crash costs no more than this.
     save_every: 4.0,
 
-    // A day in seconds. After that nobody comes in any more, but those in the queue can still be served.
-    day_seconds: 240.0,
+    // The hour at which the keeper gets up. The clock waits there until the shop is opened, and then hurries
+    // to `opens`. After `closes` nobody comes in any more, but those in the queue can still be served.
+    wakes: 7.5,
+    opens: 8.0,
+    closes: 20.0,
     start_money: 30,
     // Seeds in the cabinet on the first day.
     start_seeds: {"moon_fern": 3},
@@ -91,14 +105,13 @@
     // A seed bought in the middle of the day costs this many times its price in the evening.
     express: 1.5,
 
-    // Seconds until the first customer comes, and between two of them (at least, at most).
+    // Seconds until the first customer comes.
     first_customer: 5.0,
     // Whoever comes first on the first day wants the plant that is ready, pays the usual
     // price, and waits long enough for the tutorial.
     first_wish: "star_cactus",
     first_patience: 240.0,
-    customer_every: (18.0, 30.0),
-    // With 5 stars, the time between them is only this share.
+    // With 5 stars, the time between two of them is only this share.
     rush: 0.55,
     // How long they look around before they queue.
     looks_around: (2.5, 5.0),

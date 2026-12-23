@@ -1,6 +1,6 @@
 # Life plan: a solarpunk plant shop with days, a house, a farm and a city
 
-**Status: rewritten on 23 Dec 2026 after the user's message "build all the places first". C0 is approved. Stage 1 is finished and waits for the user's OK.**
+**Status: rewritten on 23 Dec 2026 after the user's message "build all the places first". C0 and stage 1 are approved. Stage 2 is finished and waits for the user's OK.**
 This file wins over `COSY_PLAN.md`. Numbers are first guesses, live in RON files, and get tuned by playing.
 
 ## 1. Decided by the user
@@ -74,6 +74,14 @@ shelf at the bare end, and a grow lamp that hangs above eye height. Whoever come
 
 Nobody is forced to bed. A clock hangs on the wall and is shown in a corner. The speed is a setting: calm (18 min), normal (12), short (8). Until the house
 exists (stage 3), the player sleeps in a corner of the shop. Growing by real time while the program is closed is dropped.
+
+**Result:** all of it holds.
+- The sign by the door opens and closes the shop, also early, and it can be opened again the same day. The register orders seeds and things in the evening. The
+  bunk in the left corner ends the day.
+- In cosy, a night gives plants with water 6 minutes of growing. It makes no difference whether the player goes to bed early or stays up. Dry plants wait.
+- A cosy day brings about 800 coins to somebody who plays without a mistake, in 12 minutes. That is half as much per minute as before there was a clock.
+- Classic keeps its short days (4 minutes) and grows nothing at night, so it is as hard as before.
+- Ten looks through the day: sunrise, day, golden light from 18:00, sunset at 19:36, stars, a moon that rises at about 20:45.
 
 ## 5. Stage 3: house
 

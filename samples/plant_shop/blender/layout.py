@@ -4,10 +4,12 @@ import random
 
 import bpy
 
-from furniture import POTS
+from furniture import LAMPS, POTS, cable
 from ship import AROUND, DOOR_X, GROUND, WINDOW_TO, floor_edge, inside, surface
 
 LIGHT_PLANTS = ("star_cactus", "comet_lily", "ribbon_palm")
+# How far back the string of lights hangs.
+STRING = 0.0
 SHADE_PLANTS = ("moon_fern", "star_ivy", "cloud_leaf")
 
 
@@ -76,6 +78,24 @@ def layout():
     for x in (-2.18, -0.72, -3.55, 4.6):
         put("wall_parts", x, wall(x, 0.5) + 0.01, 0.12)
 
+    # The clock, and the sign that opens the shop.
+    clock = min(wall(2.02, z) for z in (1.65, 1.9, 2.15))
+    for name in ("wall_clock", "clock_hour", "clock_minute"):
+        put(name, 2.02, clock, 1.9)
+    bracket = wall(4.02, 1.86)
+    put("sign_bracket", 4.02, bracket, 1.86)
+    put("sign", 4.02, bracket - 0.27, 1.86)
+
+    # Light for the evening.
+    put("light_string", 0, STRING)
+    for x in LAMPS:
+        put("hanging_lamp", x, STRING, cable(x))
+
+    # Where the keeper sleeps until there is a house, and where they get up.
+    put("bunk", -4.84, -0.8)
+    put("bed_lamp", -5.1, -1.66, 0.7)
+    put("wake", -4.05, -0.75, 0, 90)
+
     # The left end, above the soil and the water. Its own dice, so that everything else stays as it was.
     ends = random.Random(5)
     put("wall_shelf", -5.36, 0.12, 1.42, 90)
@@ -140,8 +160,9 @@ def layout():
     put("sprinkler_window", -1.55, -1.15)
 
     # Large ones on the floor.
-    potted("pot_large", "cloud_leaf", 4, -4.15, -1.45, 0, rng, 1.15)
-    potted("pot_large", "ribbon_palm", 4, -4.75, -0.45, 0, rng, 1.05)
+    # Two more stood where the bunk is now. The dice still count them, so that all others stay as they were.
+    for _ in range(2):
+        rng.uniform(0, 360)
     potted("pot_large", "cloud_leaf", 4, 4.05, 1.72, 0, rng, 1.1)
     potted("pot_large", "ribbon_palm", 3, 1.35, floor_edge(1.3) - 0.35, 0, rng)
     potted("pot_medium", "moon_fern", 4, -3.45, -1.3, 0, rng, 1.1)

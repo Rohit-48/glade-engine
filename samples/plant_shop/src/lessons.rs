@@ -6,6 +6,7 @@ use engine::prelude::*;
 use crate::{
     PlantShop,
     customers::{Customer, Match},
+    day::Phase,
     find,
     hands::{Hands, What},
     panels::Open,
@@ -22,14 +23,18 @@ pub enum Lesson {
     Water,
     Sell,
     Goodbye,
+    Open,
+    Sleep,
 }
 
-pub const LESSONS: [Lesson; 5] = [
+pub const LESSONS: [Lesson; 7] = [
     Lesson::Fill,
     Lesson::Sow,
     Lesson::Water,
+    Lesson::Open,
     Lesson::Sell,
     Lesson::Goodbye,
+    Lesson::Sleep,
 ];
 
 /// What to do now, and the thing to do it with.
@@ -57,8 +62,11 @@ impl PlantShop {
         self.books.learnt.extend(LESSONS);
     }
 
-    /// Ends the last lesson after a while.
+    /// Ends the lessons that nothing has to be done for.
     pub fn step_lessons(&mut self, ctx: &mut Context) {
+        if self.books.phase == Phase::Open {
+            self.learn(Lesson::Open);
+        }
         if ctx.input.take_press(KeyCode::KeyT) && self.lesson().is_some() {
             self.skip_lessons();
         }
@@ -71,12 +79,26 @@ impl PlantShop {
     }
 
     pub fn advice(&self, world: &World) -> Option<Advice> {
-        let lesson = self.lesson()?;
+        let lesson = match (self.lesson()?, self.books.phase) {
+            // Nothing to learn until then.
+            (Lesson::Sleep, Phase::Open) => return None,
+            // Whatever is left has time until tomorrow, or for ever.
+            (_, Phase::Evening) => Lesson::Sleep,
+            (lesson, _) => lesson,
+        };
         let (title, (text, target)) = match lesson {
             Lesson::Fill => ("Fill a pot", self.how_to_fill(world)),
             Lesson::Sow => ("Plant a seed", self.how_to_sow(world)),
             Lesson::Water => ("Water it", self.how_to_water(world)),
+            Lesson::Open => (
+                "Open the shop",
+                (
+                    "No hurry: the clock waits until you open. Turn the sign next to the door when you are ready.",
+                    find(world, What::Sign),
+                ),
+            ),
             Lesson::Sell => ("Sell a plant", self.how_to_sell(world)),
+            Lesson::Sleep => ("End the day", self.how_to_end(world)),
             Lesson::Goodbye => {
                 let text = match self.data.rules.mode.rent {
                     0 => {
@@ -95,7 +117,9 @@ impl PlantShop {
                 });
             }
         };
-        let number = 1 + LESSONS.iter().position(|l| *l == lesson)?;
+        // The last words of the day are not something to do.
+        let mut steps = LESSONS.iter().filter(|l| **l != Lesson::Goodbye);
+        let number = 1 + steps.position(|l| *l == lesson)?;
         Some(Advice {
             title: format!("{number} of {}: {title}", LESSONS.len() - 1),
             text: text.into(),
@@ -150,6 +174,19 @@ impl PlantShop {
             }
             Hands::Pot(_) => PUT_DOWN,
             _ => ("Take the watering can.", find(world, What::Can)),
+        }
+    }
+
+    fn how_to_end(&self, world: &World) -> (&'static str, Option<Entity>) {
+        match self.open {
+            Some(Open::Shop) => ("Seeds are cheaper now than during the day.", None),
+            Some(Open::Sleep) => ("The next day waits for you.", None),
+            Some(_) => ("Choose what grows on the roof.", None),
+            None => (
+                "The evening is yours. The register on the counter orders seeds and things for the shop. The bunk \
+                 in the corner takes you to the next morning.",
+                find(world, What::Bunk),
+            ),
         }
     }
 

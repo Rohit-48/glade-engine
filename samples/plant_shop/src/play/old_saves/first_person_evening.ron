@@ -1,0 +1,34 @@
+(
+    version: 0,
+    scene: "shop",
+    objects: {
+        "door_panel": {
+            "transform": (position: (2.7449985,0.0,-2.4522555)),
+        },
+        "door_panel.001": {
+            "transform": (position: (3.3550012,0.0,-2.4522555)),
+        },
+        "grow_pot.003": {
+            "pot": (growth: 0.7010242, plant: Some("star_cactus"), soil: true, water: 0.20002174),
+        },
+        "keeper": {
+            "books": (beds: [(plant:"moon_fern",growth:0.0,ready:["moon_fern","moon_fern","moon_fern"]),(plant:"star_cactus",growth:0.39095756,ready:["star_cactus","star_cactus"])], day: 1, door: (next:11.389635,came:6,back:0.0), learnt: [Fill,Sow,Water,Sell,Goodbye], ledger: (sold:4,income:64,tips:9,express:39,rent:0,lost:0,broken:0,stars_before:1.0), liked_tomorrow: ["comet_lily","star_cactus"], mode: Cosy, money: 64, phase: Shopping, seeds: {"moon_fern":1}, stars: 1.48, time: 132.92833),
+            "transform": (position: (-2.514902,0.020100024,-1.3801279), rotation: (0.0,0.97950083,0.0,0.20144005)),
+        },
+    },
+    added: [
+        (prefab: "grow_pot", place: (position:(-2.49,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 0.6222903, plant: Some("star_cactus"), soil: true, water: 0.23381096),
+        }),
+        (prefab: "grow_pot", place: (position:(-2.07,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 0.39893323, plant: Some("star_cactus"), soil: true, water: 0.32863742),
+        }),
+        (prefab: "grow_pot", place: (position:(-1.65,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 0.22722533, plant: Some("moon_fern"), soil: true, water: 0.7233461),
+        }),
+        (prefab: "grow_pot", place: (position:(-0.81,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (soil: true),
+        }),
+    ],
+    removed: ["grow_pot.004","grow_pot.002","grow_pot.001","grow_pot"],
+)

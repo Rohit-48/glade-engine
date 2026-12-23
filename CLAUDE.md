@@ -20,7 +20,7 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
   the template. Every game has the F1 panel, and F2 flies with WASD and Q/E.
 - `cargo run -p plant_shop` (first person: the mouse looks, WASD walks, E or click uses what the dot is on, Q puts away, number
   keys or arrows and Enter choose from a list, T skips the tutorial, Esc menu). `--play` starts without the menu. `--busy` builds every upgrade and fills the
-  queue with 8 customers, for measuring. `--evening` starts after the first day. These three never load or save a game.
+  queue with 8 customers, for measuring. `--evening` starts after the first day, and with `--busy` at dusk with all lamps on. These three never load or save a game.
   They play the cosy mode, and with `--classic` the classic one.
 - `--ui` next to `--shot` draws the user interface into the picture too.
 - `cargo run -p glade -- --frame 120 --shot out.png`, for every game. `--awake` is the glade's own option.
@@ -107,6 +107,10 @@ the user replaces placeholders with finished models.
 - The game asks for the mouse with `input.caught`, and the window hides and locks it only while it has the focus. **Window tests set
   `ENGINE_LEAVE_MOUSE=1`**, or they grab the user's mouse. Then the view follows `WM_MOUSEMOVE`.
 - `App::number` puts a slider on the settings page. Read it with `ctx.settings.number(name)`.
+- `times` in the style file lists looks by the hour, each a patch on the rest of the file. A game calls `ctx.style.set_hour(hour)`, and everything in
+  between is blended (`Section::blend`). In F1, "Clock" chooses which look the sliders change. Without `set_hour` nothing changes.
+- The plugin `Daytime` draws the sky (style section `sky`) and brings `LitAt`: from when to when a `Lamp` or `Glow` is on. The disc in the sky is
+  wherever `light.sun` is, so the moon is the same light with other colours. They change places while both are below the horizon.
 - `sun.open` in the style lights what lies beyond the light pool. Without it, everything out there is in the shade.
 - Ask for the next frame in `about_to_wait`, never while drawing: Windows can lose that request, and the picture freezes.
 - Files that a game writes go to `%APPDATA%\<title>`: `settings.ron`, saved games and the log. Live tests set their own `APPDATA`, so they
@@ -137,6 +141,9 @@ the user replaces placeholders with finished models.
 - `src/play.rs` plays the game with the mouse and keys, without a window: it finds a place from where a thing can be seen, walks there with W,
   turns the head and presses E. Extend it with every stage.
 - `view.rs` holds the player's hands: where they are for each thing (`Holds`), and how they move while they work (`gesture`).
+- `clock.rs` holds the day: `Morning` (the clock waits), `Open`, `Summary`, `Evening` (free time, until 24:00), and sleeping. Only the sign opens the
+  shop and only the bunk ends the day. The night grows plants for `night_growth` seconds in total, no matter when the player goes to bed.
+- `cargo test -p plant_shop pictures_of_every_hour -- --ignored` writes `target/hour_*.png`. Look at them after every change of the light.
 - `cargo test -p plant_shop pictures_through -- --ignored` writes what the keeper sees at many places to `target/eyes_*.png`. Look at them after
   every change of a model or a place.
 - Real saved games of older versions are in `src/play/old_saves`. Add one before changing what is saved.
@@ -152,7 +159,7 @@ the user replaces placeholders with finished models.
   `a_hundred_focus_changes_change_nothing` that leaving changes nothing.
 - **Everybody can be helped.** `farm.rs` counts what is ready (`Supply`) and takes away what those in the shop and those with a promise need. Only if
   something is left does a new customer come in, and they only wish for that. A new way to use up a finished plant must keep this true:
-  `play/farm.rs` checks it over 20 days for each case, and over 200 with `cargo test -p plant_shop many_days -- --ignored` (about a minute).
+  `play/farm.rs` checks it over 10 or 20 days for each case, and over 56 cosy and 200 classic ones with `cargo test -p plant_shop many_days -- --ignored` (3 minutes).
 - A pot must earn more than a bed, per plant and per minute. `a_pot_earns_more_than_a_bed` compares all plants.
 - A plant from the lift belongs to the roof until it is put down or sold: `Unsaved` in the hands, back in its bed in the saved game.
 - `lessons.rs` is the tutorial: it looks at the hands and says what comes next. `the_tutorial_leads_to_the_first_sale` only does what it says.

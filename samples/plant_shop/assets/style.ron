@@ -15,6 +15,21 @@
         pool: (strength: 0.75, glow: 0.0, edge: 0.1),
     ),
     fog: (color: "#c9b8a8", background: "#d9c4ae", density: 0.0055, falloff: 0.08),
+    sky: (
+        top: "#4f90c8",
+        horizon: "#cfe4ea",
+        curve: 2.5,
+        disc: "#fff3d0",
+        brightness: 1.6,
+        size: 4.0,
+        halo: 0.3,
+        stars: 0.0,
+        clouds: 0.42,
+        cloud: "#f7f7f2",
+        cloud_shadow: "#cfdce4",
+        cloud_size: 1.0,
+        cloud_speed: 0.008,
+    ),
     foliage: (shade: 0.55, sway: 0.1, through: 0.6, through_color: "#e6f07a"),
     wind: (direction: 70.0, strength: 0.2, speed: 1.2, gust_size: 6.0),
     grade: (exposure: 1.1, contrast: 1.04, saturation: 0.95, shadows: "#7d8186", highlights: "#848078", shoulder: 0.7),
@@ -43,4 +58,137 @@
         board: "#f7f0e2",
         board_opacity: 0.96,
     ),
+    // Only what is different at these hours. In between, everything changes gradually.
+    times: [
+        // Midnight. The moon stands high.
+        (
+            hour: 0.0,
+            light: (
+                ramp: [(at: 0.0, color: "#232c54"), (at: 0.2, color: "#232c54"), (at: 0.215, color: "#313d6b"), (at: 0.44, color: "#3b4877"), (at: 0.455, color: "#52659a"), (at: 0.7, color: "#6076ab"), (at: 0.72, color: "#93a9da"), (at: 1.0, color: "#a2b6e2")],
+                fill: 0.4,
+                sun: (azimuth: 8.0, elevation: 44.0, open: 0.35),
+                pool: (strength: 0.55),
+            ),
+            sky: (top: "#0f1736", horizon: "#33406e", disc: "#f4f0dc", brightness: 1.4, size: 3.4, halo: 0.12, stars: 1.0, clouds: 0.22, cloud: "#46547f", cloud_shadow: "#2b3762"),
+            fog: (color: "#2a3560", density: 0.008),
+            window: (sky: "#33406e", streaks: 0.03),
+        ),
+        // Early. The sun has just come up.
+        (
+            hour: 7.5,
+            light: (
+                ramp: [(at: 0.0, color: "#52607c"), (at: 0.2, color: "#52607c"), (at: 0.215, color: "#73809c"), (at: 0.44, color: "#8490a8"), (at: 0.455, color: "#d4b09c"), (at: 0.7, color: "#e2bfa2"), (at: 0.72, color: "#ffe6c6"), (at: 1.0, color: "#ffedd4")],
+                fill: 0.42,
+                sun: (azimuth: 74.0, elevation: 20.0),
+                pool: (strength: 0.72),
+            ),
+            sky: (top: "#7ca6cf", horizon: "#f8dcbc", disc: "#ffe9bd", brightness: 1.8, halo: 0.5, clouds: 0.4, cloud: "#fdeedd", cloud_shadow: "#dcc3c4"),
+            fog: (color: "#dcc4b4", density: 0.008),
+            window: (sky: "#f0e2d2"),
+        ),
+        // The day as it always was here.
+        (
+            hour: 10.5,
+            light: (
+                ramp: [(at: 0.0, color: "#4c6177"), (at: 0.2, color: "#4c6177"), (at: 0.215, color: "#6d849a"), (at: 0.44, color: "#7b90a5"), (at: 0.455, color: "#cdb39c"), (at: 0.7, color: "#dcc3a4"), (at: 0.72, color: "#fff2dc"), (at: 1.0, color: "#fff5e4")],
+                fill: 0.42,
+                sun: (azimuth: 36.0, elevation: 54.0),
+                pool: (strength: 0.75),
+            ),
+            sky: (top: "#4f90c8", horizon: "#cfe4ea"),
+            fog: (),
+            window: (),
+        ),
+        // Afternoon.
+        (
+            hour: 14.5,
+            light: (
+                ramp: [(at: 0.0, color: "#4c6177"), (at: 0.2, color: "#4c6177"), (at: 0.215, color: "#6d849a"), (at: 0.44, color: "#7b90a5"), (at: 0.455, color: "#cdb39c"), (at: 0.7, color: "#dcc3a4"), (at: 0.72, color: "#fff2dc"), (at: 1.0, color: "#fff5e4")],
+                fill: 0.42,
+                sun: (azimuth: -14.0, elevation: 52.0),
+                pool: (strength: 0.75),
+            ),
+            sky: (top: "#4f8cc4", horizon: "#d3e3e6"),
+            fog: (),
+            window: (),
+        ),
+        // The light gets warmer.
+        (
+            hour: 17.0,
+            light: (
+                ramp: [(at: 0.0, color: "#50607a"), (at: 0.2, color: "#50607a"), (at: 0.215, color: "#717f9a"), (at: 0.44, color: "#8089a2"), (at: 0.455, color: "#d0ae92"), (at: 0.7, color: "#dfbd9a"), (at: 0.72, color: "#ffecca"), (at: 1.0, color: "#fff0d6")],
+                fill: 0.42,
+                sun: (azimuth: -46.0, elevation: 30.0),
+                pool: (strength: 0.75),
+            ),
+            sky: (top: "#5f8fc2", horizon: "#f0dcc0", halo: 0.45, cloud: "#fdf0de", cloud_shadow: "#dbcccc"),
+            fog: (color: "#d2bba4"),
+            window: (sky: "#ece2d2"),
+        ),
+        // Golden. The sun is low, and the lamps are on.
+        (
+            hour: 18.6,
+            light: (
+                ramp: [(at: 0.0, color: "#565777"), (at: 0.2, color: "#565777"), (at: 0.215, color: "#79708e"), (at: 0.44, color: "#8a7a92"), (at: 0.455, color: "#cf9474"), (at: 0.7, color: "#e2a679"), (at: 0.72, color: "#ffdba6"), (at: 1.0, color: "#ffe3b8")],
+                fill: 0.4,
+                sun: (azimuth: -62.0, elevation: 13.0),
+                pool: (strength: 0.75),
+            ),
+            sky: (top: "#6c86ba", horizon: "#ffc78c", curve: 2.0, disc: "#ffd592", brightness: 2.2, size: 5.0, halo: 0.9, clouds: 0.42, cloud: "#ffdcb4", cloud_shadow: "#d99c8e"),
+            fog: (color: "#dcaa88", density: 0.008),
+            window: (sky: "#f4d2a8"),
+        ),
+        // The sun goes down.
+        (
+            hour: 19.6,
+            light: (
+                ramp: [(at: 0.0, color: "#3c426a"), (at: 0.2, color: "#3c426a"), (at: 0.215, color: "#56557f"), (at: 0.44, color: "#65608a"), (at: 0.455, color: "#99728a"), (at: 0.7, color: "#b07c86"), (at: 0.72, color: "#e9a78c"), (at: 1.0, color: "#f0b496")],
+                fill: 0.4,
+                sun: (azimuth: -71.0, elevation: 2.0, open: 0.4),
+                pool: (strength: 0.4),
+            ),
+            sky: (top: "#434f8c", horizon: "#f5946c", curve: 2.0, disc: "#ffab70", brightness: 2.4, size: 5.6, halo: 0.9, stars: 0.12, clouds: 0.42, cloud: "#f0a78c", cloud_shadow: "#8c6488"),
+            fog: (color: "#a87a86", density: 0.008),
+            window: (sky: "#d99a90"),
+        ),
+        // Nothing casts a shadow for a moment, so nobody sees how the light changes places.
+        (
+            hour: 20.4,
+            light: (
+                ramp: [(at: 0.0, color: "#2a3360"), (at: 0.2, color: "#2a3360"), (at: 0.215, color: "#3b4577"), (at: 0.44, color: "#474f82"), (at: 0.455, color: "#5c6492"), (at: 0.7, color: "#6a709c"), (at: 0.72, color: "#8f8fb8"), (at: 1.0, color: "#9c9ac0")],
+                fill: 0.42,
+                sun: (azimuth: -76.0, elevation: -7.0, open: 0.0),
+                pool: (strength: 0.0),
+            ),
+            sky: (top: "#262f62", horizon: "#a06c88", curve: 2.2, disc: "#ffab70", size: 5.6, halo: 0.4, stars: 0.5, clouds: 0.35, cloud: "#75638e", cloud_shadow: "#4c4a7c"),
+            fog: (color: "#5a4f7a", density: 0.008),
+            window: (sky: "#6a5f8c", streaks: 0.05),
+        ),
+        // From here on it is the moon.
+        (
+            hour: 20.42,
+            light: (
+                ramp: [(at: 0.0, color: "#2a3360"), (at: 0.2, color: "#2a3360"), (at: 0.215, color: "#3b4577"), (at: 0.44, color: "#474f82"), (at: 0.455, color: "#5c6492"), (at: 0.7, color: "#6a709c"), (at: 0.72, color: "#8f8fb8"), (at: 1.0, color: "#9c9ac0")],
+                fill: 0.42,
+                sun: (azimuth: 62.0, elevation: -7.0, open: 0.0),
+                pool: (strength: 0.0),
+            ),
+            sky: (top: "#262f62", horizon: "#a06c88", curve: 2.2, disc: "#f4f0dc", size: 3.4, halo: 0.0, stars: 0.5, clouds: 0.35, cloud: "#75638e", cloud_shadow: "#4c4a7c"),
+            fog: (color: "#5a4f7a", density: 0.008),
+            window: (sky: "#6a5f8c", streaks: 0.05),
+        ),
+        // Night.
+        (
+            hour: 21.6,
+            light: (
+                ramp: [(at: 0.0, color: "#232c54"), (at: 0.2, color: "#232c54"), (at: 0.215, color: "#313d6b"), (at: 0.44, color: "#3b4877"), (at: 0.455, color: "#52659a"), (at: 0.7, color: "#6076ab"), (at: 0.72, color: "#93a9da"), (at: 1.0, color: "#a2b6e2")],
+                fill: 0.4,
+                sun: (azimuth: 46.0, elevation: 24.0, open: 0.35),
+                pool: (strength: 0.55),
+            ),
+            sky: (top: "#121a3c", horizon: "#3d4a78", disc: "#f4f0dc", brightness: 1.4, size: 3.4, halo: 0.12, stars: 1.0, clouds: 0.22, cloud: "#4a5884", cloud_shadow: "#2e3a66"),
+            fog: (color: "#2e3a66", density: 0.008),
+            window: (sky: "#3a4774", streaks: 0.03),
+        ),
+    ],
 )

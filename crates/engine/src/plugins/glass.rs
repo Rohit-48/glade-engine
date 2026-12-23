@@ -14,7 +14,7 @@ use crate::{
         Uniform, View, vertex_layouts,
     },
     scene::{Placed, Scene},
-    style::{Panel, Section},
+    style::{Panel, Section, mix},
     transform::{Before, Blend, between},
 };
 
@@ -205,6 +205,15 @@ impl Section for WindowStyle {
         panel.slider("At the edges", &mut self.edges, 0.0..=1.0);
         panel.slider("Streaks", &mut self.streaks, 0.0..=1.0);
         panel.slider("Streak size", &mut self.streak_size, 0.02..=1.0);
+    }
+
+    fn blend(&self, next: &Self, t: f32) -> Self {
+        Self {
+            sky: self.sky.mix(next.sky, t),
+            edges: mix(self.edges, next.edges, t),
+            streaks: mix(self.streaks, next.streaks, t),
+            streak_size: mix(self.streak_size, next.streak_size, t),
+        }
     }
 }
 

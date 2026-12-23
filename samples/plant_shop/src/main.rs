@@ -3,6 +3,7 @@
 // The packaged game opens no console next to its window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod clock;
 mod customers;
 mod data;
 mod day;
@@ -28,6 +29,7 @@ use engine::{
     prelude::*,
 };
 
+use clock::{ClockHand, Sign, Wake};
 use customers::{Browse, Customer, Entrance, Inside, Line, Queue, Today};
 use data::{Adds, Data, Mode};
 use day::{Books, ForSale, Phase};
@@ -41,6 +43,7 @@ use view::View;
 const SCENE: &str = "shop";
 const HELP: &str = "Your shop is always saved.
 You can leave at any time.
+The clock waits until you open.
 
 WASD   walk
 Mouse   look around
@@ -58,6 +61,9 @@ const FRAMES: &str = "Frames per second";
 const AUTOMATIC: &str = "Automatic";
 const RESOLUTION: &str = "Resolution";
 const ON_TOP: &str = "Keep on top";
+const DAY_LENGTH: &str = "Length of a day";
+/// See `day_lengths` in `shop.ron`.
+const DAY_LENGTHS: [&str; 3] = ["Normal", "Calm", "Short"];
 
 /// Marks the shopkeeper.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -96,6 +102,12 @@ struct PlantShop {
     selected: usize,
     /// The one that was clicked in the last picture.
     clicked: Option<usize>,
+    /// How long a day takes, one of `DAY_LENGTHS`.
+    day_length: &'static str,
+    /// Seconds since the keeper has gone to sleep.
+    asleep: Option<f32>,
+    /// Seconds since the shop was loaded.
+    age: f32,
     /// A message and the seconds left to read it.
     notice: Option<(String, f32)>,
 }
@@ -124,6 +136,8 @@ impl PlantShop {
         if books.beds.is_empty() {
             books.beds = data.farm.beds.clone();
         }
+        books.add_clock(&data.rules);
+        ctx.style.set_hour(books.hour);
         // Whatever was in the hands when the game was saved is back in its place. Pots follow in `tidy`.
         for (usable, place, Start(start)) in world.query_mut::<(&Usable, &mut Transform, &Start)>()
         {
@@ -149,6 +163,9 @@ impl PlantShop {
             open: None,
             selected: 0,
             clicked: None,
+            day_length: DAY_LENGTHS[0],
+            asleep: None,
+            age: 0.0,
             notice: None,
             data,
             books,
@@ -167,6 +184,10 @@ impl PlantShop {
         }
     }
 
+    fn say_for(&mut self, notice: &str, seconds: f32) {
+        self.notice = Some((notice.to_owned(), seconds));
+    }
+
     fn step(&mut self, world: &mut World, ctx: &mut Context) {
         if ctx.asset_changed("data") {
             match Data::load(self.books.mode) {
@@ -182,14 +203,16 @@ impl PlantShop {
             pots::tidy(world);
         }
         self.choose(world, ctx);
-        match self.books.phase {
-            Phase::Open => self.run(world, ctx),
-            // The evening stands still.
-            _ => {
-                self.hovered = None;
-                ctx.input.take_click();
-            }
+        self.age += ctx.dt();
+        if self.books.phase.is_page() || self.asleep.is_some() {
+            self.hovered = None;
+            ctx.input.take_click();
+            self.sleep(world, ctx.dt());
+        } else {
+            self.run(world, ctx);
         }
+        ctx.style.set_hour(self.books.hour);
+        self.show_clock(world);
         people::step(world, ctx);
         if self.books.phase == Phase::Open {
             self.change_minds(world, &mut ctx.random);
@@ -205,7 +228,7 @@ impl PlantShop {
             }
         }
         // Whoever reads a list needs the mouse.
-        let is_reading = self.list(world).is_some();
+        let is_reading = self.list(world).is_some() || self.asleep.is_some();
         if let Ok(mut eyes) = world.get::<&mut Eyes>(self.keeper) {
             eyes.busy = is_reading;
         }
@@ -228,19 +251,29 @@ impl PlantShop {
         Today {
             day: self.books.day,
             is_open: self.is_open(),
-            is_closing: self.left() == 0.0,
             fame: self.books.stars / self.data.rules.goal,
             liked: self.books.liked.clone(),
             is_help_coming: self.is_lift_moving(),
         }
     }
 
-    /// One step of a day.
+    /// One step in which the keeper can move.
     fn run(&mut self, world: &mut World, ctx: &mut Context) {
         self.step_lessons(ctx);
         self.control(world, ctx);
         self.work(world, ctx);
-        self.run_farm(world, ctx);
+        self.run_lift(world, ctx);
+        match self.books.phase {
+            Phase::Open => self.run_shop(world, ctx),
+            Phase::Evening => self.grow_at_night(world, ctx.dt()),
+            _ => {}
+        }
+        self.run_clock(ctx.dt());
+    }
+
+    /// Customers, and everything that grows meanwhile.
+    fn run_shop(&mut self, world: &mut World, ctx: &mut Context) {
+        farm::grow(&mut self.books.beds, &self.data, ctx.dt());
         let today = self.today();
         let gone = self.line.step(world, ctx, &self.data, &self.paths, &today);
         self.open_door(world, ctx);
@@ -258,7 +291,7 @@ impl PlantShop {
         self.books.time += ctx.dt();
         let is_empty = world.query_mut::<&Customer>().into_iter().next().is_none();
         if !today.is_open && is_empty {
-            self.end_day(world, ctx);
+            self.end_day(ctx);
         }
     }
 
@@ -342,8 +375,8 @@ impl PlantShop {
             highlight.0 = false;
         }
         let advised = match self.books.phase {
-            Phase::Open => self.advice(world).and_then(|advice| advice.target),
-            _ => None,
+            phase if phase.is_page() => None,
+            _ => self.advice(world).and_then(|advice| advice.target),
         };
         for target in [self.hovered, advised].into_iter().flatten() {
             let mut all = vec![target];
@@ -434,9 +467,10 @@ impl Shop {
             self.save(ctx);
             self.enter(ctx, mode);
         }
-        let Some(shop) = &self.shop else {
+        let Some(shop) = &mut self.shop else {
             return;
         };
+        shop.day_length = ctx.settings.choice(DAY_LENGTH);
         ctx.screen.frame_limit = match ctx.settings.choice(FRAMES) {
             AUTOMATIC => Some(shop.data.rules.mode.frames),
             // "No limit" is no number.
@@ -465,11 +499,9 @@ impl Game for Shop {
             // be bought.
             let rules = &mut shop.data.rules;
             rules.most_customers = usize::MAX;
-            rules.customer_every = (0.4, 0.5);
+            rules.mode.customer_every = (0.4, 0.5);
             rules.looks_around = (0.0, 0.0);
             shop.books.door.next = 0.0;
-            // More people than on any cosy day, so the clock closes the shop.
-            shop.data.rules.mode.customers = None;
             shop.data.farm.slips = usize::MAX;
             shop.skip_lessons();
             for upgrade in shop.data.upgrades.clone() {
@@ -478,8 +510,19 @@ impl Game for Shop {
                 }
             }
         }
+        if ctx.flag("busy") {
+            shop.open_shop(ctx);
+        }
         if ctx.flag("evening") {
-            shop.end_day(world, ctx);
+            let closes = shop.data.rules.closes;
+            // Together with "busy" the shop is still open, with all lamps on.
+            match ctx.flag("busy") {
+                true => shop.books.hour = closes - 0.6,
+                false => {
+                    shop.books.hour = closes;
+                    shop.end_day(ctx);
+                }
+            }
         }
         self.shop = Some(shop);
         Ok(())
@@ -490,8 +533,8 @@ impl Game for Shop {
             return;
         };
         shop.step(world, ctx);
-        // The evening stands still, so there is only something to save when something was bought.
-        let is_due = shop.books.phase == Phase::Open && shop.unsaved >= shop.data.rules.save_every;
+        // Nothing changes while there is something to read.
+        let is_due = !shop.books.phase.is_page() && shop.unsaved >= shop.data.rules.save_every;
         if shop.changed || is_due {
             self.save(ctx);
         }
@@ -541,6 +584,7 @@ fn app() -> App {
         .plugins((
             Audio,
             Bloom,
+            Daytime,
             FirstPerson,
             Foliage,
             Glass,
@@ -567,19 +611,23 @@ fn app() -> App {
         .component::<Held>("held")
         .component::<BedPlace>("bed_place")
         .component::<Platform>("platform")
+        .component::<ClockHand>("clock_hand")
+        .component::<Sign>("sign")
+        .component::<Wake>("wake")
         .saves::<Transform>()
         .saves::<Books>()
         .saves::<Pot>()
         .saves::<Customer>()
         .saves::<Held>()
         .choice(MODE, &["Cosy", "Classic"])
+        .choice(DAY_LENGTH, &DAY_LENGTHS)
         .choice(FRAMES, &[AUTOMATIC, "30", "60", "No limit"])
         .choice(RESOLUTION, &["100 %", "75 %", "50 %"])
         .choice(ON_TOP, &["No", "Yes"])
         .rest_without_focus()
         // Eight customers and every upgrade, for measuring.
         .flag("busy")
-        // Starts after the first day.
+        // Starts when the first day is over, or with "busy" shortly before.
         .flag("evening")
         // Starts without the menu.
         .flag("play")

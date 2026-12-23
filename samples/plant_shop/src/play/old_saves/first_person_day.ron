@@ -1,0 +1,43 @@
+(
+    version: 0,
+    scene: "shop",
+    objects: {
+        "door_panel": {
+            "transform": (position: (2.7449985,0.0,-2.4522555)),
+        },
+        "door_panel.001": {
+            "transform": (position: (3.3550012,0.0,-2.4522555)),
+        },
+        "grow_pot.003": {
+            "pot": (growth: 1.0, plant: Some("star_cactus"), soil: true, water: 0.024906073, wilt: 0.20100078),
+        },
+        "keeper": {
+            "books": (beds: [(plant:"moon_fern",growth:0.0,ready:["moon_fern","moon_fern","moon_fern"]),(plant:"star_cactus",growth:0.59694993,ready:["star_cactus","star_cactus"])], day: 2, door: (next:0.8496461,came:3,back:0.0), learnt: [Fill,Sow,Water,Sell,Goodbye], ledger: (sold:0,income:0,tips:0,express:0,rent:0,lost:0,broken:0,stars_before:1.48), liked: ["comet_lily","star_cactus"], mode: Cosy, money: 16, owned: ["sunny_stand_a"], seeds: {"moon_fern":3}, stars: 1.48, time: 70.05048),
+            "transform": (rotation: (0.0,-0.05771361,0.0,0.99833316)),
+        },
+    },
+    added: [
+        (prefab: "grow_pot", place: (position:(-2.49,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("star_cactus"), soil: true, water: 0.05869831),
+        }),
+        (prefab: "grow_pot", place: (position:(-2.07,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 0.8110359, plant: Some("star_cactus"), soil: true, water: 0.15352511),
+        }),
+        (prefab: "grow_pot", place: (position:(-1.65,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 0.9250274, plant: Some("moon_fern"), soil: true, water: 0.13962658, wilt: 0.14499983),
+        }),
+        (prefab: "grow_pot", place: (position:(-0.81,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (soil: true),
+        }),
+        (prefab: "customer_c", place: (position:(0.55,0.0,0.72),rotation:(0.0,0.9996316,0.0,0.027143873),scale:(1.06,1.06,1.06)), components: {
+            "customer": (doing: Queuing(0), kind: "Traveller", longest: 122.57054, look: "customer_c", patience: 122.57054, pays: 1.06022, refused: None, says: None, slip: None, want: Hint((text:"Something colourful",traits:["colourful"]))),
+        }),
+        (prefab: "customer_a_green", place: (position:(1.25,0.0,0.82),rotation:(0.0,-0.75545406,0.0,0.6552017),scale:(1.0,1.0,1.0)), components: {
+            "customer": (doing: Queuing(1), kind: "Neighbour", longest: 95.58339, look: "customer_a_green", patience: 95.58339, pays: 1.3904408, refused: None, says: None, slip: None, want: Hint((text:"Something small that likes shade",traits:["small","shade"]))),
+        }),
+        (prefab: "customer_c", place: (position:(1.95,0.0,0.72),rotation:(0.0,-0.6552016,0.0,0.75545406),scale:(1.06,1.06,1.06)), components: {
+            "customer": (doing: Queuing(2), kind: "Traveller", longest: 119.48755, look: "customer_c", patience: 119.48755, pays: 0.9662319, refused: None, says: None, slip: None, want: Hint((text:"Something I can forget to water",traits:["dry"]))),
+        }),
+    ],
+    removed: ["grow_pot.004","grow_pot.002","grow_pot.001","grow_pot"],
+)

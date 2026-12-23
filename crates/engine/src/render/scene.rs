@@ -18,7 +18,7 @@ use crate::{
         texture::{Image, Mask},
     },
     family::in_view,
-    plugins::{Glow, Highlight},
+    plugins::{Glow, Highlight, LitAt},
     scene::{Hidden, Lighting, OnlyShadow, Scene, Shown, Tint},
     transform::{Before, Start, Transform, between},
 };
@@ -115,6 +115,7 @@ impl GpuScene {
         type Look<'a> = (
             Option<&'a Glow>,
             Option<&'a Before<Glow>>,
+            Option<&'a LitAt>,
             Option<&'a Tint>,
             Option<&'a Highlight>,
         );
@@ -155,10 +156,11 @@ impl GpuScene {
                 matrix = to_picture * matrix;
             }
             let mut instance = Instance::new(matrix);
-            let (glow, glow_before, tint, highlight) = look;
+            let (glow, glow_before, lit, tint, highlight) = look;
             if let Some(glow) = glow {
                 instance.glow = between(glow_before, glow, view.alpha).strength;
             }
+            instance.glow *= lit.map_or(1.0, LitAt::glow);
             if let Some(tint) = tint {
                 instance.tint = tint.0.0;
             }

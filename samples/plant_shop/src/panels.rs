@@ -1,5 +1,5 @@
-//! Lists to choose from: seeds, prices, and everything in the evening. They work with the mouse, the
-//! number keys, and the arrow keys with Enter. E, Q and Escape close them during the day.
+//! Lists to choose from: seeds, prices, orders, and what the day has brought. They work with the mouse, the
+//! number keys, and the arrow keys with Enter. E, Q and Escape close them, apart from the last one.
 
 use engine::egui::Align2;
 use engine::prelude::*;
@@ -12,7 +12,7 @@ use crate::{
     pots,
 };
 
-/// A list that is open during the day.
+/// A list that the player has opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Open {
     Seeds,
@@ -23,6 +23,11 @@ pub enum Open {
     Beds,
     /// What grows in one of them.
     Bed(usize),
+    /// Seeds and things for the shop, while it is closed.
+    Shop,
+    /// Whether to close early.
+    Sign,
+    Sleep,
 }
 
 /// What an entry of a list does.
@@ -44,8 +49,12 @@ pub enum Pick {
     Close,
     BuySeed(String),
     BuyUpgrade(String),
-    GoShopping,
-    NextDay,
+    /// Back from the beds.
+    Shop,
+    CloseShop,
+    /// The day is over, and now the evening is free.
+    FreeTime,
+    Sleep,
     KeepPlaying,
     StartAgain,
 }
@@ -117,32 +126,80 @@ impl PlantShop {
 
     /// The list that is open now.
     pub fn list(&self, world: &World) -> Option<List> {
-        match (self.books.phase, self.open) {
-            (Phase::Open, None) => None,
-            (Phase::Open, Some(Open::Seeds)) => Some(self.seed_list(world)),
-            (Phase::Open, Some(Open::Price)) => self.price_list(world),
-            (Phase::Open, Some(Open::Talk)) => self.talk(world),
-            (Phase::Open, Some(Open::Roof)) => Some(self.roof_list()),
-            (Phase::Open | Phase::Shopping, Some(Open::Beds)) => Some(self.bed_list()),
-            (Phase::Open | Phase::Shopping, Some(Open::Bed(index))) => Some(self.bed_plants(index)),
-            (Phase::Summary, _) => Some(self.summary()),
-            (Phase::Shopping, _) => Some(self.evening_shop(world)),
-            (Phase::Won, _) => Some(List {
-                title: format!("{} stars!", self.data.rules.goal),
-                lines: vec![
-                    line("Everybody on the station knows your shop.", "", Tone::Good),
-                    line("Days that it took", self.books.day, Tone::Normal),
-                ],
-                entries: vec![entry("Keep playing", Pick::KeepPlaying)],
-            }),
-            (Phase::Lost, _) => {
-                let mut list = self.summary();
-                list.title = "Bankrupt".into();
-                let missing = line("Missing for the rent", -self.books.money, Tone::Bad);
-                list.lines.push(missing);
-                list.entries = vec![entry("Start again", Pick::StartAgain)];
-                Some(list)
-            }
+        match self.books.phase {
+            Phase::Summary => return Some(self.summary()),
+            Phase::Won => return Some(self.won()),
+            Phase::Lost => return Some(self.bankrupt()),
+            Phase::Morning | Phase::Open | Phase::Evening => {}
+        }
+        match self.open? {
+            Open::Seeds => Some(self.seed_list(world)),
+            Open::Price => self.price_list(world),
+            Open::Talk => self.talk(world),
+            Open::Roof => Some(self.roof_list()),
+            Open::Beds => Some(self.bed_list()),
+            Open::Bed(index) => Some(self.bed_plants(index)),
+            Open::Shop => Some(self.orders(world)),
+            Open::Sign => Some(self.close_early()),
+            Open::Sleep => Some(self.bedtime(world)),
+        }
+    }
+
+    fn won(&self) -> List {
+        List {
+            title: format!("{} stars!", self.data.rules.goal),
+            lines: vec![
+                line("Everybody on the station knows your shop.", "", Tone::Good),
+                line("Days that it took", self.books.day, Tone::Normal),
+            ],
+            entries: vec![entry("Keep playing", Pick::KeepPlaying)],
+        }
+    }
+
+    fn bankrupt(&self) -> List {
+        let mut list = self.summary();
+        list.title = "Bankrupt".into();
+        let missing = line("Missing for the rent", -self.books.money, Tone::Bad);
+        list.lines.push(missing);
+        list.entries = vec![entry("Start again", Pick::StartAgain)];
+        list
+    }
+
+    fn close_early(&self) -> List {
+        List {
+            title: "Close for today?".into(),
+            lines: vec![line(
+                "Whoever is in the queue still gets their plant.",
+                "",
+                Tone::Normal,
+            )],
+            entries: vec![
+                entry("Not yet", Pick::Close),
+                entry("Close for today", Pick::CloseShop),
+            ],
+        }
+    }
+
+    fn bedtime(&self, world: &World) -> List {
+        let mut lines = Vec::new();
+        if self.data.rules.mode.night_growth > 0.0 {
+            lines.push(match self.thirsty(world) {
+                0 => line("Your plants grow while you sleep.", "", Tone::Good),
+                1 => line("One plant is too dry to grow tonight.", "", Tone::Bad),
+                dry => line(
+                    &format!("{dry} plants are too dry to grow tonight."),
+                    "",
+                    Tone::Bad,
+                ),
+            });
+        }
+        List {
+            title: "Sleep until the morning?".into(),
+            lines,
+            entries: vec![
+                entry("Good night", Pick::Sleep),
+                entry("Not yet", Pick::Close),
+            ],
         }
     }
 
@@ -228,7 +285,7 @@ impl PlantShop {
                 pick: Pick::BuyBed,
             });
         }
-        entries.push(entry("Back", Pick::Close));
+        entries.push(entry("Back", Pick::Shop));
         List {
             title: "Beds on the roof".into(),
             lines: vec![line("They need no seeds and no water.", "", Tone::Good)],
@@ -381,13 +438,16 @@ impl PlantShop {
         List {
             title: format!("Day {} is over", self.books.day),
             lines,
-            entries: vec![entry("Go shopping", Pick::GoShopping)],
+            entries: vec![entry("Enjoy the evening", Pick::FreeTime)],
         }
     }
 
-    fn evening_shop(&self, world: &World) -> List {
+    /// What can be ordered while the shop is closed. In the evening it is for the next day.
+    fn orders(&self, world: &World) -> List {
         let mut entries = Vec::new();
-        for plant in self.data.plants_on(self.books.day + 1) {
+        let is_evening = self.books.phase == Phase::Evening;
+        let day = self.books.day + u32::from(is_evening);
+        for plant in self.data.plants_on(day) {
             let left = self.books.seeds.get(&plant.id).copied().unwrap_or(0);
             let have = match left {
                 0 => String::new(),
@@ -426,22 +486,27 @@ impl PlantShop {
             enabled: true,
             pick: Pick::Beds,
         });
-        entries.push(entry(
-            format!("Open the shop for day {}", self.books.day + 1),
-            Pick::NextDay,
-        ));
-        let rent = self.data.rules.rent_on(self.books.day + 1);
+        entries.push(entry("That is all", Pick::Close));
+        let rent = self.data.rules.rent_on(day);
         let mut lines = vec![line("Your money", self.books.money, Tone::Normal)];
         if rent > 0 {
-            lines.push(line("Rent tomorrow", rent, Tone::Normal));
+            let when = if is_evening {
+                "Rent tomorrow"
+            } else {
+                "Rent tonight"
+            };
+            lines.push(line(when, rent, Tone::Normal));
         }
-        lines.extend(self.liked_line("People will like", &self.books.liked_tomorrow));
+        lines.extend(match is_evening {
+            true => self.liked_line("People will like", &self.books.liked_tomorrow),
+            false => self.liked_line("People like today", &self.books.liked),
+        });
         if self.books.day == 1 {
             let words = "Seeds are cheaper now than during the day.";
             lines.push(line(words, "", Tone::Good));
         }
         List {
-            title: "Evening shop".into(),
+            title: "Order for the shop".into(),
             lines,
             entries,
         }
@@ -511,8 +576,18 @@ impl PlantShop {
             Pick::Close => self.close(),
             Pick::BuySeed(id) => self.buy_seed(ctx, id),
             Pick::BuyUpgrade(id) => self.buy_upgrade(world, ctx, id),
-            Pick::GoShopping => self.enter(Phase::Shopping),
-            Pick::NextDay => self.next_day(world),
+            Pick::Shop => self.open(Open::Shop),
+            Pick::CloseShop => self.close_shop(ctx),
+            Pick::FreeTime => {
+                self.enter(Phase::Evening);
+                if self.lesson().is_none() {
+                    self.say_for(
+                        "The evening is yours. The bunk in the corner ends the day.",
+                        8.0,
+                    );
+                }
+            }
+            Pick::Sleep => self.go_to_sleep(world, ctx),
             Pick::KeepPlaying => self.enter(Phase::Summary),
             Pick::StartAgain => ctx.load_scene(crate::SCENE),
         }
@@ -522,7 +597,7 @@ impl PlantShop {
         let Some(list) = self.list(world) else {
             return;
         };
-        // During the day the counter and the queue stay visible.
+        // While somebody waits, the counter and the queue stay visible.
         let place = match self.books.phase {
             Phase::Open => (Align2::RIGHT_CENTER, [-30.0, 40.0]),
             _ => (Align2::CENTER_CENTER, [0.0, 0.0]),

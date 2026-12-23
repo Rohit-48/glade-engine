@@ -196,6 +196,21 @@ fn panel(ui: &mut egui::Ui, style: &mut Style, times: Option<&Times>) -> bool {
         });
         ui.separator();
     }
+    let hours = style.hours();
+    if !hours.is_empty() {
+        let mut chosen = style.chosen();
+        ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(260.0);
+            ui.selectable_value(&mut chosen, None, "Clock");
+            for (index, hour) in hours.into_iter().enumerate() {
+                let minutes = hour.fract() * 60.0;
+                let name = format!("{}:{minutes:02.0}", hour.floor());
+                ui.selectable_value(&mut chosen, Some(index), name);
+            }
+        });
+        style.choose(chosen);
+        ui.separator();
+    }
     egui::ScrollArea::vertical().show(ui, |ui| style.sliders(&mut Panel { ui }));
     save.inner
 }
@@ -211,6 +226,10 @@ impl Panel<'_> {
             // Tests open every section, because a closed one builds none of its sliders.
             .open(cfg!(test).then_some(true))
             .show(self.ui, |ui| contents(&mut Panel { ui }));
+    }
+
+    pub(crate) fn note(&mut self, words: &str) {
+        self.ui.weak(words);
     }
 
     pub fn slider(&mut self, label: &str, value: &mut f32, range: RangeInclusive<f32>) {

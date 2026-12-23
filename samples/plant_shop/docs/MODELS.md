@@ -58,6 +58,14 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `plant_stand` | 1.52 x 0.46 x 0.38 | Bought in the evening. Four pots stand on it at 0.45. Materials `stand_top` and `stand_side` get other colours in the shade |
 | `grow_lamp` | 2.31 x 1.24 x 0.11 | Bought. A bar of light on two posts, origin on the workbench. The bar must be above the player's eyes, so at least 1.1 high. Material `glow.lamp` |
 | `sprinkler` | 0.26 x 0.38 x 0.25 | Bought. Stands between pots |
+| `sign` | 0.46 x 0.40 x 0.03 | Turns around its origin, which is where it hangs. The closed side faces -Y, the open one +Y |
+| `sign_bracket` | 0.07 x 0.16 x 0.37 | Origin at the wall. The sign hangs 0.27 in front of it |
+| `wall_clock` | 0.50 x 0.50 x 0.17 | Origin in the middle of the face |
+| `clock_hour`, `clock_minute` | 0.14 and 0.21 long | Same origin as the clock, both point to 12. The game turns them |
+| `light_string` | 8.7 x 0.45 x 0.07 | Hangs along the shop, origin on the floor. Material `glow.warm`, on from 17:36 |
+| `hanging_lamp` | 0.40 x 0.37 x 0.40 | Origin at the top, where it hangs on the string. Material `glow.warm` |
+| `bunk` | 0.86 x 0.71 x 1.79 | Pillow at -Y. Only until there is a house |
+| `bed_lamp` | 0.20 x 0.29 x 0.18 | Stands on the end of the bunk |
 
 ## Pots
 
@@ -131,7 +139,7 @@ Clips, 24 frames a second. All stay on the spot, the game moves the person:
 - `layout.glb` holds only empties. Each is named after its prefab, plus a number: `pot_small.012`. Move them in Blender to
   change the shop. `entrance`, `inside`, `browse` and `queue` are places without a model: where customers
   appear, enter, look around and wait. `sunny_stand_a`, `sunny_stand_b`, `shady_shelf`, their `..._spot`, `grow_lamp`, `sprinkler_bench` and
-  `sprinkler_window` are places where something appears once it is bought. `farm_bed` to `farm_bed.005` are the beds in the order in which they are bought.
+  `sprinkler_window` are places where something appears once it is bought. `wake` is where the player gets up. `farm_bed` to `farm_bed.005` are the beds in the order in which they are bought.
 - `leaf_mask.png`, 4096 x 4096: white lets the sun through, black is a leaf shadow.
 
 ## Sounds

@@ -113,6 +113,21 @@ class Model:
             v.co = Vector((v.co.x * size[0], v.co.y * size[1], v.co.z * size[2]))
         self.add_bmesh(bm, mat, at, turn)
 
+    def text(self, words, at, height, mat, turn=0, depth=0.004):
+        """Raised letters that face -Y, or another way with `turn`. `at` is the middle of their back."""
+        curve = bpy.data.curves.new("text", "FONT")
+        curve.body, curve.size, curve.extrude = words, height / 0.7, depth / 2
+        # A little bolder than the font is.
+        curve.offset = height * 0.02
+        curve.align_x, curve.align_y, curve.resolution_u = "CENTER", "CENTER", 3
+        obj = bpy.data.objects.new("text", curve)
+        bpy.context.collection.objects.link(obj)
+        mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+        move = (Matrix.Translation(at) @ Matrix.Rotation(math.radians(turn), 4, "Z")
+                @ Matrix.Translation((0, -depth / 2, 0)) @ Matrix.Rotation(math.radians(90), 4, "X"))
+        self.add([move @ v.co for v in mesh.vertices], [list(f.vertices) for f in mesh.polygons], mat)
+        bpy.data.objects.remove(obj)
+
     def tube(self, path, radii, mat, segments=8, paint=None):
         """A pipe along a list of points, closed at both ends."""
         path = [Vector(p) for p in path]

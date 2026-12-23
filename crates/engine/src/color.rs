@@ -21,6 +21,14 @@ impl Color {
         Some(Self::hex(u32::from_str_radix(digits, 16).ok()?))
     }
 
+    /// From this colour (0) to another one (1), in linear light, as if two lamps were dimmed against each
+    /// other.
+    pub fn mix(self, next: Self, t: f32) -> Self {
+        Self(std::array::from_fn(|i| {
+            self.0[i] + (next.0[i] - self.0[i]) * t
+        }))
+    }
+
     pub fn to_srgb8(self) -> [u8; 3] {
         self.0.map(linear_to_srgb8)
     }

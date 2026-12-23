@@ -780,3 +780,26 @@ What makes the look, most important first:
     a box do the triangles count. It stops when the next box is further away than the best hit. That made it about 15 times faster.
   - A rotation can be written in two ways, `q` and `-q`. A saved game changed by being loaded, until people who don't turn kept their numbers.
   - Screenshots: `docs/shots/shop_l1_shop.png`, `docs/shots/shop_l1_sale.png`.
+- 23 Dec 2026: **Plant shop, stage 2 of the places: day and night, done.**
+  - A clock, a sign that opens and closes the shop, free evenings, and a bunk that leads to the next morning. The sky, the sun and all colours change with the hour.
+  - Checked: fmt, clippy, 200 tests, no wgpu errors. A script played 112 cosy and 400 classic days, each from the sign to the bunk. Everybody was
+    helped within 7.8 s (limit 20 s) and no day got stuck. Three real saved games of older versions load and go on.
+  - The template's picture is identical, and the glade differs in as few pixels as after stage 1.
+  - The frame rate in a window is still open: the computer was locked, and then Windows draws only 3 pictures per second. One picture takes the
+    graphics card 3.7 ms at the most, and 16.6 ms would be enough for 60 per second.
+  - Times at 1080p, release build. "Dusk" is the shop with every upgrade, 8 customers and all lamps on:
+
+    | Game | Shadow | Shapes | Opaque | Sky | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest | Save |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop, morning | 0.29 | 0.42 | 1.62 | 0.03 | 0.16 | | 0.45 | 0.16 | | 0.19 | 0.12 | 3.51 ms | 0.04 ms | 0.19 ms | 0.98 ms |
+    | plant shop, dusk | 0.19 | 0.42 | 1.84 | 0.04 | 0.18 | | 0.46 | 0.17 | | 0.19 | 0.12 | 3.67 ms | 0.07 ms | 0.23 ms | 1.94 ms |
+    | glade | 0.23 | | 0.54 | | 0.90 | 0.85 | | 0.33 | 1.15 | 0.20 | 0.12 | 4.36 ms | 0.08 ms | 0.32 ms | 0.39 ms |
+    | template | 0.03 | | 0.38 | | | | | | 1.04 | 0.17 | 0.11 | 1.76 ms | under 0.01 ms | 0.01 ms | 0.02 ms |
+
+  - Blending two looks: `t = (now - earlier) / (later - earlier)`, and each number becomes `a + (b - a) t`. After the last look of the day comes the first one
+    again, so 24 hours are added to it. Angles go the short way round.
+  - The sky's colour depends on how high you look: `1 - (1 - height)^curve`. With a large curve it changes quickly at the horizon and hardly above.
+  - Stars: a cube around the viewer has a grid on each side. A formula makes a number that looks random out of each cell, and only cells above 0.72 get a star.
+  - Clouds are drawn on a flat ceiling far up: `direction.xz / direction.y` is the point where you look through it. That is why they get smaller and closer
+    together towards the horizon.
+  - Screenshots: `docs/shots/shop_l2_golden.png`, `docs/shots/shop_l2_night.png`.

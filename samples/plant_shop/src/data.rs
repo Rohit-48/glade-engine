@@ -138,7 +138,10 @@ pub struct Reputation {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModeRules {
-    pub customers: Option<u32>,
+    pub hour_seconds: f32,
+    pub day_lengths: BTreeMap<String, f32>,
+    pub night_growth: f32,
+    pub customer_every: (f32, f32),
     pub customers_leave: bool,
     pub any_order: bool,
     pub stars_fall: bool,
@@ -161,7 +164,9 @@ pub struct Rules {
     #[serde(skip)]
     pub mode: ModeRules,
     pub save_every: f32,
-    pub day_seconds: f32,
+    pub wakes: f32,
+    pub opens: f32,
+    pub closes: f32,
     pub start_money: i32,
     pub start_seeds: BTreeMap<String, u32>,
     pub start_reputation: f32,
@@ -180,7 +185,6 @@ pub struct Rules {
     pub first_customer: f32,
     pub first_wish: String,
     pub first_patience: f32,
-    pub customer_every: (f32, f32),
     pub rush: f32,
     pub looks_around: (f32, f32),
     pub most_customers: usize,

@@ -79,6 +79,23 @@ impl Pot {
     }
 }
 
+impl Pot {
+    fn sprinkle(
+        &mut self,
+        plant: &Plant,
+        rules: &Rules,
+        sprinklers: &[(Vec3, f32)],
+        here: Vec3,
+        dt: f32,
+    ) {
+        let middle = (plant.comfort.0 + plant.comfort.1) / 2.0;
+        let near = |(place, reach): &(Vec3, f32)| apart(*place, here) < *reach;
+        if self.water < middle && sprinklers.iter().any(near) {
+            self.water = (self.water + rules.sprinkler * dt).min(middle);
+        }
+    }
+}
+
 /// A place where a pot can stand.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -112,24 +129,49 @@ pub struct Contents {
 
 pub fn grow(world: &mut World, data: &Data, dt: f32) {
     let lights = lights(world);
-    let mut sprinklers = Vec::new();
-    for (sprinkler, place) in world.query_mut::<(&Sprinkler, &Transform)>() {
-        sprinklers.push((place.position, sprinkler.reach));
-    }
+    let sprinklers = sprinklers(world);
     for (pot, place, carried) in world.query_mut::<(&mut Pot, &Transform, Option<&ChildOf>)>() {
-        let here = place.position;
-        let light = lights
-            .iter()
-            .find(|(spot, _)| spot.distance(here) < ON_SPOT);
-        pot.light = light.map_or(Light::Half, |(_, light)| *light);
+        pot.light = light_at(&lights, place.position);
         let Some(plant) = pot.plant.as_deref().and_then(|id| data.plant(id)) else {
             continue;
         };
         pot.grow(plant, &data.rules, dt);
-        let middle = (plant.comfort.0 + plant.comfort.1) / 2.0;
-        let near = |(place, reach): &(Vec3, f32)| apart(*place, here) < *reach;
-        if carried.is_none() && pot.water < middle && sprinklers.iter().any(near) {
-            pot.water = (pot.water + data.rules.sprinkler * dt).min(middle);
+        if carried.is_none() {
+            pot.sprinkle(plant, &data.rules, &sprinklers, place.position, dt);
+        }
+    }
+}
+
+/// Where they are, and how far they reach.
+fn sprinklers(world: &mut World) -> Vec<(Vec3, f32)> {
+    let all = world.query_mut::<(&Sprinkler, &Transform)>().into_iter();
+    all.map(|(sprinkler, place)| (place.position, sprinkler.reach))
+        .collect()
+}
+
+fn light_at(lights: &[(Vec3, Light)], here: Vec3) -> Light {
+    let light = lights
+        .iter()
+        .find(|(spot, _)| spot.distance(here) < ON_SPOT);
+    light.map_or(Light::Half, |(_, light)| *light)
+}
+
+/// Lets everything grow while the shop is closed. Water isn't used up, but a plant that was left dry sleeps
+/// as well.
+pub fn rest(world: &mut World, data: &Data, dt: f32) {
+    let sprinklers = sprinklers(world);
+    let lights = lights(world);
+    for (pot, place, carried) in world.query_mut::<(&mut Pot, &Transform, Option<&ChildOf>)>() {
+        pot.light = light_at(&lights, place.position);
+        if let Some(plant) = pot.plant.as_deref().and_then(|id| data.plant(id)) {
+            if carried.is_none() {
+                pot.sprinkle(plant, &data.rules, &sprinklers, place.position, dt);
+            }
+            let water = pot.water;
+            if water >= plant.comfort.0 {
+                pot.grow(plant, &data.rules, dt);
+                pot.water = water;
+            }
         }
     }
 }

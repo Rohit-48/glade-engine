@@ -293,7 +293,7 @@ impl PlantShop {
             .line
             .come_in(world, ctx, &self.data, &today, &supply, is_first)
         {
-            let (least, longest) = self.data.rules.customer_every;
+            let (least, longest) = self.data.rules.mode.customer_every;
             let rush = 1.0 + (self.data.rules.rush - 1.0) * today.fame;
             self.books.door.next = ctx.random.range(least..longest) * rush;
             self.books.door.came += 1;
@@ -509,9 +509,8 @@ impl PlantShop {
         play_at_lift(world, ctx, "door");
     }
 
-    /// One step of the beds and the lift.
-    pub fn run_farm(&mut self, world: &World, ctx: &mut Context) {
-        grow(&mut self.books.beds, &self.data, ctx.dt());
+    /// One step of the lift.
+    pub fn run_lift(&mut self, world: &World, ctx: &mut Context) {
         if let Some(lift) = &mut self.books.lift
             && lift.left > 0.0
         {

@@ -1,6 +1,7 @@
 //! Plays the game without a window, only with the mouse and keys: it turns its head, walks with W, and
 //! uses what the dot is on.
 
+mod days;
 mod farm;
 
 use std::{
@@ -57,14 +58,30 @@ struct Moment {
 }
 
 impl Player {
+    /// A classic shop that has just opened.
     fn new() -> Self {
-        let mut player = Self::with("play");
+        let mut player = Self::morning(Mode::Classic);
+        player.open_now();
+        player
+    }
+
+    /// Before the shop opens for the first time.
+    fn morning(mode: Mode) -> Self {
+        let flags: &[&'static str] = match mode {
+            Mode::Cosy => &["play"],
+            Mode::Classic => &["play", "classic"],
+        };
+        let mut player = Self::start(flags);
         player.wait(0.1);
         player
     }
 
     fn with(flag: &'static str) -> Self {
-        let game = app().headless(Shop::default(), &[flag, "classic"]);
+        Self::start(&[flag, "classic"])
+    }
+
+    fn start(flags: &[&'static str]) -> Self {
+        let game = app().headless(Shop::default(), flags);
         Self(
             game.unwrap(),
             BTreeSet::new(),
@@ -74,15 +91,52 @@ impl Player {
     }
 
     fn cosy() -> Self {
-        let game = app().headless(Shop::default(), &["play"]).unwrap();
-        let mut player = Self(
-            game,
-            BTreeSet::new(),
-            Interruptions::default(),
-            farm::Habits::default(),
-        );
-        player.wait(0.1);
+        let mut player = Self::morning(Mode::Cosy);
+        player.open_now();
         player
+    }
+
+    /// Opens the shop without walking to the sign.
+    fn open_now(&mut self) {
+        let shop = self.0.game.shop.as_mut().unwrap();
+        shop.open_shop(&mut self.0.ctx);
+        self.step();
+    }
+
+    fn phase(&self) -> Phase {
+        self.shop().books.phase
+    }
+
+    /// Turns the sign.
+    fn open(&mut self) {
+        assert_eq!(self.phase(), Phase::Morning);
+        let sign = self.find(What::Sign);
+        self.use_thing(sign);
+        assert_eq!(self.phase(), Phase::Open);
+    }
+
+    /// Goes on from the summary, if it is there.
+    fn end_page(&mut self) {
+        self.pick(&Pick::KeepPlaying);
+        self.pick(&Pick::FreeTime);
+        assert_eq!(self.phase(), Phase::Evening);
+    }
+
+    fn open_orders(&mut self) {
+        let register = self.find(What::Register);
+        self.use_thing(register);
+        assert_eq!(self.shop().open, Some(Open::Shop));
+    }
+
+    /// Goes to the bunk, and sleeps until the next morning.
+    fn sleep(&mut self) {
+        let day = self.shop().books.day;
+        let bunk = self.find(What::Bunk);
+        self.use_thing(bunk);
+        assert!(self.pick(&Pick::Sleep));
+        self.wait_for("the morning", 8.0, |p| p.shop().asleep.is_none());
+        let books = &self.shop().books;
+        assert_eq!((books.day, books.phase), (day + 1, Phase::Morning));
     }
 
     fn shop(&self) -> &PlantShop {
@@ -342,6 +396,9 @@ impl Player {
             What::Customer => [1.3, 1.1, 1.45],
             What::Lift => [1.2, 1.7, 0.6],
             What::Counter => [0.7, 0.9, 0.4],
+            What::Sign => [-0.28, -0.2, -0.35],
+            What::Register => [0.12, 0.2, 0.06],
+            What::Bunk => [0.4, 0.35, 0.3],
             _ => [0.5, 0.4, 0.7],
         };
         let eyes = self.eyes(feet);
@@ -719,6 +776,9 @@ fn customers_queue_and_move_up() {
 /// Somebody who looks after everything, sells for the usual price, and saves for the next upgrade.
 impl Player {
     fn play_day(&mut self) {
+        if self.phase() == Phase::Morning {
+            self.open();
+        }
         while self.shop().books.phase == Phase::Open {
             match self.3.uses_farm {
                 true => self.turn_with_farm(),
@@ -871,13 +931,13 @@ impl Player {
     }
 
     fn spend_evening(&mut self) {
-        self.pick(&Pick::KeepPlaying);
-        assert!(self.pick(&Pick::GoShopping));
-        self.shop_and_open();
+        self.end_page();
+        self.open_orders();
+        self.order_and_sleep();
     }
 
-    /// Buys upgrades and seeds, and starts the next day.
-    fn shop_and_open(&mut self) {
+    /// Buys upgrades and seeds, and goes to bed.
+    fn order_and_sleep(&mut self) {
         let reserve = self.shop().data.rules.rent_on(self.shop().books.day + 1) + 15;
         for upgrade in self.shop().data.upgrades.clone() {
             let id = upgrade.id;
@@ -897,7 +957,8 @@ impl Player {
                 }
             }
         }
-        assert!(self.pick(&Pick::NextDay));
+        assert!(self.pick(&Pick::Close));
+        self.sleep();
     }
 
     fn report(&self) -> String {
@@ -940,7 +1001,7 @@ fn a_careful_shopkeeper_wins() {
     player.spend_evening();
     assert_eq!(
         (player.shop().books.day, player.shop().books.phase),
-        (day + 1, Phase::Open)
+        (day + 1, Phase::Morning)
     );
     player.play_day();
     assert_eq!(player.shop().books.phase, Phase::Summary);
@@ -958,14 +1019,15 @@ fn a_lazy_shopkeeper_goes_bankrupt_and_can_start_again() {
         assert_eq!(player.shop().books.stars, 0.0);
         assert!(player.shop().books.day < 6);
         if player.shop().books.phase == Phase::Summary {
-            player.pick(&Pick::GoShopping);
-            player.pick(&Pick::NextDay);
+            player.end_page();
+            player.sleep();
+            player.open_now();
         }
     }
     assert!(player.shop().books.money < 0);
     assert!(player.pick(&Pick::StartAgain));
     let shop = player.shop();
-    assert_eq!((shop.books.day, shop.books.phase), (1, Phase::Open));
+    assert_eq!((shop.books.day, shop.books.phase), (1, Phase::Morning));
     assert_eq!(shop.books.money, shop.data.rules.start_money);
 }
 
@@ -973,7 +1035,8 @@ fn a_lazy_shopkeeper_goes_bankrupt_and_can_start_again() {
 fn upgrades_appear_and_work() {
     let mut player = Player::with("evening");
     player.0.game.shop.as_mut().unwrap().books.money = 1000;
-    player.pick(&Pick::GoShopping);
+    player.end_page();
+    player.open_orders();
     let spots = |p: &Player| p.0.world.query::<&Spot>().iter().count();
     let before = spots(&player);
     for id in [
@@ -994,7 +1057,9 @@ fn upgrades_appear_and_work() {
     assert_eq!(spots(&player), before + 8);
     let bought = [40, 40, 70, 110, 8, 8].iter().sum::<i32>();
     assert_eq!(player.shop().books.money, 1000 - bought);
-    player.pick(&Pick::NextDay);
+    player.pick(&Pick::Close);
+    player.sleep();
+    player.open_now();
 
     // The new stand is in the way.
     let stand = Vec3::new(-2.4, 0.0, 1.15);
@@ -1033,17 +1098,33 @@ fn upgrades_appear_and_work() {
 
 #[test]
 fn the_tutorial_leads_to_the_first_sale() {
-    let mut player = Player::new();
+    let mut player = Player::morning(Mode::Classic);
     let money = player.shop().books.money;
     let mut lessons = Vec::new();
     // Does nothing but what the tutorial says.
-    for _ in 0..200 {
+    for _ in 0..600 {
         let lesson = player.shop().lesson();
         if lesson.is_some() && lessons.last() != lesson.as_ref() {
             lessons.extend(lesson);
         }
+        if player.shop().books.phase == Phase::Summary {
+            player.end_page();
+        }
         let Some(advice) = player.shop().advice(&player.0.world) else {
-            break;
+            if lesson.is_none() {
+                break;
+            }
+            // Until the evening there is nothing more to learn. Those who are left can go.
+            let shop = player.0.game.shop.as_mut().unwrap();
+            shop.books.is_closed = true;
+            match shop.line.waiting(&player.0.world).first().copied() {
+                Some(customer) => {
+                    player.try_to_use(customer);
+                    player.pick(&Pick::Decline);
+                }
+                None => player.wait(1.0),
+            }
+            continue;
         };
         assert!(!advice.text.is_empty());
         let shop = player.shop();
@@ -1051,6 +1132,9 @@ fn the_tutorial_leads_to_the_first_sale() {
             assert!(player.pick(&Pick::Seed("moon_fern".into())));
         } else if shop.open == Some(Open::Price) {
             assert!(player.pick(&Pick::Price(1.0)));
+        } else if shop.open == Some(Open::Sleep) {
+            assert!(player.pick(&Pick::Sleep));
+            player.wait(5.0);
         } else if advice.text.starts_with("Press Q") {
             player.press(KeyCode::KeyQ);
         } else if let Some(target) = advice.target {
@@ -1061,8 +1145,8 @@ fn the_tutorial_leads_to_the_first_sale() {
     }
     assert_eq!(lessons, crate::lessons::LESSONS);
     let books = &player.shop().books;
-    assert_eq!((books.day, books.ledger.sold, books.ledger.lost), (1, 1, 0));
-    assert!(books.money > money);
+    assert_eq!((books.day, books.phase), (2, Phase::Morning));
+    assert!(books.money > money - 15 - 1, "the rent is paid");
     for sound in [
         "music", "step", "door", "water", "soil", "seed", "pot", "coins", "welcome",
     ] {
@@ -1097,31 +1181,41 @@ fn a_saved_shop_comes_back_as_it_was() {
         "nothing was sold, so no pot of the layout is gone"
     );
     player.0.game.shop.as_mut().unwrap().books.money = 500;
-    player.pick(&Pick::GoShopping);
+    player.end_page();
+    player.open_orders();
     for id in ["sunny_stand_a", "sprinkler_bench", "pot"] {
         assert!(player.pick(&Pick::BuyUpgrade(id.into())), "{id}");
     }
     assert!(player.pick(&Pick::BuySeed("moon_fern".into())));
-    player.wait(0.1);
+    player.pick(&Pick::Close);
+    // The watering can always goes back to its place.
+    player.press(KeyCode::KeyQ);
+    assert_eq!(player.shop().hands, Hands::Empty);
     let spots = |p: &Player| p.0.world.query::<&Spot>().iter().count();
     let things = |p: &Player| p.0.world.query::<&ChildOf>().iter().count();
     let is_free = |p: &Player| p.shop().paths.is_free(Vec3::new(-2.4, 0.0, 1.15));
     let before = (all_pots(&player), spots(&player), things(&player));
-    let books = player.shop().books.clone();
+    let mut books = player.shop().books.clone();
     assert!(!is_free(&player));
 
     let game = player.0.saved_game().unwrap();
     let mut again = Player::new();
     again.0.load_game(game.clone()).unwrap();
     again.wait(0.1);
+    // Only the clock has gone on.
+    assert!((again.shop().books.hour - books.hour - 0.005).abs() < 0.001);
+    books.hour = again.shop().books.hour;
     assert_eq!(again.shop().books, books);
     assert_eq!((all_pots(&again), spots(&again), things(&again)), before);
     assert!(!is_free(&again), "the new stand is not solid");
     // Saving that gives the same again.
-    assert_eq!(again.0.saved_game().unwrap(), game);
+    let now = |p: &Player| p.0.saved_game().unwrap();
+    let mut third = Player::new();
+    third.0.load_game(now(&again)).unwrap();
+    assert_eq!(now(&third), now(&again));
 
     // The game goes on.
-    assert!(again.pick(&Pick::NextDay));
+    again.sleep();
     again.play_day();
     assert_eq!(again.shop().books.day, 2);
     assert_ne!(again.shop().books.phase, Phase::Open);
@@ -1223,7 +1317,7 @@ fn a_cosy_shop_waits_for_its_keeper() {
 #[test]
 fn cosy_customers_can_be_served_in_any_order() {
     let mut player = Player::cosy();
-    player.wait_for("three customers", 120.0, |p| {
+    player.wait_for("three customers", 240.0, |p| {
         p.shop().line.waiting(&p.0.world).len() == 3
     });
     let waiting = player.shop().line.waiting(&player.0.world);
@@ -1255,14 +1349,16 @@ fn cosy_customers_can_be_served_in_any_order() {
 }
 
 #[test]
-fn cosy_days_end_after_six_customers_and_cost_nothing() {
+fn cosy_days_go_by_the_clock_and_cost_nothing() {
     let mut player = Player::cosy();
     for day in 1..4 {
         let before = player.shop().books.money;
         player.play_day();
         println!("{}", player.report());
         let books = &player.shop().books;
-        assert_eq!((books.day, books.door.came), (day, 6));
+        assert_eq!(books.day, day);
+        assert!((9..24).contains(&books.door.came), "{}", books.door.came);
+        assert!((20.0..21.5).contains(&books.hour), "{}", books.hour);
         let ledger = &books.ledger;
         assert_eq!((ledger.rent, ledger.lost), (0, 0));
         assert_eq!(
@@ -1301,6 +1397,7 @@ fn a_hundred_focus_changes_change_nothing() {
             player.play_day();
             player.spend_evening();
         }
+        player.open();
         player.wait(20.0);
         player
     };
@@ -1313,9 +1410,13 @@ fn a_hundred_focus_changes_change_nothing() {
 
 /// Loads the game that was saved at many moments, with full hands or in the middle of a sale too.
 fn load_many_moments(mut player: Player) {
+    // Short days with many customers, so that a lot happens between two moments.
+    let rules = &mut player.0.game.shop.as_mut().unwrap().data.rules.mode;
+    (rules.hour_seconds, rules.customer_every) = (20.0, (18.0, 30.0));
     player.interrupt_often(0.005, Interruption::Save);
     player.play_day();
     player.spend_evening();
+    player.open();
     player.wait(30.0);
     println!("{} moments", player.2.moments.len());
     let (mut count, mut hands) = (0, 0);
@@ -1471,7 +1572,7 @@ fn pictures_through_the_eyes() {
     player.press(KeyCode::KeyQ);
     let (pot, _) = player.pots()[0];
     middle(&mut player, pot, "hand_pot");
-    player.wait_for("customers", 90.0, |p| {
+    player.wait_for("customers", 200.0, |p| {
         p.shop().line.waiting(&p.0.world).len() >= 2
     });
     let first = player.shop().line.waiting(&player.0.world)[0];

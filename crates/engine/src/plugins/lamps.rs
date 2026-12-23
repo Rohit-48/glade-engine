@@ -9,6 +9,7 @@ use serde::Deserialize;
 use crate::{
     color::Color,
     game::{Plugin, Setup},
+    plugins::LitAt,
     transform::{Before, Transform, between},
 };
 
@@ -52,14 +53,23 @@ impl Default for Lamp {
 
 /// Places and values of the lamps that are nearest to `eye`.
 pub(crate) fn nearest(world: &World, alpha: f32, eye: Vec3, most: usize) -> Vec<(Vec3, Lamp)> {
-    type Placed<'a> = (&'a Lamp, &'a Transform, Option<&'a Before<Transform>>);
+    type Placed<'a> = (
+        &'a Lamp,
+        Option<&'a LitAt>,
+        &'a Transform,
+        Option<&'a Before<Transform>>,
+    );
     let mut lamps: Vec<_> = world
         .query::<Placed>()
         .iter()
+        .map(|(lamp, lit, now, before)| {
+            let strength = lamp.strength * lit.map_or(1.0, LitAt::lamp);
+            (Lamp { strength, ..*lamp }, now, before)
+        })
         .filter(|(lamp, ..)| lamp.strength > 0.0 && lamp.range > 0.0)
         .map(|(lamp, now, before)| {
             let place = between(before, now, alpha).matrix();
-            (place.transform_point3(lamp.offset), *lamp)
+            (place.transform_point3(lamp.offset), lamp)
         })
         .collect();
     if lamps.len() > most {
