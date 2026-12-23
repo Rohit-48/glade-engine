@@ -9,7 +9,7 @@ use wgpu::util::{DeviceExt, TextureDataOrder};
 use super::{
     Shared, View,
     gpu::Gpu,
-    mesh::{IS_HIGHLIGHTED, IS_IN_VIEW, Instance, Mesh},
+    mesh::{IS_HIGHLIGHTED, IS_IN_VIEW, Instance, Mesh, WET_BIT},
 };
 use crate::{
     animation::{Pose, Skeleton},
@@ -18,7 +18,7 @@ use crate::{
         texture::{Image, Mask},
     },
     family::in_view,
-    plugins::{Glow, Highlight, LitAt},
+    plugins::{Glow, Highlight, LitAt, Wet},
     scene::{Hidden, Lighting, OnlyShadow, Scene, Shown, Tint},
     transform::{Before, Start, Transform, between},
 };
@@ -34,6 +34,8 @@ pub struct GpuScene {
     /// Which instances belong to each model.
     ranges: Vec<Instances>,
     items: Vec<DrawItem>,
+    /// Models and instances of everything with drops of water on it.
+    wet: Vec<(usize, u64)>,
 }
 
 /// A row of instances. Those that only cast a shadow come last.
@@ -107,6 +109,7 @@ impl GpuScene {
             instances: instance_buffer(device, scene.objects.len() + 64),
             ranges: vec![Instances::default(); scene.models.len()],
             items,
+            wet: Vec::new(),
         }
     }
 
@@ -118,6 +121,7 @@ impl GpuScene {
             Option<&'a LitAt>,
             Option<&'a Tint>,
             Option<&'a Highlight>,
+            Option<&'a Wet>,
         );
         type Animated<'a> = (&'a Pose, Option<&'a Before<Pose>>, &'a Arc<Skeleton>);
         type Visible<'a> = (
@@ -156,7 +160,7 @@ impl GpuScene {
                 matrix = to_picture * matrix;
             }
             let mut instance = Instance::new(matrix);
-            let (glow, glow_before, lit, tint, highlight) = look;
+            let (glow, glow_before, lit, tint, highlight, wet) = look;
             if let Some(glow) = glow {
                 instance.glow = between(glow_before, glow, view.alpha).strength;
             }
@@ -174,6 +178,9 @@ impl GpuScene {
             if is_in_view {
                 instance.flags |= IS_IN_VIEW;
             }
+            if let Some(Wet(wet)) = wet {
+                instance.flags |= ((wet.clamp(0.0, 1.0) * 255.0) as u32) << WET_BIT;
+            }
             if let Some((pose, pose_before, skeleton)) = animated {
                 instance.first_joint = joints.len() as u32;
                 joints.extend(skeleton.matrices(&between(pose_before, pose, view.alpha)));
@@ -189,6 +196,11 @@ impl GpuScene {
             instances.visible = start..before((model, true));
             instances.with_shadow = start..end;
         }
+        let wet = placed.iter().enumerate();
+        let wet = wet.filter(|(_, (.., instance))| instance.flags >> WET_BIT != 0);
+        self.wet = wet
+            .map(|(index, (group, ..))| (group.0, index as u64))
+            .collect();
         let instances: Vec<_> = placed.into_iter().map(|(.., instance)| instance).collect();
         if size_of_val(instances.as_slice()) as u64 > self.instances.size() {
             self.instances = instance_buffer(&gpu.device, instances.len() * 2);
@@ -222,6 +234,27 @@ impl GpuScene {
     pub fn draw_panes(&self, pass: &mut wgpu::RenderPass<'_>) {
         let wanted = |item: &DrawItem| item.kind == MaterialKind::Window && !item.mesh.is_skinned();
         self.draw_items(pass, wanted, |_, _| {}, |instances| &instances.visible);
+    }
+
+    pub fn has_wet_things(&self) -> bool {
+        !self.wet.is_empty()
+    }
+
+    /// Draws drops on wet things that don't follow a skeleton.
+    pub fn draw_drops(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        wanted: impl Fn(MaterialKind) -> bool,
+    ) {
+        for (model, instance) in &self.wet {
+            let start = instance * size_of::<Instance>() as u64;
+            pass.set_vertex_buffer(1, self.instances.slice(start..));
+            for item in &self.items {
+                if item.model == *model && wanted(item.kind) && !item.mesh.is_skinned() {
+                    item.mesh.draw_drops(pass);
+                }
+            }
+        }
     }
 
     fn draw_items(

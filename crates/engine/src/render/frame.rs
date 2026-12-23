@@ -63,6 +63,9 @@ struct FrameUniform {
     puddles: f32,
     wind_travel: f32,
     on_glass: f32,
+    clean_edges: f32,
+    /// WGSL starts a matrix at a multiple of 16 bytes.
+    padding: [f32; 3],
     cover_proj: [[f32; 4]; 4],
     ramp: [[f32; 4]; RAMP_SIZE],
     lamps: [LampUniform; MAX_LAMPS],
@@ -153,6 +156,8 @@ impl FrameUniform {
             puddles: weather.style.puddles,
             wind_travel: weather.passed.gusts,
             on_glass: weather.style.on_glass,
+            clean_edges: light.sun.clean_edges,
+            padding: [0.0; 3],
             cover_proj: from_above(shadow).to_cols_array_2d(),
             ramp: bake_ramp::<RAMP_SIZE>(&light.ramp).map(|color| {
                 let [r, g, b] = weather.dull(Color(color)).0;
@@ -260,11 +265,19 @@ impl Frame {
         }
     }
 
-    pub fn update(&mut self, gpu: &Gpu, view: &View, lighting: &Lighting, joints: &[Mat4]) {
+    /// `with_cover` if the map of what lies under a roof is drawn too.
+    pub fn update(
+        &mut self,
+        gpu: &Gpu,
+        view: &View,
+        lighting: &Lighting,
+        joints: &[Mat4],
+        with_cover: bool,
+    ) {
         let mut uniform = FrameUniform::new(view, lighting);
         gpu.queue
             .write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
-        if uniform.wet > 0.0 || uniform.rain > 0.0 {
+        if with_cover {
             uniform.shadow_proj = uniform.cover_proj;
             gpu.queue
                 .write_buffer(&self.above_buffer, 0, bytemuck::bytes_of(&uniform));

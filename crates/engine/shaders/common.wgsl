@@ -53,6 +53,8 @@ struct Frame {
     wind_travel: f32,
     // How visible drops on window panes are.
     on_glass: f32,
+    // How directly shadow and light mix at the edge of a shadow, from 0, through the ramp, to 1.
+    clean_edges: f32,
     // World space to the map of what lies under a roof, like `shadow_proj` but seen from straight above.
     cover_proj: mat4x4f,
     ramp: array<vec4f, RAMP_SIZE>,

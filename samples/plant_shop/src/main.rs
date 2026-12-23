@@ -626,7 +626,10 @@ fn app() -> App {
         .plugins((
             Audio,
             Bloom,
+            // Before `Outlines`, whose lines stay as they are.
+            ContactShade,
             Daytime,
+            Dust,
             Foliage,
             Glass,
             Lamps,
@@ -635,6 +638,7 @@ fn app() -> App {
             Panels,
             Physics,
             ShowWeather,
+            Streams,
             // Last, so that the eyes come along with the lift.
             FirstPerson,
         ))

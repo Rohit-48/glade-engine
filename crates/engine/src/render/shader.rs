@@ -11,9 +11,9 @@ macro_rules! shaders {
             &[$(($file, include_str!(concat!("../../shaders/", $file)))),+];
     };
 }
-shaders!("bloom.wgsl" "common.wgsl" "composite.wgsl" "dof.wgsl" "foliage.wgsl" "glass.wgsl"
+shaders!("bloom.wgsl" "common.wgsl" "composite.wgsl" "contact.wgsl" "dof.wgsl" "dust.wgsl" "foliage.wgsl" "glass.wgsl"
     "grass.wgsl" "ground.wgsl" "growth.wgsl" "light.wgsl" "outlines.wgsl" "post.wgsl" "ramp.wgsl"
-    "rain.wgsl" "shadow.wgsl" "shapes.wgsl" "sky.wgsl" "surface.wgsl");
+    "rain.wgsl" "shadow.wgsl" "shapes.wgsl" "sky.wgsl" "streams.wgsl" "surface.wgsl");
 
 /// While developing, shaders are read from here instead, so they can be edited while a game runs.
 pub fn folder() -> Option<PathBuf> {

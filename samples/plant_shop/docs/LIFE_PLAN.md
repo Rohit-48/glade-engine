@@ -145,14 +145,33 @@ exists (stage 3), the player sleeps in a corner of the shop. Growing by real tim
 - Houses, towers and trees far away cast no shadows yet, only clouds do. That comes with the street.
 - Old saves load. Their weather starts sunny.
 
-## 7. Stage 3: house
+## 7. Part C: looks and movement
+
+The user chose all five from pictures. It stays drawn with ink, in the colours of the shop, and never realistic.
+
+1. **Customers.** Soft bodies with real shoulders, sleeves with folds, pockets, better hair. Faces that blink, smile and look at the player. They turn on
+   their feet before they walk, start and stop gently, look at plants up and down, wait in different ways, point at what they want, pay with a coin, and
+   show whether they are happy.
+2. **Hands and water.** A hand with fingers that close around things, a sleeve with folds. Things glide into the hand, onto their place and to the
+   customer, instead of jumping. Water is a curved stream from the can into the pot, with small splashes.
+3. **Light.** Warmer shadows, above all in the morning, and clean edges without the brown rim. A little shade where things touch. Dust in the sunbeams.
+   Water drops on plants that were just watered.
+4. **Leafy plants.** Fewer and larger leaves in clear shapes, brighter greens. Plants move aside when somebody walks past.
+5. **Plain surfaces.** Drawn wood grain, scratches and panel lines, and real details: screws, repaired patches, small signs, a few climbing plants.
+
+Doors start and stop softly. The empty grass outside waits for the street.
+
+**In the engine**, for every game: shade where things touch, dust, streams of water, drops on leaves, leaves that make room, shadow edges without a rim.
+All of them are off unless a game asks for them, so the other samples look the same.
+
+## 8. Stage 3: house
 
 - **Paper of the day** on the table: what was sold, to whom, for how much, what was spent. Old papers go into a folder. All days are kept: under 1 KB each.
 - **Computer:** a round screen in wood and brass, moss at the edge, leaves as keys. Pages: seeds (arrive next morning), decorations, papers.
 - **Placing:** on a grid of 25 cm, turning in steps of 15 degrees, undo, red where it would block the way. Decoration never gives numbers, only looks.
 - **Dog corner:** a basket, a bowl and a place for toys, which can be moved like furniture.
 
-## 8. Stages 5 and 6: farm and market
+## 9. Stages 5 and 6: farm and market
 
 | | Good for | Not good for |
 |---|---|---|
@@ -164,7 +183,7 @@ exists (stage 3), the player sleeps in a corner of the shop. Growing by real tim
 - **Tank:** collects rain and dew overnight. **Pipes:** laid from tile to tile, water flows only when there is a connection to the tank.
 - **Market:** 3 of the 6 kinds of seed each day, cheaper than on the computer and in your hands at once. Sometimes a rare one.
 
-## 9. Risks
+## 10. Risks
 
 | Risk | Answer |
 |---|---|

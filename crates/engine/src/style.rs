@@ -473,6 +473,9 @@ pub struct Sun {
     pub softness: f32,
     /// Radius of the blur at shadow edges, in world units.
     pub shadow_blur: f32,
+    /// At the edge of a shadow the light passes through every colour of the ramp, which shows as a rim
+    /// if they are very different. At 1 it mixes only the two sides instead.
+    pub clean_edges: f32,
 }
 
 /// The pool of light. Its place and size belong to the scene file.
@@ -570,6 +573,7 @@ impl Default for Sun {
             open: 0.0,
             softness: 0.3,
             shadow_blur: 0.05,
+            clean_edges: 0.0,
         }
     }
 }
@@ -642,6 +646,7 @@ impl Section for Light {
         panel.slider("Sun beyond the pool", &mut sun.open, 0.0..=1.0);
         panel.slider("Edge softness", &mut sun.softness, 0.0..=1.0);
         panel.slider("Shadow blur", &mut sun.shadow_blur, 0.0..=0.5);
+        panel.slider("Clean shadow edges", &mut sun.clean_edges, 0.0..=1.0);
         panel.slider("Pool strength", &mut pool.strength, 0.0..=1.0);
         panel.slider("Pool glow", &mut pool.glow, 0.0..=10.0);
         panel.slider("Pool rim fade", &mut pool.edge, 0.0..=1.0);
@@ -660,6 +665,7 @@ impl Section for Light {
                 open: mix(sun.open, next_sun.open, t),
                 softness: mix(sun.softness, next_sun.softness, t),
                 shadow_blur: mix(sun.shadow_blur, next_sun.shadow_blur, t),
+                clean_edges: mix(sun.clean_edges, next_sun.clean_edges, t),
             },
             pool: Pool {
                 strength: mix(pool.strength, next_pool.strength, t),

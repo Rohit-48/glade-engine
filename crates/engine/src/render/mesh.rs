@@ -19,6 +19,10 @@ struct Vertex {
 pub const IS_HIGHLIGHTED: u32 = 1;
 /// Nothing in the world is in front of it.
 pub const IS_IN_VIEW: u32 = 2;
+/// How wet it is, from 0 to 255, starts at this bit.
+pub const WET_BIT: u32 = 8;
+/// Every so many vertices, something wet has a drop.
+const DROP_EVERY: u32 = 7;
 
 /// Per-object data. Every object is drawn as an instance, even when there is only one.
 #[repr(C)]
@@ -32,7 +36,7 @@ pub struct Instance {
     pub glow: f32,
     /// Where the matrices of its skeleton start.
     pub first_joint: u32,
-    /// `IS_HIGHLIGHTED` and `IS_IN_VIEW`.
+    /// `IS_HIGHLIGHTED`, `IS_IN_VIEW` and how wet it is.
     pub flags: u32,
 }
 
@@ -71,6 +75,23 @@ pub fn vertex_layouts() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
     ]
 }
 
+/// The other way round: each instance is a drop that sits on one vertex of the mesh, and all of them belong
+/// to one object. A stride of 0 reads the same object again and again.
+pub fn drop_layouts() -> [Option<wgpu::VertexBufferLayout<'static>>; 2] {
+    let [vertex, instance] = vertex_layouts();
+    [
+        vertex.map(|layout| wgpu::VertexBufferLayout {
+            array_stride: layout.array_stride * u64::from(DROP_EVERY),
+            step_mode: wgpu::VertexStepMode::Instance,
+            ..layout
+        }),
+        instance.map(|layout| wgpu::VertexBufferLayout {
+            array_stride: 0,
+            ..layout
+        }),
+    ]
+}
+
 /// For meshes that follow a skeleton. Must match `Influence` in `common.wgsl`.
 pub fn skinned_layouts() -> [Option<wgpu::VertexBufferLayout<'static>>; 3] {
     const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
@@ -89,6 +110,7 @@ pub struct Mesh {
     influences: Option<wgpu::Buffer>,
     indices: wgpu::Buffer,
     index_count: u32,
+    vertex_count: u32,
 }
 
 impl Mesh {
@@ -132,11 +154,20 @@ impl Mesh {
                 wgpu::BufferUsages::INDEX,
             ),
             index_count: data.indices.len() as u32,
+            vertex_count: vertices.len() as u32,
         }
     }
 
     pub fn is_skinned(&self) -> bool {
         self.influences.is_some()
+    }
+
+    /// Draws drops on it with `drop_layouts`. The object must already be bound to slot 1.
+    pub fn draw_drops(&self, pass: &mut wgpu::RenderPass<'_>) {
+        // The last one must still be a whole vertex away from the end.
+        let drops = self.vertex_count / DROP_EVERY;
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.draw(0..6, 0..drops);
     }
 
     /// Draws a range of instances. The instance buffer must already be bound to slot 1.

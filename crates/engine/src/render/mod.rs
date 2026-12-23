@@ -34,7 +34,7 @@ use post::{PostPasses, PostTargets};
 use shadow::ShadowPass;
 
 pub(crate) use gpu::{Gpu, create_instance};
-pub(crate) use mesh::{skinned_layouts, vertex_layouts};
+pub(crate) use mesh::{drop_layouts, skinned_layouts, vertex_layouts};
 pub(crate) use opaque::{DEPTH_TEST, solid_pipeline};
 pub(crate) use post::PostOptions;
 pub(crate) use scene::GpuScene;
@@ -124,6 +124,22 @@ pub(crate) trait Feature {
     /// Whether it reads `Attached::shapes`.
     fn needs_shapes(&self) -> bool {
         false
+    }
+    /// Whether it asks what lies under a roof, also in dry weather.
+    fn needs_cover(&self) -> bool {
+        false
+    }
+    /// Name of a pass of its own before the scene is drawn, if there is one.
+    fn first_pass(&self) -> Option<&'static str> {
+        None
+    }
+    /// Draws into its own textures. `frame` is group 0. `Attached::shapes` is ready by then.
+    fn draw_first(
+        &self,
+        _encoder: &mut wgpu::CommandEncoder,
+        _frame: &wgpu::BindGroup,
+        _time: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
     }
     /// Before each frame.
     fn prepare(&mut self, queue: &wgpu::Queue, view: &View);
@@ -307,12 +323,13 @@ impl Renderer {
     /// Names of everything that is measured, in drawing order.
     pub fn passes(&self) -> Vec<&'static str> {
         let features = self.features.iter().map(|feature| feature.name());
-        let cover = self.has_weather.then_some("cover");
+        let cover = (self.has_weather || self.needs_cover()).then_some("cover");
         let shapes = self.needs_shapes().then_some("shapes");
         ["shadow"]
             .into_iter()
             .chain(cover)
             .chain(shapes)
+            .chain(self.features.iter().filter_map(|f| f.first_pass()))
             .chain(["opaque"])
             .chain(features)
             .chain(self.post.passes())
@@ -321,6 +338,10 @@ impl Renderer {
 
     fn needs_shapes(&self) -> bool {
         self.features.iter().any(|feature| feature.needs_shapes())
+    }
+
+    fn needs_cover(&self) -> bool {
+        self.features.iter().any(|feature| feature.needs_cover())
     }
 
     /// Replaces everything that is drawn.
@@ -362,6 +383,10 @@ impl Renderer {
         // Only the last pass works at full size.
         let size = Screen::scaled(size, view.resolution);
         let needs_shapes = self.needs_shapes();
+        let needs_cover = self.needs_cover();
+        // Without rain, a map that nobody asks for only gets cleared.
+        let is_wet = view.weather.rain > 0.0 || view.passed.wet > 0.0;
+        let with_cover = needs_cover || (self.has_weather && is_wet);
         let Some(scene) = &mut self.scene else { return };
         let (device, queue) = (&self.shared.gpu.device, &self.shared.gpu.queue);
         let targets = match self.targets.take() {
@@ -386,7 +411,8 @@ impl Renderer {
         };
         let joints = scene.place_objects(&self.shared.gpu, view);
         let frame = &mut self.shared.frame;
-        frame.update(&self.shared.gpu, view, &scene.lighting, &joints);
+        let gpu = &self.shared.gpu;
+        frame.update(gpu, view, &scene.lighting, &joints, with_cover);
         for feature in &mut self.features {
             feature.prepare(queue, view);
         }
@@ -402,10 +428,9 @@ impl Renderer {
         }
         drop(pass);
 
-        if self.has_weather {
-            // Without rain it only gets cleared.
+        if self.has_weather || needs_cover {
             let mut pass = self.shadow.begin_cover(encoder, time("cover"));
-            if view.weather.rain > 0.0 || view.passed.wet > 0.0 {
+            if with_cover {
                 pass.set_bind_group(0, &self.shared.frame.above, &[]);
                 self.shadow.draw(&mut pass, scene);
                 self.shadow.draw_panes(&mut pass, scene);
@@ -417,6 +442,12 @@ impl Renderer {
             pass.set_bind_group(0, frame, &[]);
             for feature in &self.features {
                 feature.draw_shapes(&mut pass, scene);
+            }
+        }
+
+        for feature in &self.features {
+            if let Some(name) = feature.first_pass() {
+                feature.draw_first(encoder, frame, time(name));
             }
         }
 
@@ -644,6 +675,10 @@ mod tests {
         let lines = ["shadow", "shapes", "opaque", "outlines", "composite"];
         assert_eq!(draw(Outlines), lines);
         assert_eq!(draw(Lamps), ["shadow", "opaque", "composite"]);
+        let contact = ["shadow", "shapes", "contact", "opaque", "contact shade"];
+        assert_eq!(draw(ContactShade)[..5], contact);
+        assert_eq!(draw(Dust)[1..4], ["cover", "opaque", "dust"]);
+        assert_eq!(draw(Streams)[2], "streams");
         let weather = ["shadow", "cover", "opaque", "rain", "composite"];
         assert_eq!(draw(ShowWeather), weather);
         // Lines go over everything solid, whatever the order in the list.

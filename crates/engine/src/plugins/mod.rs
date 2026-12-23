@@ -1,7 +1,9 @@
 //! Features that a game switches on with `App::plugins`.
 
 mod audio;
+mod contact;
 mod daytime;
+mod dust;
 mod first_person;
 mod foliage;
 mod glass;
@@ -13,15 +15,18 @@ mod outlines;
 mod panels;
 mod physics;
 mod post;
+mod streams;
 mod weather;
 
 use crate::game::{Plugin, Plugins};
 
 pub use audio::Audio;
 pub(crate) use audio::Sounds;
+pub use contact::{ContactShade, ContactStyle};
 pub use daytime::{Daytime, LitAt, SkyStyle};
+pub use dust::{Dust, DustStyle};
 pub use first_person::{Eyes, FirstPerson};
-pub use foliage::{Foliage, FoliageStyle};
+pub use foliage::{Foliage, FoliageStyle, Rustles, Wet};
 pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow, WindowStyle};
 pub use grass::{BendsGrass, Grass, GrassStyle, Moss};
 pub(crate) use lamps::nearest as nearest_lamps;
@@ -31,6 +36,7 @@ pub use outlines::{Highlight, OutlineStyle, Outlines};
 pub use panels::{Choice, PanelStyle, Panels};
 pub use physics::{Physics, Solids, Walked, Walker};
 pub use post::{Bloom, BloomStyle, DepthOfField, Focus};
+pub use streams::{Stream, Streams};
 pub(crate) use weather::{Passed, Shown};
 pub use weather::{ShowWeather, Weather, WeatherStyle};
 
@@ -47,7 +53,10 @@ impl Plugins for DefaultPlugins {
 pub(crate) fn owner(name: &str) -> Option<&'static str> {
     match name {
         "grass" | "moss" | "bends_grass" => Some("Grass"),
-        "foliage" => Some("Foliage"),
+        "contact" => Some("ContactShade"),
+        "dust" => Some("Dust"),
+        "stream" => Some("Streams"),
+        "foliage" | "rustles" => Some("Foliage"),
         "glass" | "filling" | "glow" | "window" => Some("Glass"),
         "eyes" => Some("FirstPerson"),
         "lamp" => Some("Lamps"),

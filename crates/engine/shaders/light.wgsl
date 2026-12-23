@@ -18,15 +18,24 @@ fn ramp_light(world: vec3f, normal: vec3f) -> vec3f {
     let fill = frame.fill * mix(bounce, sky, 0.5);
 
     // Direct light. The softness sets how wide the edge between lit and unlit is.
-    let direct = smoothstep(0.0, frame.sun_softness, facing) * sun_visibility(world, normal, facing);
-    let pool = pool_light(world);
-
-    return combine_light(fill, direct, pool);
+    let direct = smoothstep(0.0, frame.sun_softness, facing);
+    return combine_light(fill, direct, sun_visibility(world, normal, facing), pool_light(world));
 }
 
-fn combine_light(fill: f32, direct: f32, pool: Pool) -> vec3f {
+// `direct` says how much a surface faces the sun, `visible` how much of the sun it sees.
+fn combine_light(fill: f32, direct: f32, visible: f32, pool: Pool) -> vec3f {
     let sun = frame.sun_strength + frame.pool_strength * pool.light + frame.sun_open * pool.beyond;
-    return sample_ramp(fill + direct * sun) * (1.0 + direct * pool.light * frame.pool_glow);
+    let glow = 1.0 + direct * visible * pool.light * frame.pool_glow;
+    let through_ramp = sample_ramp(fill + direct * visible * sun) * glow;
+    if frame.clean_edges <= 0.0 {
+        return through_ramp;
+    }
+    // At the edge of a shadow, the way through the ramp shows every colour in between as a rim. The direct
+    // way is a plain mix of the two sides.
+    let full = frame.sun_strength + frame.pool_strength * (1.0 - pool.beyond) + frame.sun_open * pool.beyond;
+    let share = visible * sun / max(full, 0.001);
+    let straight = mix(sample_ramp(fill), sample_ramp(fill + direct * full), share) * glow;
+    return mix(through_ramp, straight, frame.clean_edges);
 }
 
 fn sample_ramp(amount: f32) -> vec3f {
