@@ -30,9 +30,12 @@ impl PlantShop {
         }
         if self.books.phase == Phase::Open {
             self.hint(ui, world, &style);
-            self.arrow(ui, world, ctx, &style);
             self.bubbles(ui, world, ctx, &style);
-            self.label(ui, world, ctx, &style);
+            if self.open.is_none() {
+                self.arrow(ui, world, ctx, &style);
+                self.dot(ui, world, &style);
+                self.label(ui, world, &style);
+            }
         }
         self.draw_list(ui, world, &style);
     }
@@ -145,16 +148,18 @@ impl PlantShop {
         }
     }
 
-    /// What the keeper holds and what the player could do next, or a message for a moment.
+    /// What the player could do with what they hold, or a message for a moment.
     fn hint(&self, ui: &Ui, world: &World, style: &PanelStyle) {
         let place = (Align2::CENTER_BOTTOM, [0.0, -24.0]);
         let advice = self.advice(world).filter(|_| self.notice.is_none());
         if let Some(advice) = advice {
-            style.board(ui, "advice", place, false, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.set_width(520.0);
+            // In the corner, because the hands are in the middle and on the right.
+            let corner = (Align2::LEFT_BOTTOM, [20.0, -20.0]);
+            style.board(ui, "advice", corner, false, |ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(330.0);
                     ui.label(style.title(advice.title, 21.0));
-                    ui.label(style.text(advice.text, 18.0));
+                    ui.add(egui::Label::new(style.text(advice.text, 18.0)).wrap());
                     let skip = style.text("T skips the tutorial", 14.0);
                     ui.label(skip.color(style.faint));
                 });
@@ -163,7 +168,7 @@ impl PlantShop {
         }
         let hint = match (&self.notice, &self.hands) {
             (Some((notice, _)), _) => notice.clone(),
-            (_, Hands::Empty) => "Click things to use them, or the floor to walk".into(),
+            (_, Hands::Empty) => return,
             (_, Hands::Can(_)) => "Watering can: water a pot. Q puts it away".into(),
             (_, Hands::Soil(_)) => "Soil: fill an empty pot. Q puts it away".into(),
             (_, Hands::Seed(id, _)) => {
@@ -180,10 +185,38 @@ impl PlantShop {
         });
     }
 
-    /// Bounces above what the tutorial talks about.
+    /// The middle of the picture, which is where the player points. It is larger on something useful, and
+    /// a ring around it fills up while the keeper is doing something.
+    fn dot(&self, ui: &Ui, world: &World, style: &PanelStyle) {
+        let middle = ui.ctx().content_rect().center();
+        let painter = ui.ctx().layer_painter(egui::LayerId::background());
+        let is_useful = self
+            .hovered
+            .is_some_and(|target| self.action(world, target).is_ok());
+        let (size, color) = match is_useful {
+            true => (5.0, Color::hex(GOLD).into()),
+            false => (3.0, Color32::from_white_alpha(220)),
+        };
+        painter.circle(middle, size, color, Stroke::new(1.5, style.border));
+        if let Some(plan) = &self.plan {
+            let ring = |share: f32| {
+                let points = (0..=32).map(|n| {
+                    let angle = TAU * share * n as f32 / 32.0 - PI / 2.0;
+                    middle + 17.0 * vec2(angle.cos(), angle.sin())
+                });
+                points.collect::<Vec<_>>()
+            };
+            painter.add(Shape::line(ring(1.0), Stroke::new(6.0, style.border)));
+            let gold = Stroke::new(3.0, Color::hex(GOLD));
+            painter.add(Shape::line(ring(plan.progress()), gold));
+        }
+    }
+
+    /// Bounces above what the tutorial talks about. If that is somewhere else, the arrow is at the edge of
+    /// the picture and points to where the player has to turn.
     fn arrow(&self, ui: &Ui, world: &World, ctx: &Context, style: &PanelStyle) {
         let target = self.advice(world).and_then(|advice| advice.target);
-        // A label or a bubble is there already.
+        // They have found it.
         let target = target.filter(|target| self.hovered != Some(*target));
         let Some(target) = target else {
             return;
@@ -195,23 +228,45 @@ impl PlantShop {
             return;
         };
         let height = match usable.what {
-            What::Pot => 0.65,
+            What::Pot => 0.5,
             What::Customer => 2.25,
             What::Seeds => 1.6,
             What::Can => 0.35,
             What::Lift => 2.0,
             _ => 0.95,
         };
-        let bounce = 0.07 * (self.books.time * 5.0).sin();
-        let place = place.position + Vec3::Y * (height + bounce);
-        ctx.label(ui, "arrow", place, |ui| {
-            let (rect, _) = ui.allocate_exact_size([34.0, 28.0].into(), egui::Sense::hover());
-            let corners = vec![rect.left_top(), rect.right_top(), rect.center_bottom()];
-            let ink = Stroke::new(2.5, style.border);
-            let gold = Color::hex(GOLD);
-            let arrow = Shape::convex_polygon(corners, gold, ink);
-            ui.painter().add(arrow);
-        });
+        let place = place.position + Vec3::Y * height;
+        let bounce = 6.0 * (self.books.time * 5.0).sin();
+        let screen = ui.ctx().content_rect();
+        // Leaves room for the boards along the edges.
+        let room = screen.shrink2(vec2(60.0, 110.0));
+        let seen = ctx
+            .on_screen(place)
+            .map(|at| screen.center() + vec2(at.x, -at.y) * screen.size() / 2.0)
+            .filter(|at| room.contains(*at));
+        let (tip, down) = match seen {
+            Some(at) => (at + vec2(0.0, bounce), vec2(0.0, 1.0)),
+            None => {
+                // Seen from the camera: right and up. Something behind is always to the left or right.
+                let there = ctx.camera.matrix().inverse().transform_point3(place);
+                let way = match there.z < 0.0 {
+                    true => vec2(there.x, -there.y),
+                    false => vec2(there.x.signum(), 0.0),
+                };
+                let way = way.normalized();
+                // As far as the edges allow.
+                let half = room.size() / 2.0;
+                let far = (half.x / way.x.abs().max(1e-3)).min(half.y / way.y.abs().max(1e-3));
+                (room.center() + way * (far + bounce), way)
+            }
+        };
+        let across = vec2(-down.y, down.x) * 17.0;
+        let back = tip - down * 28.0;
+        let corners = vec![back + across, back - across, tip];
+        let ink = Stroke::new(2.5, style.border);
+        let arrow = Shape::convex_polygon(corners, Color::hex(GOLD), ink);
+        let layer = egui::LayerId::background();
+        ui.ctx().layer_painter(layer).add(arrow);
     }
 
     /// What customers want, what they say, and how long they will still wait.
@@ -271,52 +326,56 @@ impl PlantShop {
         }
     }
 
-    /// What the mouse is on, and what a click would do.
-    fn label(&self, ui: &Ui, world: &World, ctx: &Context, style: &PanelStyle) {
-        let Some(target) = self.hovered else {
+    /// What the dot is on, and what using it would do. Always right below the dot, where the eyes are.
+    fn label(&self, ui: &Ui, world: &World, style: &PanelStyle) {
+        // While the hands are at work, there is something better to look at.
+        let Some(target) = self.hovered.filter(|_| self.plan.is_none()) else {
             return;
         };
-        let (Ok(usable), Ok(place)) = (
-            world.get::<&Usable>(target),
-            world.get::<&Transform>(target),
-        ) else {
+        let Ok(usable) = world.get::<&Usable>(target) else {
             return;
         };
         let light = world.get::<&Spot>(target).ok().map(|spot| spot.light);
-        let (title, height) = match usable.what {
-            What::Pot => ("Empty pot", 0.75),
-            What::Spot => ("", 0.3),
-            What::Soil => ("Soil", 0.95),
-            What::Seeds => ("Seeds", 1.6),
-            What::Can => ("Watering can", 0.4),
-            What::Compost => ("Compost", 0.8),
-            What::Counter => ("Counter", 1.4),
-            What::Lift => ("Roof lift", 1.6),
-            // The bubble is there already.
-            What::Customer => return,
+        let title = match usable.what {
+            What::Pot => "Empty pot",
+            What::Spot => "",
+            What::Soil => "Soil",
+            What::Seeds => "Seeds",
+            What::Can => "Watering can",
+            What::Compost => "Compost",
+            What::Counter => "Counter",
+            What::Lift => "Roof lift",
+            What::Customer => "Customer",
         };
         let pot = world.get::<&Pot>(target).ok();
         let (verb, color) = match self.action(world, target) {
-            Ok(action) => (action.text().to_owned(), style.good),
+            Ok(action) => (format!("E   {}", action.text()), style.good),
             Err(reason) => (reason, style.bad),
         };
-        ctx.label(ui, "hovered", place.position + Vec3::Y * height, |ui| {
-            style.frame().show(ui, |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                ui.vertical_centered(|ui| {
-                    match (&pot, light) {
-                        (Some(pot), _) if pot.soil => self.about(ui, pot, style),
-                        (_, Some(light)) => {
-                            ui.label(style.text(light.name(), 16.0).color(style.faint));
+        let below = ui.ctx().content_rect().center() + vec2(0.0, 30.0);
+        egui::Area::new(egui::Id::unique("hovered"))
+            .order(egui::Order::Background)
+            .fixed_pos(below)
+            .pivot(Align2::CENTER_TOP)
+            .interactable(false)
+            .fade_in(false)
+            .show(ui.ctx(), |ui| {
+                style.frame().show(ui, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.vertical_centered(|ui| {
+                        match (&pot, light) {
+                            (Some(pot), _) if pot.soil => self.about(ui, pot, style),
+                            (_, Some(light)) => {
+                                ui.label(style.text(light.name(), 16.0).color(style.faint));
+                            }
+                            _ => _ = ui.label(style.title(title, 18.0)),
                         }
-                        _ => _ = ui.label(style.title(title, 18.0)),
-                    }
-                    if !verb.is_empty() {
-                        ui.label(style.text(verb, 15.0).color(color));
-                    }
+                        if !verb.is_empty() {
+                            ui.label(style.text(verb, 16.0).color(color));
+                        }
+                    });
                 });
             });
-        });
     }
 
     fn about(&self, ui: &mut Ui, pot: &Pot, style: &PanelStyle) {

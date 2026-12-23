@@ -222,6 +222,8 @@ pub struct Sun {
     pub elevation: f32,
     /// How much a sunlit point outside the pool moves up the ramp.
     pub strength: f32,
+    /// The same for points that lie wholly beyond the pool, as if no leaves were above them.
+    pub open: f32,
     /// Width of the edge between the lit and unlit side of an object, from 0 (hard) to 1.
     pub softness: f32,
     /// Radius of the blur at shadow edges, in world units.
@@ -320,6 +322,7 @@ impl Default for Sun {
             azimuth: 40.0,
             elevation: 50.0,
             strength: 0.55,
+            open: 0.0,
             softness: 0.3,
             shadow_blur: 0.05,
         }
@@ -391,6 +394,7 @@ impl Section for Light {
         panel.slider("Sun direction", &mut sun.azimuth, 0.0..=360.0);
         panel.slider("Sun height", &mut sun.elevation, 5.0..=89.0);
         panel.slider("Sun strength", &mut sun.strength, 0.0..=1.0);
+        panel.slider("Sun beyond the pool", &mut sun.open, 0.0..=1.0);
         panel.slider("Edge softness", &mut sun.softness, 0.0..=1.0);
         panel.slider("Shadow blur", &mut sun.shadow_blur, 0.0..=0.5);
         panel.slider("Pool strength", &mut pool.strength, 0.0..=1.0);
@@ -548,9 +552,7 @@ mod tests {
             Sun {
                 azimuth,
                 elevation,
-                strength: 1.0,
-                softness: 0.5,
-                shadow_blur: 0.0,
+                ..Sun::default()
             }
             .direction()
         };

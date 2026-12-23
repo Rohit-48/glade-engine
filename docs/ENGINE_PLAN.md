@@ -321,8 +321,8 @@ Timers were planned here but not built: a number that counts down was enough eve
 
 ### Cosy mode of the plant shop: C1 and C0 finished
 **Changed by the user on 22 Dec 2026, while C0 was being built:** `LIFE_PLAN.md` (days by a clock, a walk-in farm, a house, first person) comes after C0 and wins
-over `COSY_PLAN.md`. It drops C2 except for its welcome card, moves decoration from C5 to its stage D3, and makes leaving at any second a setting instead of
-the goal. Its stages D1 to D7 are not compared with the engine yet: that is the first thing to do in D1.
+over `COSY_PLAN.md`. On 23 Dec the user changed it again: all places first, story later, first person only. Its 7 stages are listed there.
+See "Places of the plant shop" below.
 
 For the 1 to 5 minutes in which people queue for a match in another game. The promise: **leave at any second, never lose anything.** The idea,
 the loops and the lines not to cross are in `samples/plant_shop/docs/COSY_PLAN.md`. This section says what the engine gets, and wins where the two
@@ -457,6 +457,28 @@ What C0 had to work around:
 | Something spawned has no components until the end of the step. For that one step the shop has to remember by itself which plant came out of the lift, or it would count as gone | stays: the rule keeps a step simple |
 | The lift's platform and the plant on it are moved by the shop's own code. There is no small tool for "go from here to there in 2 s" | 17, if a second game needs it |
 
+### Places of the plant shop: stage 1 (first person) finished
+The stages are in `samples/plant_shop/docs/LIFE_PLAN.md`. This section says what the engine got.
+
+- **`FirstPerson`** with the component `Eyes`: walking, looking, steps up and down, head movement, footsteps. Three settings: mouse speed, field of
+  view, head movement. The view follows the mouse in every picture, not only 60 times per second.
+- **Catching the mouse**, only with the focus, free in menus, lists and the F1 panel.
+- **`InView`** for what is in the hands, **`OnlyShadow`** for the player's own body.
+- **`App::number`**: sliders on the settings page.
+- **`sun.open`**: sunlight beyond the light pool. **Window panes** can be seen from both sides.
+- **`pick`** looks at small groups of triangles and starts with the nearest objects. A step of the shop with the dot in the middle went from 0.62 to
+  0.04 ms.
+- **`SavedGame::from_text`**, so that a game can test its old files.
+
+What stage 1 had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| People are not solid. The shop pushes the player back gently when somebody comes too close (`keep_distance`) | when a second game needs it |
+| Shadows reach 10 m around the shop. The landscape outside has none | stage 4 |
+| The sky is one flat colour | stage 2 |
+| How the hands hold and move things is a table of numbers in code, not clips from Blender | when the user models hands of their own |
+
 ### 12. Entities, components and prefabs - done by the shop
 Registering components came with 11. The shop's stage 2 built the rest: prefab patches, changes for single objects, `Ready`, parents
 and children, spawning, removing and random numbers. Events and timers were not needed. **Skip 12** unless a sample asks for them.
@@ -541,7 +563,8 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
-- C1 and C0 of the cosy mode are done. Next is D1 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person), once the user has reviewed C0.
+- C1 and C0 of the cosy mode and stage 1 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person) are done. Next is its stage 2, day and night, once the
+  user has reviewed stage 1.
 - The order is 11, 10b and the plant shop (all done), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.
@@ -551,5 +574,4 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Prompt for the next session
 
-Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Read samples/plant_shop/docs/LIFE_PLAN.md too. Compare its stage D1 with the code, show me the plan, wait for my approval, then do D1 only and stop for review.`
-For each later one: `Read docs/ENGINE_PLAN.md and do the next stage or milestone.`
+Run `/clear` and paste: `Read CLAUDE.md and docs/ENGINE_PLAN.md. Read samples/plant_shop/docs/LIFE_PLAN.md too, then do its next stage only and stop for review.`

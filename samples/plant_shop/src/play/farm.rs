@@ -66,6 +66,25 @@ impl Player {
         }
     }
 
+    /// What to know about an attempt that doesn't work.
+    fn situation(&self) -> String {
+        let shop = self.shop();
+        let place = |entity| self.0.world.get::<&Transform>(entity).unwrap().position;
+        let mut customers = self.0.world.query::<(Entity, &Customer)>();
+        let customers = customers.iter().map(|(e, _)| place(e)).collect::<Vec<_>>();
+        let pots = self.pots();
+        let ready = pots.iter().filter(|(_, pot)| pot.is_ready());
+        let pots = ready.map(|(e, pot)| (pot.plant.clone(), place(*e), self.viewpoint(*e)));
+        format!(
+            "the keeper is at {} with {:?}, the lift is {:?}, customers {customers:?}, pots {:?}, {:?}",
+            self.feet(),
+            shop.hands,
+            shop.books.lift,
+            pots.collect::<Vec<_>>(),
+            shop.books.owned,
+        )
+    }
+
     /// The time since the start, in seconds.
     fn now(&self) -> f32 {
         self.3.steps as f32 / 60.0
@@ -83,6 +102,12 @@ impl Player {
                 Some(turned) if turned.0 == next => turned,
                 _ => *self.3.turned_to.insert((next, now)),
             };
+            assert!(
+                now - start <= PROMISED,
+                "no help for {:?}: {}",
+                self.0.world.get::<&Customer>(next).map(|c| c.want.clone()),
+                self.situation()
+            );
             if let Some(how) = self.help(next) {
                 self.3.longest = self.3.longest.max(self.now() - start);
                 *self.3.helped.entry(how).or_default() += 1;
@@ -106,6 +131,10 @@ impl Player {
             Some((customer.want.clone(), customer.slip.is_some()))
         };
         let (wanted, has_slip) = want(self)?;
+        if self.shop().hands == Hands::Empty && self.shop().books.lift.is_some() {
+            // Something from the roof is still in the lift, and nothing else can come down.
+            self.take_from_lift();
+        }
         if let Hands::Pot(pot) = self.shop().hands {
             // What they hold may be just right.
             let pot = self.pot(pot);
@@ -204,8 +233,7 @@ impl Player {
     fn fetch_for(&mut self, customer: Entity, plant: &str) {
         self.press(KeyCode::KeyQ);
         self.talk(customer, &Pick::Fetch(plant.into()));
-        self.wait_for("the lift", 15.0, Self::is_done);
-        self.wait(0.05);
+        self.take_from_lift();
         self.offer(customer);
     }
 
@@ -255,10 +283,13 @@ impl Player {
         }
     }
 
-    fn walk_to(&mut self, place: Vec3) {
-        self.point_at(place);
-        self.click();
-        self.wait_for("walking", 12.0, Self::is_done);
+    /// Waits next to the lift until the plant is down, and takes it.
+    fn take_from_lift(&mut self) {
+        let lift = self.find(What::Lift);
+        if self.shop().books.lift.is_some() && self.go_to(lift) {
+            self.wait_for("the lift", 15.0, |p| !p.shop().is_lift_moving());
+            self.press(KeyCode::KeyE);
+        }
     }
 }
 
@@ -430,7 +461,8 @@ fn the_lift_brings_plants_and_takes_them_back() {
     player.wait(1.5);
     assert!(player.shop().is_lift_moving());
     assert_eq!(patience(&player), before);
-    player.wait_for("the plant", 3.0, |p| p.shop().hands != Hands::Empty);
+    player.take_from_lift();
+    assert!(matches!(player.shop().hands, Hands::Pot(_)));
     player.wait(0.1);
     assert!(patience(&player) < before);
     assert_eq!(ready(&player), [2, 2]);
@@ -442,7 +474,10 @@ fn the_lift_brings_plants_and_takes_them_back() {
     assert_eq!(player.pots().len(), pots);
     player.use_thing(customer);
     assert!(player.pick(&Pick::Fetch("moon_fern".into())));
-    player.wait_for("the plant", 12.0, |p| p.shop().hands != Hands::Empty);
+    // It starts right away, wherever the keeper is.
+    player.wait(0.1);
+    assert!(player.shop().is_lift_moving());
+    player.take_from_lift();
 
     // It costs less than one from a pot, brings half the stars, and its pot is not the shop's.
     let (money, stars) = (player.shop().books.money, player.shop().books.stars);
@@ -461,7 +496,7 @@ fn a_plant_from_the_roof_can_stand_in_the_shop() {
     let lift = player.find(What::Lift);
     player.use_thing(lift);
     assert!(player.pick(&Pick::Fetch("star_cactus".into())));
-    player.wait_for("the plant", 5.0, |p| p.shop().hands != Hands::Empty);
+    player.take_from_lift();
     player.wait(0.1);
     let Hands::Pot(pot) = player.shop().hands else {
         panic!("no plant")
@@ -704,7 +739,7 @@ fn pictures_of_the_farm() {
         player.pick(&Pick::Promise);
         player.wait(2.0);
     }
-    player.wait_for("three customers", 120.0, |p| queue(p).len() >= 3);
+    player.wait_for("two customers", 120.0, |p| queue(p).len() >= 2);
     let first = queue(&player)[0];
     player.use_thing(first);
     shoot(&mut player, "talk");
@@ -713,6 +748,9 @@ fn pictures_of_the_farm() {
     let lift = player.find(What::Lift);
     player.use_thing(lift);
     shoot(&mut player, "list");
+    player.wait_for("a plant on the roof", 300.0, |p| {
+        !p.shop().on_roof().is_empty()
+    });
     let (plant, _) = player.shop().on_roof()[0];
     let plant = plant.id.clone();
     player.pick(&Pick::Fetch(plant));

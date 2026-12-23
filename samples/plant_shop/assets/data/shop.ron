@@ -26,7 +26,7 @@
             // How many evenings an order slip lasts after the one of its day. With None it never runs out.
             slip_days: None,
             // Pictures per second, unless the player chooses something else.
-            frames: 30,
+            frames: 60,
         ),
         Classic: (
             customers: None,

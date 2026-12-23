@@ -3,12 +3,13 @@
 use std::{ops::Range, sync::Arc};
 
 use glam::Mat4;
+use hecs::Entity;
 use wgpu::util::{DeviceExt, TextureDataOrder};
 
 use super::{
     Shared, View,
     gpu::Gpu,
-    mesh::{Instance, Mesh},
+    mesh::{IS_HIGHLIGHTED, IS_IN_VIEW, Instance, Mesh},
 };
 use crate::{
     animation::{Pose, Skeleton},
@@ -16,8 +17,9 @@ use crate::{
         gltf::{MaterialData, MaterialKind},
         texture::{Image, Mask},
     },
+    family::in_view,
     plugins::{Glow, Highlight},
-    scene::{Hidden, Lighting, Scene, Shown, Tint},
+    scene::{Hidden, Lighting, OnlyShadow, Scene, Shown, Tint},
     transform::{Before, Start, Transform, between},
 };
 
@@ -30,8 +32,15 @@ pub struct GpuScene {
     /// covers them all.
     instances: wgpu::Buffer,
     /// Which instances belong to each model.
-    ranges: Vec<Range<u32>>,
+    ranges: Vec<Instances>,
     items: Vec<DrawItem>,
+}
+
+/// A row of instances. Those that only cast a shadow come last.
+#[derive(Clone, Default)]
+struct Instances {
+    visible: Range<u32>,
+    with_shadow: Range<u32>,
 }
 
 /// One mesh with one material, drawn once for every object that uses it.
@@ -96,7 +105,7 @@ impl GpuScene {
             ),
             // Room for some more objects than the layout has.
             instances: instance_buffer(device, scene.objects.len() + 64),
-            ranges: vec![0..0; scene.models.len()],
+            ranges: vec![Instances::default(); scene.models.len()],
             items,
         }
     }
@@ -111,6 +120,7 @@ impl GpuScene {
         );
         type Animated<'a> = (&'a Pose, Option<&'a Before<Pose>>, &'a Arc<Skeleton>);
         type Visible<'a> = (
+            Entity,
             &'a Shown,
             &'a Start,
             &'a Transform,
@@ -118,10 +128,17 @@ impl GpuScene {
             Look<'a>,
             Option<Animated<'a>>,
             Option<&'a Hidden>,
+            Option<&'a OnlyShadow>,
         );
+        // Whoever flies around sees them where they are in the world.
+        let in_view = match view.simulated {
+            Some(_) => in_view(view.world),
+            None => Default::default(),
+        };
+        let to_picture = view.to_picture();
         let mut joints = Vec::new();
         let mut placed = Vec::new();
-        for (shown, start, now, before, look, animated, hidden) in
+        for (entity, shown, start, now, before, look, animated, hidden, only_shadow) in
             view.world.query::<Visible>().iter()
         {
             if hidden.is_some_and(|hidden| hidden.0) {
@@ -129,10 +146,15 @@ impl GpuScene {
             }
             let place = between(before, now, view.alpha);
             // Most things never move, and those keep the exact matrix from the layout.
-            let mut instance = Instance::new(match place == start.0 {
+            let mut matrix = match place == start.0 {
                 true => shown.start,
                 false => place.matrix(),
-            });
+            };
+            let is_in_view = in_view.contains(&entity);
+            if is_in_view {
+                matrix = to_picture * matrix;
+            }
+            let mut instance = Instance::new(matrix);
             let (glow, glow_before, tint, highlight) = look;
             if let Some(glow) = glow {
                 instance.glow = between(glow_before, glow, view.alpha).strength;
@@ -140,19 +162,26 @@ impl GpuScene {
             if let Some(tint) = tint {
                 instance.tint = tint.0.0;
             }
-            instance.highlight = highlight.is_some_and(|highlight| highlight.0).into();
+            if highlight.is_some_and(|highlight| highlight.0) {
+                instance.flags |= IS_HIGHLIGHTED;
+            }
+            if is_in_view {
+                instance.flags |= IS_IN_VIEW;
+            }
             if let Some((pose, pose_before, skeleton)) = animated {
                 instance.first_joint = joints.len() as u32;
                 joints.extend(skeleton.matrices(&between(pose_before, pose, view.alpha)));
             }
-            placed.push((shown.model, shown.order, instance));
+            let only_shadow = only_shadow.is_some_and(|only| only.0);
+            placed.push(((shown.model, only_shadow), shown.order, instance));
         }
         // The world has its own order, which changes when objects get other components.
-        placed.sort_unstable_by_key(|(model, order, _)| (*model, *order));
-        for (model, range) in self.ranges.iter_mut().enumerate() {
-            let start = placed.partition_point(|(other, ..)| *other < model) as u32;
-            let end = placed.partition_point(|(other, ..)| *other <= model) as u32;
-            *range = start..end;
+        placed.sort_unstable_by_key(|(group, order, _)| (*group, *order));
+        for (model, instances) in self.ranges.iter_mut().enumerate() {
+            let before = |group| placed.partition_point(|(other, ..)| *other < group) as u32;
+            let (start, end) = (before((model, false)), before((model + 1, false)));
+            instances.visible = start..before((model, true));
+            instances.with_shadow = start..end;
         }
         let instances: Vec<_> = placed.into_iter().map(|(.., instance)| instance).collect();
         if size_of_val(instances.as_slice()) as u64 > self.instances.size() {
@@ -172,13 +201,15 @@ impl GpuScene {
             |pass, item| {
                 pass.set_bind_group(2, &item.material, &[]);
             },
+            |instances| &instances.visible,
         );
     }
 
-    /// Draws solid things without materials: either those that follow a skeleton or the others.
+    /// Draws solid things without materials into the shadow map: either those that follow a skeleton or
+    /// the others.
     pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>, skinned: bool) {
         let wanted = |item: &DrawItem| item.kind.is_solid() && item.mesh.is_skinned() == skinned;
-        self.draw_items(pass, wanted, |_, _| {});
+        self.draw_items(pass, wanted, |_, _| {}, |instances| &instances.with_shadow);
     }
 
     fn draw_items(
@@ -186,13 +217,14 @@ impl GpuScene {
         pass: &mut wgpu::RenderPass<'_>,
         wanted: impl Fn(&DrawItem) -> bool,
         prepare: impl Fn(&mut wgpu::RenderPass<'_>, &DrawItem),
+        which: impl Fn(&Instances) -> &Range<u32>,
     ) {
         if self.items.is_empty() {
             return;
         }
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for item in self.items.iter().filter(|item| wanted(item)) {
-            let instances = self.ranges[item.model].clone();
+            let instances = which(&self.ranges[item.model]).clone();
             if !instances.is_empty() {
                 prepare(pass, item);
                 item.mesh.draw(pass, instances);

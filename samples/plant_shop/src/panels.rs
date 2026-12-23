@@ -1,5 +1,5 @@
 //! Lists to choose from: seeds, prices, and everything in the evening. They work with the mouse, the
-//! number keys, and the arrow keys with Enter.
+//! number keys, and the arrow keys with Enter. E, Q and Escape close them during the day.
 
 use engine::egui::Align2;
 use engine::prelude::*;
@@ -455,6 +455,11 @@ impl PlantShop {
         let up = input.take_press(KeyCode::ArrowUp);
         let enter = input.take_press(KeyCode::Enter);
         let clicked = self.clicked.take();
+        if self.open.is_some()
+            && (input.take_press(KeyCode::KeyE) | input.take_press(KeyCode::KeyQ))
+        {
+            return self.close();
+        }
         let Some(list) = self.list(world) else {
             // The customer has left, for example.
             return self.close();
@@ -490,7 +495,7 @@ impl PlantShop {
             }
             Pick::Price(share) => self.sell(world, ctx, *share),
             Pick::Decline => self.decline(world),
-            Pick::Fetch(id) => self.order(world, id),
+            Pick::Fetch(id) => self.fetch(world, ctx, id),
             Pick::Promise => self.promise(world),
             Pick::Beds => self.open(Open::Beds),
             Pick::Bed(index) => self.open(Open::Bed(*index)),

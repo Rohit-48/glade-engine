@@ -1,10 +1,14 @@
-//! Plays the game without a window, only with the mouse and keys.
+//! Plays the game without a window, only with the mouse and keys: it turns its head, walks with W, and
+//! uses what the dot is on.
 
 mod farm;
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    f32::consts::{PI, TAU},
+};
 
-use engine::{Runner, SavedGame, Start, Unsaved, prelude::*, random::Random};
+use engine::{Runner, SavedGame, Start, Unsaved, pick::Ray, prelude::*, random::Random};
 
 use crate::{
     PlantShop, Shop, app,
@@ -18,6 +22,9 @@ use crate::{
     pots::{Held, Pot, Spot, free_spots},
 };
 
+/// How far the view turns per unit of mouse movement.
+const RADIANS: f32 = 0.0022;
+
 /// The game, the names of all sounds so far, what may happen in between, and what the player likes to do.
 struct Player(Runner<Shop>, BTreeSet<String>, Interruptions, farm::Habits);
 
@@ -28,8 +35,6 @@ struct Interruptions {
     often: f32,
     random: Option<Random>,
     kind: Interruption,
-    /// Where the player points, which the window says again when it is back.
-    pointer: Option<Vec2>,
     count: usize,
     moments: Vec<Moment>,
 }
@@ -93,7 +98,7 @@ impl Player {
             // Full hands are rare, and the most likely moment to lose something.
             let shop = self.shop();
             let is_holding = matches!(shop.hands, Hands::Pot(_)) || shop.books.lift.is_some();
-            let often = self.2.often * if is_holding { 6.0 } else { 1.0 };
+            let often = self.2.often * if is_holding { 15.0 } else { 1.0 };
             let random = self.2.random.as_mut();
             if random.is_some_and(|random| random.unit() < often) {
                 self.interrupt();
@@ -113,9 +118,11 @@ impl Player {
             let moment = self.moment();
             return self.2.moments.push(moment);
         }
+        // The keys are up then. Whoever comes back goes on with what they did.
+        let input = std::mem::take(&mut self.0.ctx.input);
         self.0.rest().unwrap();
         self.0.wake();
-        self.0.ctx.input.point_at(self.2.pointer);
+        self.0.ctx.input = input;
     }
 
     fn moment(&self) -> Moment {
@@ -130,8 +137,9 @@ impl Player {
         // A pot that somebody carries out is sold, and what has just come from the roof is back there.
         let pots = self.0.world.query::<(&Pot, Option<&ChildOf>)>();
         let mut pots = pots.without::<&Unsaved>();
-        let is_here =
-            |child: Option<&ChildOf>| child.is_none_or(|child| child.parent == self.shop().keeper);
+        let is_here = |child: Option<&ChildOf>| {
+            child.is_none_or(|child| child.parent == self.shop().view.grip)
+        };
         let pots = pots.iter().filter(|(_, child)| is_here(*child));
         let mut pots: Vec<_> = pots.map(|(pot, _)| pot.clone()).collect();
         sort_pots(&mut pots);
@@ -173,73 +181,191 @@ impl Player {
         self.0.ctx.input.release(key);
     }
 
-    fn point_at(&mut self, place: Vec3) {
-        let pointer = self.0.ctx.on_screen(place);
-        self.2.pointer = pointer;
-        self.0.ctx.input.point_at(pointer);
-        self.wait(0.05);
+    fn step(&mut self) {
+        self.wait(1.5 / 60.0);
     }
 
-    fn click(&mut self) {
-        self.0.ctx.input.click();
-        self.wait(0.05);
+    fn feet(&self) -> Vec3 {
+        self.place(self.shop().keeper)
     }
 
-    /// Clicks on something and waits until the keeper is done with it.
+    /// Where the eyes are above a place on the floor.
+    fn eyes(&self, feet: Vec3) -> Vec3 {
+        let eyes = self.0.world.get::<&Eyes>(self.shop().keeper).unwrap();
+        feet + Vec3::Y * eyes.height
+    }
+
+    /// Moves the mouse a bit, so that the dot gets closer to a place. Returns how far it was off, in radians.
+    fn turn_towards(&mut self, place: Vec3) -> f32 {
+        let camera = self.0.ctx.camera;
+        let wanted = Camera::looking_at(camera.position, place, camera.fov_y);
+        let mut left = Vec2::new(camera.yaw - wanted.yaw, camera.pitch - wanted.pitch);
+        left.x = (left.x + PI).rem_euclid(TAU) - PI;
+        // Nobody turns around faster than that.
+        let turn = left.clamp_length_max(400_f32.to_radians() / 60.0) / RADIANS;
+        let input = &mut self.0.ctx.input;
+        input.mouse_motion((turn.x.into(), turn.y.into()));
+        left.length()
+    }
+
+    fn look_at(&mut self, place: Vec3) {
+        for _ in 0..90 {
+            if self.turn_towards(place) < 1e-3 {
+                break;
+            }
+            self.step();
+        }
+        // The game sees where the dot is one step later.
+        self.step();
+    }
+
+    /// Walks around everything that is in the way.
+    fn walk_to(&mut self, place: Vec3) {
+        let mut way = Vec::new();
+        for tries in 0.. {
+            if self.shop().list(&self.0.world).is_some() {
+                // The evening has come, and there is something to read.
+                self.0.ctx.input.release(KeyCode::KeyW);
+                return;
+            }
+            assert!(tries < 1800, "stuck at {} before {place}", self.feet());
+            if tries % 40 == 0 {
+                // Somebody may have pushed them off their way.
+                way = self.shop().paths.find(self.feet(), place);
+                way.reverse();
+            }
+            let Some(point) = way.last() else {
+                break;
+            };
+            let left = (*point - self.feet()).with_y(0.0).length();
+            // They don't stop at once.
+            if left < if way.len() == 1 { 0.16 } else { 0.1 } {
+                way.pop();
+                continue;
+            }
+            let ahead = self.eyes(*point).with_y(self.0.ctx.camera.position.y);
+            match self.turn_towards(ahead) < 0.4 {
+                true => self.0.ctx.input.press(KeyCode::KeyW),
+                false => self.0.ctx.input.release(KeyCode::KeyW),
+            }
+            self.step();
+        }
+        self.0.ctx.input.release(KeyCode::KeyW);
+        self.step();
+    }
+
+    /// Walks to something, looks at it, and uses it.
     #[track_caller]
     fn use_thing(&mut self, thing: Entity) {
-        self.point_at_thing(thing);
-        let hovered = self.shop().hovered;
-        let hit = hovered.map(|e| self.0.world.get::<&Usable>(e).unwrap().what);
-        assert_eq!(hovered, Some(thing), "{hit:?} is in the way");
-        self.click();
+        assert!(self.go_to(thing), "it can't be seen from anywhere");
+        self.press(KeyCode::KeyE);
         self.wait_for("using it", 12.0, Self::is_done);
     }
 
-    /// The same, but somebody may be in the way, or the customer may have left.
+    /// The same, but the customer may have left, or walk away.
     fn try_to_use(&mut self, thing: Entity) {
-        if self.0.world.contains(thing) {
-            self.point_at_thing(thing);
-            if self.shop().hovered == Some(thing) {
-                self.click();
+        match self.go_to(thing) {
+            true => {
+                self.press(KeyCode::KeyE);
                 self.wait_for("using it", 15.0, Self::is_done);
-                return;
             }
+            false => self.wait(0.3),
         }
-        self.wait(0.3);
     }
 
     fn is_done(&self) -> bool {
-        let keeper = self.0.world.get::<&Person>(self.shop().keeper).unwrap();
-        self.shop().plan.is_none() && keeper.is_idle()
+        self.shop().plan.is_none()
     }
 
-    /// Leaves of the plant next to it may hide the middle, so it looks for a part that can be seen.
-    fn point_at_thing(&mut self, thing: Entity) {
-        for aside in [0.0, -0.1, 0.1] {
-            for higher in [0.0, 0.08, 0.2] {
-                // A customer may have left in the meantime.
-                if !self.0.world.contains(thing) {
-                    return;
-                }
-                self.point_beside(thing, Vec3::new(aside, higher, 0.0));
-                if self.shop().hovered == Some(thing) {
-                    return;
+    /// Goes where something can be seen and reached, and puts the dot on it.
+    fn go_to(&mut self, thing: Entity) -> bool {
+        if self.shop().open.is_some() {
+            self.press(KeyCode::KeyQ);
+        }
+        for _ in 0..4 {
+            let feet = self.feet();
+            let (stand, aim) = match self.aim(thing, feet) {
+                Some(aim) => (feet, aim),
+                None => match self.viewpoint(thing) {
+                    Some(there) => there,
+                    None => return false,
+                },
+            };
+            if stand != feet {
+                self.walk_to(stand);
+            }
+            self.look_at(aim);
+            if self.shop().list(&self.0.world).is_some() {
+                return false;
+            }
+            if self.shop().hovered == Some(thing) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The nearest place from where something can be used, and where to look from there.
+    fn viewpoint(&self, thing: Entity) -> Option<(Vec3, Vec3)> {
+        let shop = self.shop();
+        let (feet, there) = (
+            self.feet(),
+            self.0.world.get::<&Transform>(thing).ok()?.position,
+        );
+        let mut stands = Vec::new();
+        for distance in [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8] {
+            for n in 0..16 {
+                let angle = TAU * n as f32 / 16.0;
+                let stand = there.with_y(0.0) + Vec3::new(angle.sin(), 0.0, angle.cos()) * distance;
+                if shop.paths.is_free(stand) {
+                    let way = shop.paths.find(feet, stand);
+                    let corners = std::iter::once(feet).chain(way.iter().copied());
+                    let length: f32 = corners.zip(&way).map(|(a, b)| a.distance(*b)).sum();
+                    stands.push((length, stand));
                 }
             }
         }
+        stands.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut seen = stands.into_iter();
+        seen.find_map(|(_, stand)| Some((stand, self.aim(thing, stand)?)))
     }
 
-    fn point_beside(&mut self, thing: Entity, offset: Vec3) {
-        let height = match self.0.world.get::<&Usable>(thing).unwrap().what {
-            What::Pot => 0.1,
-            What::Spot => 0.005,
-            What::Can => 0.08,
-            What::Customer => 1.4,
-            What::Lift => 1.9,
-            _ => 0.6,
+    /// A part of something that can be seen and reached from a place on the floor.
+    fn aim(&self, thing: Entity, feet: Vec3) -> Option<Vec3> {
+        let world = &self.0.world;
+        let what = world.get::<&Usable>(thing).ok()?.what;
+        let place = world.get::<&Transform>(thing).ok()?.position;
+        let heights = match what {
+            What::Pot => [0.12, 0.2, 0.05],
+            What::Spot => [0.01, 0.01, 0.01],
+            What::Can => [0.1, 0.05, 0.15],
+            What::Customer => [1.3, 1.1, 1.45],
+            What::Lift => [1.2, 1.7, 0.6],
+            What::Counter => [0.7, 0.9, 0.4],
+            _ => [0.5, 0.4, 0.7],
         };
-        self.point_at(self.place(thing) + Vec3::Y * height + offset);
+        let eyes = self.eyes(feet);
+        let across = (place - eyes)
+            .with_y(0.0)
+            .normalize_or_zero()
+            .cross(Vec3::Y);
+        for height in heights {
+            for aside in [0.0, -0.08, 0.08, 0.15, -0.15] {
+                let aim = place + Vec3::Y * height + across * aside;
+                // A gap between two leaves is too small to aim at.
+                let is_clear = [0.0, -0.02, 0.02].into_iter().all(|off| {
+                    let ray = Ray {
+                        origin: eyes,
+                        direction: (aim + across * off - eyes).normalize(),
+                    };
+                    self.shop().look(world, &ray) == Some(thing)
+                });
+                if is_clear {
+                    return Some(aim);
+                }
+            }
+        }
+        None
     }
 
     /// Chooses from the open list with the arrow keys and Enter. False if that can't be chosen.
@@ -436,27 +562,136 @@ fn wrong_uses_change_nothing_and_say_why() {
 }
 
 #[test]
-fn the_keeper_walks_with_keys_and_clicks_but_not_through_things() {
+fn the_keeper_walks_where_they_look_but_not_through_things() {
     let mut player = Player::new();
-    let keeper = player.shop().keeper;
-    let floor = Vec3::new(2.4, 0.0, 0.4);
-    player.point_at(floor);
-    player.click();
-    player.wait(6.0);
-    assert!(
-        player.place(keeper).distance(floor) < 0.1,
-        "{}",
-        player.place(keeper)
-    );
+    let start = player.feet();
+    // The sound of the first step comes after half a stride.
+    player.walk_to(Vec3::new(2.4, 0.0, 0.4));
+    assert!(player.1.contains("step"));
+    assert!(player.feet().distance(Vec3::new(2.4, 0.0, 0.4)) < 0.15);
+    assert!(player.feet().distance(start) > 3.0);
 
     // Straight ahead is the back wall.
+    let ahead = |p: &Player| p.eyes(p.feet()) + Vec3::NEG_Z;
+    let wall = ahead(&player);
+    player.look_at(wall);
     player.0.ctx.input.press(KeyCode::KeyW);
     player.wait(4.0);
-    let there = player.place(keeper);
+    let there = player.feet();
     assert!(there.z < -1.0 && there.z > -2.6, "{there}");
     player.0.ctx.input.release(KeyCode::KeyW);
     player.wait(0.5);
-    assert!(player.place(keeper).distance(there) < 0.05);
+    assert!(player.feet().distance(there) < 0.05);
+
+    // D goes to the right of where they look, and backwards is slower for nobody.
+    player.0.ctx.input.press(KeyCode::KeyS);
+    player.wait(0.5);
+    player.0.ctx.input.release(KeyCode::KeyS);
+    player.wait(0.5);
+    let before = player.feet();
+    assert!(before.z > there.z + 0.8, "{before}");
+    player.0.ctx.input.press(KeyCode::KeyD);
+    player.wait(0.3);
+    player.0.ctx.input.release(KeyCode::KeyD);
+    let moved = player.feet() - before;
+    // They step over the edge of the rug there, which may push them aside a little.
+    let right = Quat::from_rotation_y(player.0.ctx.camera.yaw) * Vec3::X;
+    assert!(moved.dot(right) > 0.3, "{moved}");
+    assert!(moved.reject_from(right).length() < 0.06, "{moved}");
+}
+
+#[test]
+fn a_list_frees_the_mouse_and_the_menu_too() {
+    let mut player = Player::new();
+    let is_caught = |p: &Player| p.0.ctx.input.is_caught();
+    assert!(is_caught(&player));
+    let cabinet = player.find(What::Seeds);
+    for key in [KeyCode::KeyE, KeyCode::KeyQ] {
+        player.use_thing(cabinet);
+        assert_eq!(player.shop().open, Some(Open::Seeds));
+        player.step();
+        assert!(!is_caught(&player));
+        // Nobody walks or turns around while they read.
+        let (feet, camera) = (player.feet(), player.0.ctx.camera);
+        player.0.ctx.input.press(KeyCode::KeyS);
+        player.0.ctx.input.mouse_motion((300.0, 0.0));
+        player.wait(0.5);
+        player.0.ctx.input.release(KeyCode::KeyS);
+        assert_eq!((player.feet(), player.0.ctx.camera), (feet, camera));
+        player.press(key);
+        assert_eq!((player.shop().open, is_caught(&player)), (None, true));
+    }
+    player.0.ctx.open_menu();
+    engine::headless::render_with_ui(&mut player.0, 64, 36).unwrap();
+    player.step();
+    assert!(!is_caught(&player));
+}
+
+#[test]
+fn things_out_of_reach_stay_where_they_are() {
+    let mut player = Player::new();
+    let (cactus, _) = player.pots()[0];
+    player.walk_to(Vec3::new(2.4, 0.0, 0.4));
+    let there = player.place(cactus) + Vec3::Y * 0.1;
+    player.look_at(there);
+    assert_eq!(player.shop().hovered, None);
+    player.press(KeyCode::KeyE);
+    assert_eq!(player.shop().hands, Hands::Empty);
+
+    // Whoever walks away while they work has done nothing.
+    let soil = player.find(What::Soil);
+    assert!(player.go_to(soil));
+    player.press(KeyCode::KeyE);
+    assert!(player.shop().plan.is_some());
+    let far = Vec3::new(2.4, 0.0, 0.4);
+    let start = player.0.world.get::<&Transform>(soil).unwrap().position;
+    player
+        .0
+        .world
+        .get::<&mut Transform>(player.shop().keeper)
+        .unwrap()
+        .position = far;
+    assert!(far.distance(start) > 3.0);
+    player.wait_for("the end", 2.0, Player::is_done);
+    assert_eq!(player.shop().hands, Hands::Empty);
+}
+
+#[test]
+fn the_settings_of_the_eyes_count() {
+    let mut player = Player::new();
+    let turned = |player: &mut Player| {
+        let before = player.0.ctx.camera.yaw;
+        player.0.ctx.input.mouse_motion((-100.0, 0.0));
+        player.step();
+        player.0.ctx.camera.yaw - before
+    };
+    let normal = turned(&mut player);
+    assert!((normal - 100.0 * RADIANS).abs() < 1e-5);
+    player.0.ctx.settings.set_number("Mouse speed", 200.0);
+    assert!((turned(&mut player) - 2.0 * normal).abs() < 1e-5);
+
+    let narrow = player.0.ctx.camera.fov_y;
+    player.0.ctx.settings.set_number("Field of view", 110.0);
+    player.step();
+    assert!(player.0.ctx.camera.fov_y > narrow + 0.2);
+
+    // The eyes stay level, unless the player wants to feel each step.
+    for (choice, moves) in [("Off", false), ("On", true)] {
+        player.0.ctx.settings.choose("Head movement", choice);
+        let middle = player.eyes(player.feet()) + Vec3::X;
+        player.look_at(middle);
+        player.0.ctx.input.press(KeyCode::KeyW);
+        let mut heights = Vec::new();
+        for _ in 0..50 {
+            player.step();
+            heights.push(player.0.ctx.camera.position.y);
+        }
+        player.0.ctx.input.release(KeyCode::KeyW);
+        let lowest = heights.iter().copied().fold(f32::MAX, f32::min);
+        let highest = heights.iter().copied().fold(f32::MIN, f32::max);
+        assert_eq!(highest - lowest > 0.03, moves, "{lowest} {highest}");
+        player.walk_to(Vec3::new(-1.75, 0.0, -0.98));
+    }
 }
 
 #[test]
@@ -761,7 +996,7 @@ fn upgrades_appear_and_work() {
     assert_eq!(player.shop().books.money, 1000 - bought);
     player.pick(&Pick::NextDay);
 
-    // The new stand is in the way, so the keeper walks around it to a pot that stands on it.
+    // The new stand is in the way.
     let stand = Vec3::new(-2.4, 0.0, 1.15);
     assert!(!player.shop().paths.is_free(stand));
     let mut pots = player.pots();
@@ -890,6 +1125,32 @@ fn a_saved_shop_comes_back_as_it_was() {
     again.play_day();
     assert_eq!(again.shop().books.day, 2);
     assert_ne!(again.shop().books.phase, Phase::Open);
+}
+
+/// The file comes from the version that still looked at the shop from above.
+#[test]
+fn a_shop_from_before_first_person_goes_on() {
+    let text = include_str!("play/old_saves/view_from_above.ron");
+    let mut player = Player::cosy();
+    player
+        .0
+        .load_game(SavedGame::from_text(text).unwrap())
+        .unwrap();
+    // The keeper stands where they stood, and looks where they looked.
+    let camera = player.0.ctx.camera;
+    let there = Vec3::new(-1.334_869_7, 1.6, -1.796_707_3);
+    assert!(camera.position.distance(there) < 0.01, "{camera:?}");
+    let ahead = Quat::from_xyzw(0.0, 0.971_745_9, 0.0, 0.236_029_6) * Vec3::Z;
+    let looks = Quat::from_rotation_y(camera.yaw) * Vec3::NEG_Z;
+    assert!(ahead.distance(looks) < 0.01, "{ahead} {looks}");
+
+    let books = &player.shop().books;
+    assert_eq!((books.money, books.door.came), (30, 2));
+    let ready = books.beds.iter().map(|bed| bed.ready.len());
+    assert_eq!(ready.collect::<Vec<_>>(), [3, 2]);
+    assert_eq!(player.customers().len(), 2);
+    player.play_day();
+    assert!(player.shop().books.ledger.sold > 0);
 }
 
 #[test]
@@ -1144,4 +1405,79 @@ fn both_modes_can_be_chosen_in_the_settings() {
     assert_eq!(mode(&player), Mode::Cosy);
     let screen = &player.0.ctx.screen;
     assert_eq!((screen.frame_limit, screen.resolution), (None, 0.75));
+}
+
+/// Writes pictures of what the keeper sees into `target`. Run with `--ignored`.
+#[test]
+#[ignore = "only writes pictures"]
+fn pictures_through_the_eyes() {
+    let mut player = Player::cosy();
+    let shoot = |player: &mut Player, name: &str| {
+        // The first one only measures the text.
+        for _ in 0..2 {
+            let picture = engine::headless::render_with_ui(&mut player.0, 1280, 720).unwrap();
+            let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target");
+            picture.save(format!("{folder}/eyes_{name}.png")).unwrap();
+        }
+    };
+    shoot(&mut player, "start");
+    let look = |player: &mut Player, from: [f32; 2], at: [f32; 3]| {
+        player.walk_to(Vec3::new(from[0], 0.0, from[1]));
+        player.look_at(Vec3::from(at));
+        player.wait(0.5);
+    };
+    for (name, from, at) in [
+        ("shop", [-4.2, -0.9], [2.0, 1.0, 0.2]),
+        ("shop_back", [3.9, 0.2], [-2.0, 1.1, -0.3]),
+        ("ceiling", [0.0, -1.0], [0.3, 4.0, 0.2]),
+        ("window", [2.6, 0.6], [2.8, 1.2, 6.0]),
+        ("door", [2.6, -0.4], [3.05, 1.2, -2.6]),
+        ("back", [-1.0, 0.9], [-1.4, 1.2, -2.3]),
+        ("end", [-2.9, 0.6], [-5.2, 1.0, -0.4]),
+    ] {
+        look(&mut player, from, at);
+        shoot(&mut player, name);
+    }
+
+    // Everything that can be in the hands, at rest and in the middle of the work.
+    let middle = |player: &mut Player, thing: Entity, name: &str| {
+        assert!(player.go_to(thing));
+        shoot(player, &format!("{name}_before"));
+        player.press(KeyCode::KeyE);
+        let half = |p: &Player| {
+            p.shop()
+                .plan
+                .as_ref()
+                .is_none_or(|plan| plan.progress() > 0.45)
+        };
+        player.wait_for("the middle", 5.0, half);
+        shoot(player, name);
+        player.wait_for("the end", 5.0, Player::is_done);
+        player.wait(0.5);
+    };
+    let (empty, _) = player.pots().pop().unwrap();
+    *player.0.world.get::<&mut Pot>(empty).unwrap() = Pot::default();
+    let soil = player.find(What::Soil);
+    middle(&mut player, soil, "hand_scoop");
+    middle(&mut player, empty, "hand_soil");
+    let seeds = player.find(What::Seeds);
+    player.use_thing(seeds);
+    shoot(&mut player, "list");
+    player.pick(&Pick::Seed("moon_fern".into()));
+    middle(&mut player, empty, "hand_seed");
+    let can = player.find(What::Can);
+    middle(&mut player, can, "hand_take");
+    middle(&mut player, empty, "hand_water");
+    player.press(KeyCode::KeyQ);
+    let (pot, _) = player.pots()[0];
+    middle(&mut player, pot, "hand_pot");
+    player.wait_for("customers", 90.0, |p| {
+        p.shop().line.waiting(&p.0.world).len() >= 2
+    });
+    let first = player.shop().line.waiting(&player.0.world)[0];
+    assert!(player.go_to(first));
+    shoot(&mut player, "customer");
+    player.press(KeyCode::KeyE);
+    player.wait(0.2);
+    shoot(&mut player, "sale");
 }

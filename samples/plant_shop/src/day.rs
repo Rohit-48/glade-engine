@@ -11,7 +11,6 @@ use crate::{
     farm::{Bed, Lift, Slip},
     hands::Hands,
     lessons::Lesson,
-    people::Person,
     pots,
 };
 
@@ -200,11 +199,11 @@ impl PlantShop {
         };
         self.books.door = opening(&self.data.rules);
         self.enter(Phase::Open);
-        // Something new may stand where the keeper was.
-        let keeper = world.query_one_mut::<(&mut Person, &mut Transform, &Start)>(self.keeper);
-        if let Ok((person, place, Start(start))) = keeper {
-            person.stop();
+        // Behind the counter, where a day starts.
+        let keeper = world.query_one_mut::<(&mut Eyes, &mut Transform, &Start)>(self.keeper);
+        if let Ok((eyes, place, Start(start))) = keeper {
             *place = *start;
+            eyes.arrive();
         }
     }
 

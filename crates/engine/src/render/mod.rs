@@ -64,12 +64,27 @@ pub(crate) struct View<'a> {
     /// Width of the picture divided by its height.
     pub aspect: f32,
     pub camera: Camera,
+    /// The camera as it was at this moment of the simulation. `camera` may have turned a little further
+    /// already. None if the picture is seen from somewhere else than the game's camera.
+    pub simulated: Option<Camera>,
     /// Distance along the view direction that is sharp.
     pub focus_distance: f32,
     /// Simulated seconds since the start.
     pub time: f32,
     /// Size of the scene's picture compared to the finished one.
     pub resolution: f32,
+}
+
+impl View<'_> {
+    /// Moves things with an `InView` from where the simulation has them to where this picture needs them.
+    pub fn to_picture(&self) -> glam::Mat4 {
+        match self.simulated {
+            Some(simulated) if simulated != self.camera => {
+                self.camera.matrix() * simulated.matrix().inverse()
+            }
+            _ => glam::Mat4::IDENTITY,
+        }
+    }
 }
 
 /// When a feature draws.
@@ -581,6 +596,7 @@ mod tests {
             alpha: 1.0,
             aspect: 2.0,
             camera,
+            simulated: None,
             focus_distance: 3.0,
             time: 0.0,
             resolution: 1.0,

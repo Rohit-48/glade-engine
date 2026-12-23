@@ -1,5 +1,7 @@
 //! Renders real frames, so these tests need a GPU.
 
+use std::f32::consts::FRAC_PI_2;
+
 use engine::{Runner, headless, image::RgbaImage, prelude::*};
 
 use crate::{Shop, app, pots::Pot};
@@ -24,6 +26,11 @@ fn brightness(picture: &RgbaImage) -> u64 {
 #[test]
 fn every_part_of_the_look_shows() {
     let mut game = shop();
+    // Along the shop: the window is on the right then, and the lamps are on the left.
+    (game.ctx.camera.yaw, game.ctx.camera.pitch) = (-FRAC_PI_2, 0.0);
+    for _ in 0..2 {
+        game.step().unwrap();
+    }
     let normal = shoot(&game);
     assert!(
         shoot(&game) == normal,

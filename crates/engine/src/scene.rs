@@ -221,6 +221,11 @@ impl Default for Tint {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hidden(pub bool);
 
+/// While this is true, only the shadow of an object is drawn, for example of somebody whose eyes the
+/// player sees through.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct OnlyShadow(pub bool);
+
 impl Object {
     /// Something made from the prefab that `Scene::from_parts` gives to each model.
     #[cfg(test)]

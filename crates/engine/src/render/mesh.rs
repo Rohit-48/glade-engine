@@ -15,6 +15,11 @@ struct Vertex {
     paint: Vec3,
 }
 
+/// Its outline should stand out. These must match `common.wgsl`.
+pub const IS_HIGHLIGHTED: u32 = 1;
+/// Nothing in the world is in front of it.
+pub const IS_IN_VIEW: u32 = 2;
+
 /// Per-object data. Every object is drawn as an instance, even when there is only one.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -27,8 +32,8 @@ pub struct Instance {
     pub glow: f32,
     /// Where the matrices of its skeleton start.
     pub first_joint: u32,
-    /// 1 if its outline should stand out.
-    pub highlight: u32,
+    /// `IS_HIGHLIGHTED` and `IS_IN_VIEW`.
+    pub flags: u32,
 }
 
 impl Instance {
@@ -39,7 +44,7 @@ impl Instance {
             tint: [1.0; 3],
             glow: 1.0,
             first_joint: 0,
-            highlight: 0,
+            flags: 0,
         }
     }
 }

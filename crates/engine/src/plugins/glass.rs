@@ -446,7 +446,7 @@ fn create_pipelines(device: &wgpu::Device, layout: &wgpu::PipelineLayout) -> Res
             (MaterialKind::Glow, pipeline("fs_glow", None, false)),
             // Depth of field should blur the vessel by its own distance, not by the wall's.
             (MaterialKind::Glass, pipeline("fs_front", back, true)),
-            (MaterialKind::Window, pipeline("fs_window", back, false)),
+            (MaterialKind::Window, pipeline("fs_window", None, false)),
         ]
     })
 }

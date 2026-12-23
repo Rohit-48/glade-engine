@@ -22,9 +22,9 @@ fn ramp_light(world: vec3f, normal: vec3f) -> vec3f {
     return combine_light(fill, direct, pool);
 }
 
-fn combine_light(fill: f32, direct: f32, pool: f32) -> vec3f {
-    let amount = fill + direct * (frame.sun_strength + frame.pool_strength * pool);
-    return sample_ramp(amount) * (1.0 + direct * pool * frame.pool_glow);
+fn combine_light(fill: f32, direct: f32, pool: Pool) -> vec3f {
+    let sun = frame.sun_strength + frame.pool_strength * pool.light + frame.sun_open * pool.beyond;
+    return sample_ramp(fill + direct * sun) * (1.0 + direct * pool.light * frame.pool_glow);
 }
 
 fn sample_ramp(amount: f32) -> vec3f {
@@ -54,17 +54,23 @@ fn sun_visibility(world: vec3f, normal: vec3f, facing: f32) -> f32 {
     return sum / 16.0;
 }
 
+struct Pool {
+    light: f32,
+    // 1 where the leaves don't reach.
+    beyond: f32,
+}
+
 // The gap in the leaves: a cone of light with the leaf mask projected through it.
-fn pool_light(world: vec3f) -> f32 {
+fn pool_light(world: vec3f) -> Pool {
     let from_light = world - frame.pool_position;
     let depth = dot(from_light, frame.pool_forward);
     if depth <= 0.0 {
-        return 0.0;
+        return Pool(0.0, 1.0);
     }
     let disc = vec2f(dot(from_light, frame.pool_right), dot(from_light, frame.pool_up)) / depth;
     let rim = 1.0 - smoothstep(1.0 - frame.pool_edge, 1.0, length(disc));
     let leaves = textureSampleLevel(leaf_mask, leaf_sampler, disc * vec2f(0.5, -0.5) + 0.5, 0.0).r;
-    return rim * leaves;
+    return Pool(rim * leaves, 1.0 - rim);
 }
 
 // Light of the small lamps around a point. It comes on top of the ramp.

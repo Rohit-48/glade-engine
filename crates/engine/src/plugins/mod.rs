@@ -1,6 +1,7 @@
 //! Features that a game switches on with `App::plugins`.
 
 mod audio;
+mod first_person;
 mod foliage;
 mod glass;
 mod grass;
@@ -15,6 +16,7 @@ use crate::game::{Plugin, Plugins};
 
 pub use audio::Audio;
 pub(crate) use audio::Sounds;
+pub use first_person::{Eyes, FirstPerson};
 pub use foliage::{Foliage, FoliageStyle};
 pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow, WindowStyle};
 pub use grass::{BendsGrass, Grass, GrassStyle, Moss};
@@ -40,6 +42,7 @@ pub(crate) fn owner(name: &str) -> Option<&'static str> {
         "grass" | "moss" | "bends_grass" => Some("Grass"),
         "foliage" => Some("Foliage"),
         "glass" | "filling" | "glow" | "window" => Some("Glass"),
+        "eyes" => Some("FirstPerson"),
         "lamp" => Some("Lamps"),
         "outlines" | "highlight" => Some("Outlines"),
         "panels" => Some("Panels"),

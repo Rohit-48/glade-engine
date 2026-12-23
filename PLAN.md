@@ -757,3 +757,26 @@ What makes the look, most important first:
   - Liked plants: with weights 3, 3, 1, 1, 1, 1 the sum is 10, so each liked plant is asked for in 3 of 10 cases.
   - The lift starts and stops softly: its height follows `3t^2 - 2t^3` instead of `t`. At both ends the slope of that curve is 0, which means no speed.
   - Screenshots: `docs/shots/shop_c0_lift.png`, `docs/shots/shop_c0_slip.png`.
+- 23 Dec 2026: **Plant shop, stage 1 of the places: first person, done.** `LIFE_PLAN.md` was rewritten first, after the user's message.
+  - The view from above is gone. The mouse looks, WASD walks, E or click uses what the dot is on. Hands show what they hold and move while they work.
+  - The shop was fixed for eyes at 1.6 m: bars under the glass, window panes seen from both sides, a landscape outside, a grow lamp above eye height, a filled end wall.
+  - Checked: fmt, clippy, 189 tests, no wgpu errors. A script plays with keys and mouse movement only: 4 x 200 days in both modes, with pots and with the farm alone.
+    Everybody was helped within 11.2 s (limit 20 s). A real saved game of C0 loads, in a test and in a window.
+  - The template's picture is identical. In the glade, 3, 1 and 6 pixels out of 2 million differ by 1 of 255, because the light formula has a new term.
+  - In a window of 1902 x 1033: 60 pictures per second with the automatic limit, 120 without a limit, which is what the screen can show. The longest wait
+    between two was 18.5 ms.
+  - Times at 1080p, release build, the shop with every upgrade and 8 customers (`--busy`):
+
+    | Game | Shadow | Shapes | Opaque | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest | Save |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop | 0.41 | 0.42 | 1.64 | 0.19 | | 0.45 | 0.16 | | 0.19 | 0.12 | 3.64 ms | 0.05 ms | 0.23 ms | 1.22 ms |
+    | glade | 0.23 | | 0.54 | 0.91 | 0.85 | | 0.33 | 1.16 | 0.20 | 0.12 | 4.39 ms | 0.11 ms | 0.27 ms | 0.53 ms |
+    | template | 0.03 | | 0.38 | | | | | 1.05 | 0.18 | 0.11 | 1.77 ms | under 0.01 ms | 0.04 ms | 0.02 ms |
+
+  - Looking: the mouse changes two angles, one around the vertical axis and one up and down. The second stops before 90 degrees, or the view would tip over.
+  - Sliding along a wall: what is left of a step is the part of the movement along the wall. For a wall with the direction `n` that is `v - (v . n) n`.
+  - Field of view: the setting is the width of the view. The camera needs the height: `2 atan(tan(width / 2) * 9 / 16)`.
+  - Finding what the dot is on: a ray is first tested against a box around each object, then against boxes around groups of 24 triangles. Only where it hits
+    a box do the triangles count. It stops when the next box is further away than the best hit. That made it about 15 times faster.
+  - A rotation can be written in two ways, `q` and `-q`. A saved game changed by being loaded, until people who don't turn kept their numbers.
+  - Screenshots: `docs/shots/shop_l1_shop.png`, `docs/shots/shop_l1_sale.png`.

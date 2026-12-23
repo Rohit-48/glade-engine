@@ -19,7 +19,7 @@ use winit::{
     },
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
-    window::{Window, WindowId, WindowLevel},
+    window::{CursorGrabMode, Window, WindowId, WindowLevel},
 };
 
 use crate::{
@@ -32,7 +32,6 @@ use crate::{
     runner::Runner,
     save::Convert,
     screen::{Pace, Place},
-    settings::Choice,
     style::Section,
     time::FixedStep,
 };
@@ -119,8 +118,20 @@ impl App {
     /// Lets the player choose something in the settings. The first option is the default. Read it with
     /// `Settings::choice`.
     pub fn choice(mut self, name: &'static str, options: &'static [&'static str]) -> Self {
-        assert!(!options.is_empty(), "{name} needs options");
-        self.setup.choices.push(Choice { name, options });
+        self.setup.choice(name, options);
+        self
+    }
+
+    /// Lets the player choose a number with a slider in the settings. `limits` are the least, the most and
+    /// the default. `unit` follows the number. Read it with `Settings::number`.
+    pub fn number(
+        mut self,
+        name: &'static str,
+        limits: (f32, f32, f32),
+        step: f32,
+        unit: &'static str,
+    ) -> Self {
+        self.setup.number(name, limits, step, unit);
         self
     }
 
@@ -257,7 +268,9 @@ fn run_window<G: Game>(runner: Runner<G>, rests: bool) -> Result<()> {
         rests,
         woken: None,
         pictures: 0,
+        longest: 0.0,
         pointer: None,
+        last_mouse: None,
         running: None,
         failure: None,
     };
@@ -287,10 +300,13 @@ struct Windowed<G> {
     rests: bool,
     /// When the game last went on after a rest.
     woken: Option<Instant>,
-    /// Pictures since the game began to rest.
+    /// Pictures since the game last began to rest or went on, and the longest time between two, in seconds.
     pictures: u32,
+    longest: f32,
     /// The last event that has moved the mouse, if it is over the window.
     pointer: Option<WindowEvent>,
+    /// Only with `leaves_mouse_alone`.
+    last_mouse: Option<PhysicalPosition<f64>>,
     // None until the event loop starts, because winit only allows windows after that.
     running: Option<Running>,
     failure: Option<anyhow::Error>,
@@ -302,6 +318,8 @@ struct Running {
     /// Which scene the renderer has, see `Runner::scene_number`.
     scene_number: u32,
     on_top: bool,
+    /// The mouse is hidden and can't leave the window.
+    has_mouse: bool,
     /// At least one picture is there.
     has_drawn: bool,
 }
@@ -321,6 +339,42 @@ impl Running {
         Some(Vec2::new(x, -y))
     }
 
+    /// Hides the mouse and keeps it in the window, or gives it back.
+    fn catch_mouse(&mut self, catch: bool) {
+        let catch = catch && self.window.has_focus();
+        if self.has_mouse == catch {
+            return;
+        }
+        self.has_mouse = catch;
+        // The user interface should forget where it was.
+        if catch {
+            let device_id = DeviceId::dummy();
+            self.renderer
+                .on_event(&WindowEvent::CursorLeft { device_id });
+        }
+        if leaves_mouse_alone() {
+            return;
+        }
+        let window = &self.window;
+        let caught = match catch {
+            true => {
+                // It may be over another window, and the next click would go there.
+                let size = window.inner_size();
+                let middle = PhysicalPosition::new(size.width / 2, size.height / 2);
+                // Some systems can hold it in place, others only inside the window.
+                window
+                    .set_cursor_position(middle)
+                    .and_then(|()| window.set_cursor_grab(CursorGrabMode::Locked))
+                    .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
+            }
+            false => window.set_cursor_grab(CursorGrabMode::None),
+        };
+        if let Err(error) = caught {
+            log::warn!("could not catch the mouse: {error}");
+        }
+        window.set_cursor_visible(!catch);
+    }
+
     /// Where the window is now. None while it is minimised.
     fn place(&self, before: Option<Place>) -> Option<Place> {
         if self.window.is_minimized() == Some(true) {
@@ -337,6 +391,12 @@ impl Running {
         }
         Some(place)
     }
+}
+
+/// For tests that run while somebody else uses the computer: the mouse stays free, and turns the view by moving
+/// over the window.
+fn leaves_mouse_alone() -> bool {
+    std::env::var_os("ENGINE_LEAVE_MOUSE").is_some()
 }
 
 impl<G: Game> Windowed<G> {
@@ -369,6 +429,7 @@ impl<G: Game> Windowed<G> {
             renderer,
             scene_number: self.runner.scene_number,
             on_top: false,
+            has_mouse: false,
             has_drawn: false,
         });
         Ok(())
@@ -383,6 +444,16 @@ impl<G: Game> Windowed<G> {
             return Ok(());
         }
         self.runner.rest()?;
+        let active = self
+            .woken
+            .map_or(0.0, |woken| woken.elapsed().as_secs_f32());
+        if active > 0.0 {
+            log::debug!(
+                "{:.1} pictures per second, the longest took {:.1} ms",
+                self.pictures as f32 / active,
+                self.longest * 1000.0
+            );
+        }
         self.pictures = 0;
         log::info!("resting");
         Ok(())
@@ -396,6 +467,7 @@ impl<G: Game> Windowed<G> {
             (self.last_frame, self.woken) = (now, Some(now));
             self.pace = Pace::new(now);
             log::info!("going on, {} pictures were needed", self.pictures);
+            (self.pictures, self.longest) = (0, 0.0);
         }
     }
 
@@ -432,6 +504,7 @@ impl<G: Game> Windowed<G> {
         };
         let now = Instant::now();
         let elapsed = now - self.last_frame;
+        self.longest = self.longest.max(elapsed.as_secs_f32());
         self.last_frame = now;
         // While resting, Windows may still ask for a picture, for example of another size. That shows the
         // same moment again.
@@ -452,6 +525,7 @@ impl<G: Game> Windowed<G> {
         }
 
         self.pictures += 1;
+        runner.ctx.needs_mouse = running.renderer.is_panel_open();
         let had_input = !runner.ctx.menu.is_open();
         let save_style = running.renderer.render(runner, self.clock.alpha())?;
         if running.on_top != runner.ctx.screen.on_top {
@@ -464,6 +538,7 @@ impl<G: Game> Windowed<G> {
         if had_input && runner.ctx.menu.is_open() {
             runner.ctx.input.clear();
         }
+        running.catch_mouse(runner.ctx.input.caught && !runner.is_resting());
         if save_style {
             match runner.ctx.style.save(&asset_path("style.ron")) {
                 Ok(()) => log::info!("saved style.ron"),
@@ -531,7 +606,24 @@ impl<G: Game> ApplicationHandler for Windowed<G> {
             return;
         }
         let ctx = &mut self.runner.ctx;
-        let used_by_ui = running.renderer.on_event(&event) || ctx.menu.is_open();
+        let is_mouse = matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+        );
+        // A hidden mouse can't be on a button.
+        let used_by_ui = match running.has_mouse && is_mouse {
+            true => false,
+            false => running.renderer.on_event(&event) || ctx.menu.is_open(),
+        };
+        if leaves_mouse_alone()
+            && let WindowEvent::CursorMoved { position, .. } = &event
+        {
+            let before = self.last_mouse.replace(*position).unwrap_or(*position);
+            ctx.input
+                .mouse_motion((position.x - before.x, position.y - before.y));
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => running.renderer.resize(size),
@@ -577,6 +669,7 @@ impl<G: Game> ApplicationHandler for Windowed<G> {
             }
             WindowEvent::Focused(false) => {
                 ctx.input.clear();
+                running.catch_mouse(false);
                 let result = self.rest();
                 self.stop_on_error(event_loop, result);
             }

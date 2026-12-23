@@ -19,6 +19,9 @@ pub const BODY: Walker = Walker {
 };
 /// How quickly people turn, see `approach`.
 const TURN: f32 = 12.0;
+/// How close somebody can come to the player, and how quickly the player steps back.
+const PERSONAL_SPACE: f32 = 0.55;
+const GIVE_WAY: f32 = 0.8;
 /// The door notices people who are closer than this.
 const DOOR_REACH: f32 = 1.2;
 
@@ -45,9 +48,6 @@ pub struct Person {
     /// A clip that they play while they stand, and the seconds left. It keeps them from nothing.
     #[serde(skip)]
     pub gesture: Option<(&'static str, f32)>,
-    /// They were moved by the keys in this step.
-    #[serde(skip)]
-    pub steered: Vec3,
     #[serde(skip)]
     clips: ClipPlayer,
 }
@@ -62,7 +62,6 @@ impl Default for Person {
             carries: false,
             busy: None,
             gesture: None,
-            steered: Vec3::ZERO,
             clips: ClipPlayer::default(),
         }
     }
@@ -72,11 +71,6 @@ impl Person {
     /// Whether they stand still and have nothing to do.
     pub fn is_idle(&self) -> bool {
         self.way.is_empty() && self.busy.is_none()
-    }
-
-    pub fn stop(&mut self) {
-        self.way.clear();
-        (self.busy, self.gesture, self.look_at) = (None, None, None);
     }
 
     pub fn go(&mut self, paths: &Paths, from: Vec3, to: Vec3) {
@@ -92,16 +86,24 @@ pub fn step(world: &mut World, ctx: &mut Context) {
         &'a mut Transform,
         &'a mut Pose,
         &'a Arc<Skeleton>,
+        Option<&'a Eyes>,
     );
-    for (person, place, pose, skeleton) in world.query_mut::<Someone>() {
+    for (person, place, pose, skeleton, eyes) in world.query_mut::<Someone>() {
+        if let Some(eyes) = eyes {
+            // The player moves them. What is left is their shadow, which should walk too.
+            person.busy = person.busy.filter(|(_, left)| *left > dt);
+            person.busy.iter_mut().for_each(|(_, left)| *left -= dt);
+            let moved = eyes.pace() * eyes.speed * dt;
+            animate(person, pose, skeleton, moved, dt);
+            continue;
+        }
         let before = place.position;
         match &mut person.busy {
             Some((_, left)) if *left > dt => *left -= dt,
             Some(_) => person.busy = None,
             None => follow(&mut person.way, &mut place.position, person.speed * dt),
         }
-        let moved = place.position - before + std::mem::take(&mut person.steered);
-        let moved = moved.with_y(0.0);
+        let moved = (place.position - before).with_y(0.0);
         let ahead = match person.look_at {
             _ if moved.length() > 1e-4 => moved,
             Some(point) => (point - place.position).with_y(0.0),
@@ -114,6 +116,28 @@ pub fn step(world: &mut World, ctx: &mut Context) {
         // One foot lands after a quarter of the walk clip and the other after three.
         if moved.length() > 1e-4 && (person.clips.passed(0.25) || person.clips.passed(0.75)) {
             ctx.play("step", place.position);
+        }
+    }
+    keep_distance(world, ctx);
+}
+
+/// Nobody wants a face right in front of their eyes, so the player gives way to others. They can still push
+/// past somebody, only slower.
+fn keep_distance(world: &mut World, ctx: &Context) {
+    let mut people = world
+        .query::<&Transform>()
+        .with::<&Person>()
+        .without::<&Eyes>();
+    let others: Vec<_> = people.iter().map(|place| place.position).collect();
+    drop(people);
+    for (_, place) in world.query_mut::<(&Eyes, &mut Transform)>() {
+        for other in &others {
+            let away = (place.position - other).with_y(0.0);
+            let missing = PERSONAL_SPACE - away.length();
+            if missing > 0.0 {
+                let push = away.normalize_or(Vec3::X) * missing.min(GIVE_WAY * ctx.dt());
+                place.position = ctx.physics().walk(&BODY, place.position, push).feet;
+            }
         }
     }
 }

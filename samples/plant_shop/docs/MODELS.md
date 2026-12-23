@@ -19,10 +19,11 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 |---|---|---|
 | `ship` | 11.6 x 4.7 x 5.9 | Outer hull with landing feet. Its origin is on the shop's floor, the ground is at -1.35. The window opening must fit `ship_window` |
 | `ship_window` | 8.5 x 2.2 x 4.1 | Only the pane, one layer, material `window` |
-| `room` | 11.2 x 3.2 x 5.4 | Floor, walls and ribs, seen from inside. Same origin as `ship` |
+| `room` | 11.2 x 3.2 x 5.4 | Floor, walls, ribs, and the bars under the window. The player stands in it, eyes at 1.6. Same origin as `ship` |
 | `door` | 1.54 x 2.25 x 0.57 | Frame, and the dark airlock behind it. The mesh `col_door` is never drawn, it keeps the keeper out |
 | `door_panel` | 0.6 x 2.03 x 0.1 | One half of the door, used twice, so it looks the same from left to right. Slides 0.56 to the side |
-| `ground` | 120 x 0.3 x 120 | Slabs and landing pad |
+| `ground` | 30 x 0.3 x 24 | Slabs and landing pad |
+| `meadow` | 940 x 75 x 940 | Grass, hills and trees around the ground, only to be looked at. Origin in the middle, on the ground |
 | `roof_unit` | 2.5 x 0.7 x 1.3 | On the roof |
 | `antenna` | 0.7 x 1.2 x 0.7 | On the roof |
 | `farm_bed` | 1.0 x 0.57 x 0.46 | A box of soil on the roof, up to six in a row. Origin in the middle, on the soil: up to three plants grow there |
@@ -51,9 +52,11 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `mat`, `rug` | 1.5 x 0.8, 2.1 x 1.7 | Flat, under 0.05 high |
 | `soil_scoop` | 0.31 x 0.12 x 0.18 | Carried, full of soil |
 | `seed_bag` | 0.16 x 0.22 x 0.07 | Carried |
+| `hand_left`, `hand_right` | 0.15 x 0.3 x 0.56 | The player's own hands with sleeve, half closed. Fingers point to +Y, thumb up, the arm goes back and down. Origin in the palm |
+| `pour` | 0.04 x 0.3 x 0.06 | Water that falls out of the can. Origin at the top, where the spout is |
 | `spot` | 0.37 x 0.01 x 0.37 | A flat ring that shows where a pot can be put down. The mesh `col_spot` is a full disc that is never drawn: clicks hit it |
 | `plant_stand` | 1.52 x 0.46 x 0.38 | Bought in the evening. Four pots stand on it at 0.45. Materials `stand_top` and `stand_side` get other colours in the shade |
-| `grow_lamp` | 2.31 x 0.66 x 0.11 | Bought. A bar of light on two posts, origin on the workbench. Keep it thin: pots behind it must stay visible. Material `glow.lamp` |
+| `grow_lamp` | 2.31 x 1.24 x 0.11 | Bought. A bar of light on two posts, origin on the workbench. The bar must be above the player's eyes, so at least 1.1 high. Material `glow.lamp` |
 | `sprinkler` | 0.26 x 0.38 x 0.25 | Bought. Stands between pots |
 
 ## Pots

@@ -30,12 +30,12 @@ pub mod time;
 mod transform;
 
 pub use app::App;
-pub use family::ChildOf;
+pub use family::{ChildOf, InView};
 pub use game::{Component, Context, Game, Plugin, Plugins, Setup};
 pub use menu::{Menu, MenuEvent, MenuStyle};
 pub use runner::Runner;
 pub use save::{Convert, SavedGame, Unsaved};
-pub use scene::{Hidden, Tint};
+pub use scene::{Hidden, OnlyShadow, Tint};
 pub use screen::Screen;
 pub use settings::Settings;
 pub use transform::{Blend, Start, Transform};
@@ -54,8 +54,9 @@ pub mod prelude {
     pub use winit::keyboard::KeyCode;
 
     pub use crate::{
-        App, ChildOf, Context, Game, Hidden, Menu, MenuEvent, Plugin, Setup, Tint, Transform,
-        camera::Camera, color::Color, egui::Ui, input::Input, plugins::*, time::STEP,
+        App, ChildOf, Context, Game, Hidden, InView, Menu, MenuEvent, OnlyShadow, Plugin, Setup,
+        Tint, Transform, camera::Camera, color::Color, egui::Ui, input::Input, plugins::*,
+        time::STEP,
     };
 }
 

@@ -12,7 +12,7 @@ Classic    customers lose their patience, plants can die, and if you can't pay t
            closes. A shop that you saved before there were modes is here.
 
 Somebody wants a plant that isn't ready? There is always a way to help:
-Roof lift  two beds on the roof grow plants by themselves. Click the lift behind the counter and
+Roof lift  two beds on the roof grow plants by themselves. Use the lift behind the counter and
            choose one. Plants from the roof cost less than those you raise in a pot. More beds are
            for sale in the evening.
 Similar    many people also take a plant that is a bit like the one they want, for a lower price.
@@ -20,14 +20,15 @@ Promise    say that you will keep one. They come back when it is ready and pay a
            can have three promises at a time. In classic you have until the next evening.
 The evening shop says what people will like tomorrow.
 
-Click or E    use what you point at: soil, seeds, pots, the watering can, customers
-Q             put away what you hold
-WASD          walk (or click the floor)
-Right mouse   turn the view
-Mouse wheel   zoom
+Mouse         look around
+WASD          walk
+E or click    use what the dot is on: soil, seeds, pots, the watering can, customers
+Q             put away what you hold, or close a list
 T             skip the tutorial
-Esc           menu, which also stops the game
+Esc           menu, which also stops the game and frees the mouse
 F1            values you can change, and GPU times
+
+Mouse speed, field of view and head movement are in Settings.
 
 You can leave at any time. As soon as another window is in front, the shop is saved and stands still,
 without sound and nearly without using the computer. The first click when you come back only wakes it.

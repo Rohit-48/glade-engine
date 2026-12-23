@@ -2,7 +2,7 @@
 
 // Tells objects apart. The highest of 16 bits says that the outline should stand out.
 fn shape_number(in: VertexIn, index: u32) -> u32 {
-    return ((index + 1u) & 0x7fffu) | (in.first_joint_highlight.y << 15u);
+    return ((index + 1u) & 0x7fffu) | ((in.first_joint_flags.y & IS_HIGHLIGHTED) << 15u);
 }
 
 fn stands_out(shape: vec2u) -> bool {

@@ -234,6 +234,13 @@ def room():
         line = [t for t in line if inside(x, t).z > 0 and inside(x, t).y > 0]
         frames = [(inside(x, t), Vector((1, 0, 0)), -surface(x, t)[1]) for t in line]
         m.sweep(frames, [(-0.09, -0.02), (0.09, -0.02), (0.06, 0.13), (-0.06, 0.13)], rib)
+    # Bars below the glass, which make it a roof.
+    bar = [t / 100 for t in range(round(WINDOW_FROM * 100) - 6, round(WINDOW_TO * 100) + 32, 12)]
+    for x in (-2.9, -1.45, 0.0, 1.45, 2.9):
+        m.sweep([(surface(x, t)[0], Vector((1, 0, 0)), -surface(x, t)[1]) for t in bar], [(-0.045, 0.05), (0.045, 0.05), (0.035, 0.15), (-0.035, 0.15)], rib)
+    for t in (2.75, 4.3):
+        line = [surface(x, t) for x in stations() if abs(x) < WINDOW_HALF + 0.05]
+        m.sweep([(p, Vector((1, 0, 0)).cross(-n), -n) for p, n in line], [(-0.035, 0.06), (0.035, 0.06), (0.03, 0.13), (-0.03, 0.13)], rib)
     for start, end in ((-5, DOOR_X - 0.7), (DOOR_X + 0.7, 5)):
         frames = [(Vector((x, floor_edge(x) - 0.03, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))) for x in xs if start < x < end]
         m.sweep(frames, [(-0.05, 0), (0.08, 0), (0.08, 0.16), (-0.05, 0.13)], skirting)

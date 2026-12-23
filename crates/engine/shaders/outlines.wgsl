@@ -12,7 +12,7 @@ struct ShapeOut {
 }
 
 fn shape_out(in: VertexIn, index: u32) -> ShapeOut {
-    let clip = frame.view_proj * vec4f(world_position(in), 1.0);
+    let clip = screen_position(in, world_position(in));
     return ShapeOut(clip, world_normal(in), shape_number(in, index));
 }
 

@@ -87,7 +87,8 @@ impl SavedGame {
         self.objects.keys().map(String::as_str)
     }
 
-    fn from_text(text: &str) -> Result<Self> {
+    /// Reads what is in a file, for example to test that an old one still works.
+    pub fn from_text(text: &str) -> Result<Self> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct File {

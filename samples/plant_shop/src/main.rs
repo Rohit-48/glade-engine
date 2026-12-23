@@ -3,7 +3,6 @@
 // The packaged game opens no console next to its window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod camera;
 mod customers;
 mod data;
 mod day;
@@ -18,33 +17,38 @@ mod pictures;
 mod play;
 mod pots;
 mod ui;
+mod view;
 
 use anyhow::Context as _;
-use engine::{Hidden, Start, paths::Paths, pick::pick, prelude::*};
+use engine::{
+    Hidden, Start,
+    egui::{InputState, Key, Modifiers},
+    paths::Paths,
+    pick::{Ray, pick},
+    prelude::*,
+};
 
-use camera::{ShopCamera, View};
 use customers::{Browse, Customer, Entrance, Inside, Line, Queue, Today};
 use data::{Adds, Data, Mode};
 use day::{Books, ForSale, Phase};
 use farm::{BedPlace, Platform};
-use hands::{Hands, Plan, Usable, What};
+use hands::{Hands, Plan, REACH, Usable, What};
 use panels::Open;
 use people::{BODY, Person, Slide};
 use pots::{GrowLamp, Held, Pot, Spot, Sprinkler};
+use view::View;
 
 const SCENE: &str = "shop";
 const HELP: &str = "Your shop is always saved.
 You can leave at any time.
 
-Click or E   use things
-Q   put away
 WASD   walk
-Right mouse   turn the view
-Wheel   zoom";
+Mouse   look around
+E or click   use what the dot is on
+Q   put away
+Esc   this menu, and a free mouse";
 /// Opposite corners of the floor that people can walk on.
 const FLOOR: (Vec3, Vec3) = (Vec3::new(-5.4, 0.0, -2.8), Vec3::new(5.4, 0.0, 2.8));
-/// How far away things can be for the E key.
-const REACH: f32 = 1.5;
 /// How long a message stays, in seconds.
 const NOTICE: f32 = 2.5;
 
@@ -62,6 +66,7 @@ struct Keeper {}
 
 struct PlantShop {
     data: Data,
+    /// What the player sees of their own hands.
     view: View,
     paths: Paths,
     keeper: Entity,
@@ -73,10 +78,8 @@ struct PlantShop {
     /// Something new stands in the shop since the last step.
     rebuilt: bool,
     hands: Hands,
-    /// What the keeper is on the way to.
+    /// What the keeper is doing right now.
     plan: Option<Plan>,
-    /// The plant that they will ask for at the lift.
-    order: Option<String>,
     /// The last plant that came out of the lift. In the step in which it does, it is nowhere else.
     arriving: Option<String>,
     line: Line,
@@ -86,7 +89,7 @@ struct PlantShop {
     welcomed: Option<Entity>,
     /// Seconds since the last lesson.
     goodbye: f32,
-    /// What the mouse is on.
+    /// What the player looks at and could reach.
     hovered: Option<Entity>,
     open: Option<Open>,
     /// The entry of the open list that Enter chooses.
@@ -106,7 +109,6 @@ impl PlantShop {
             (keeper.0, *keeper.2)
         };
         let paths = paths(ctx, place.position);
-        let limits = world.query::<&ShopCamera>().iter().next().cloned();
         let counter = world
             .query::<(&Usable, &Transform)>()
             .iter()
@@ -130,7 +132,7 @@ impl PlantShop {
             }
         }
         let mut shop = Self {
-            view: View::new(ctx.camera, ctx.focus, limits.unwrap_or_default()),
+            view: View::new(world, ctx),
             line: Line::new(world, counter.unwrap_or_default())?,
             served: None,
             changed: false,
@@ -142,7 +144,6 @@ impl PlantShop {
             keeper,
             hands: Hands::Empty,
             plan: None,
-            order: None,
             arriving: None,
             hovered: None,
             open: None,
@@ -177,6 +178,7 @@ impl PlantShop {
             if let Ok(start) = world.get::<&Start>(self.keeper) {
                 self.paths = paths(ctx, start.0.position);
             }
+            self.make_room(world);
             pots::tidy(world);
         }
         self.choose(world, ctx);
@@ -202,7 +204,13 @@ impl PlantShop {
                 self.notice = None;
             }
         }
-        ctx.camera = self.view.step(&mut ctx.input);
+        // Whoever reads a list needs the mouse.
+        let is_reading = self.list(world).is_some();
+        if let Ok(mut eyes) = world.get::<&mut Eyes>(self.keeper) {
+            eyes.busy = is_reading;
+        }
+        self.view
+            .step(world, ctx, self.keeper, &self.hands, self.plan.as_ref());
         self.unsaved += ctx.dt();
         if let Ok(mut copy) = world.get::<&mut Books>(self.keeper) {
             copy.clone_from(&self.books);
@@ -232,7 +240,7 @@ impl PlantShop {
         self.step_lessons(ctx);
         self.control(world, ctx);
         self.work(world, ctx);
-        self.run_farm(ctx);
+        self.run_farm(world, ctx);
         let today = self.today();
         let gone = self.line.step(world, ctx, &self.data, &self.paths, &today);
         self.open_door(world, ctx);
@@ -254,75 +262,59 @@ impl PlantShop {
         }
     }
 
-    /// Mouse and keys.
+    /// Mouse and keys. An open list has them first, see `choose`.
     fn control(&mut self, world: &mut World, ctx: &mut Context) {
-        if ctx.input.take_press(KeyCode::KeyQ) {
+        // Both, so that neither is left over for later.
+        let wants = ctx.input.take_click() | ctx.input.take_press(KeyCode::KeyE);
+        let puts_away = ctx.input.take_press(KeyCode::KeyQ);
+        self.hovered = None;
+        if self.open.is_some() {
+            return;
+        }
+        self.hovered = ctx.pointer_ray().and_then(|ray| self.look(world, &ray));
+        if self.plan.is_some() {
+            return;
+        }
+        if puts_away {
             self.put_away(world, ctx);
         }
-
-        let ray = ctx.pointer_ray();
-        self.hovered = ray.and_then(|ray| {
-            let hit = pick(world, &ray, |entity| self.target(world, entity).is_some());
-            self.target(world, hit?.0)
-        });
-        let click = ctx.input.take_click();
-        let use_key = ctx.input.take_press(KeyCode::KeyE);
-        let target = match self.hovered {
-            None if use_key => self.nearest(world),
-            hovered => hovered,
-        };
-        if let Some(target) = target.filter(|_| click || use_key) {
-            self.close();
+        if let Some(target) = self.hovered.filter(|_| wants) {
             match self.action(world, target) {
-                Ok(_) => {
-                    self.order = None;
-                    self.go_and_use(world, target);
-                }
+                Ok(action) => self.begin(world, ctx, action, target),
                 Err(reason) => self.say(reason),
             }
-        } else if let Some(floor) = ray.and_then(|ray| ray.at_height(0.0))
-            && click
-            && self
-                .paths
-                .nearest(floor)
-                .is_some_and(|p| p.distance(floor) < 1.0)
-        {
-            self.stop();
-            if let Ok((person, place)) =
-                world.query_one_mut::<(&mut Person, &Transform)>(self.keeper)
-            {
-                person.go(&self.paths, place.position, floor);
-            }
         }
-        self.steer(world, ctx);
     }
 
-    fn stop(&mut self) {
-        (self.plan, self.order) = (None, None);
-        self.close();
-    }
-
-    /// Walks with the keys, seen from the camera.
-    fn steer(&mut self, world: &mut World, ctx: &Context) {
-        let sideways = ctx.input.axis(KeyCode::KeyA, KeyCode::KeyD);
-        let onwards = ctx.input.axis(KeyCode::KeyS, KeyCode::KeyW);
-        let ahead = ctx.camera.forward().with_y(0.0).normalize_or_zero();
-        let wanted = ahead * onwards + ahead.cross(Vec3::Y) * sideways;
-        if wanted == Vec3::ZERO {
-            return;
-        }
-        self.stop();
-        let Ok((person, place)) = world.query_one_mut::<(&mut Person, &mut Transform)>(self.keeper)
-        else {
-            return;
+    /// What somebody sees along this line, if it is near enough and good for something.
+    fn look(&self, world: &World, ray: &Ray) -> Option<Entity> {
+        let is_there = |entity| {
+            let hidden = world.get::<&Hidden>(entity).is_ok_and(|hidden| hidden.0);
+            !hidden && !self.is_own(world, entity)
         };
-        person.stop();
-        let movement = wanted.normalize() * person.speed * ctx.dt();
-        // The floor is level, so there is no need to fall.
-        let walked = ctx.physics().walk(&BODY, place.position, movement);
-        let feet = walked.feet.with_y(place.position.y);
-        person.steered = feet - place.position;
-        place.position = feet;
+        let (entity, distance) = pick(world, ray, is_there)?;
+        let target = self.target(world, entity)?;
+        (distance < REACH).then_some(target)
+    }
+
+    /// Whether this is the keeper, their hands or what is in them.
+    fn is_own(&self, world: &World, mut entity: Entity) -> bool {
+        while let Ok(child) = world.get::<&ChildOf>(entity) {
+            entity = child.parent;
+        }
+        entity == self.keeper || entity == self.view.grip
+    }
+
+    /// Something that was built may stand where the keeper is.
+    fn make_room(&self, world: &mut World) {
+        let keeper = world.query_one_mut::<(&mut Transform, &mut Eyes)>(self.keeper);
+        if let Ok((place, eyes)) = keeper
+            && !self.paths.is_free(place.position)
+            && let Some(free) = self.paths.nearest(place.position)
+        {
+            place.position = free;
+            eyes.arrive();
+        }
     }
 
     /// The thing that somebody means who points at `entity`: a plant stands for its pot. None if it
@@ -344,23 +336,7 @@ impl PlantShop {
         (usable && !hidden).then_some(target)
     }
 
-    /// The nearest thing that can be used right now.
-    fn nearest(&self, world: &World) -> Option<Entity> {
-        let keeper = world.get::<&Transform>(self.keeper).ok()?.position;
-        world
-            .query::<(Entity, &Usable, &Transform)>()
-            .iter()
-            .map(|(entity, _, place)| (entity, place.position.with_y(0.0).distance(keeper)))
-            .filter(|(entity, distance)| {
-                *distance < REACH
-                    && self.target(world, *entity).is_some()
-                    && self.action(world, *entity).is_ok()
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(entity, _)| entity)
-    }
-
-    /// Shows what the mouse is on, and where a carried pot can go.
+    /// Shows what the player looks at, and where a carried pot can go.
     fn mark(&self, world: &mut World) {
         for highlight in world.query_mut::<&mut Highlight>() {
             highlight.0 = false;
@@ -532,6 +508,11 @@ impl Game for Shop {
     fn ui(&mut self, ui: &mut Ui, world: &World, ctx: &mut Context) {
         self.follow_settings(ctx);
         if let Some(shop) = &mut self.shop {
+            // Escape leaves an open list first, and only then opens the menu.
+            let escape = |input: &mut InputState| input.consume_key(Modifiers::NONE, Key::Escape);
+            if shop.open.is_some() && !ctx.is_menu_open() && ui.input_mut(escape) {
+                shop.close();
+            }
             shop.draw(ui, world, ctx);
         }
         let menu = Menu {
@@ -558,9 +539,16 @@ const TRIALS: [&str; 3] = ["busy", "evening", "play"];
 fn app() -> App {
     App::new("Plant shop")
         .plugins((
-            Audio, Bloom, Foliage, Glass, Lamps, Outlines, Panels, Physics,
+            Audio,
+            Bloom,
+            FirstPerson,
+            Foliage,
+            Glass,
+            Lamps,
+            Outlines,
+            Panels,
+            Physics,
         ))
-        .component::<ShopCamera>("shop_camera")
         .component::<Person>("person")
         .component::<Keeper>("keeper")
         .component::<Books>("books")

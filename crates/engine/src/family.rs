@@ -1,6 +1,6 @@
 //! Objects that belong to another object: a carried pot, a hat, the plant in a pot.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use anyhow::{Context as _, Result, ensure};
 use glam::Mat4;
@@ -8,6 +8,7 @@ use hecs::{Entity, World};
 
 use crate::{
     animation::{Pose, Skeleton},
+    camera::Camera,
     transform::Transform,
 };
 
@@ -36,6 +37,46 @@ impl ChildOf {
             parent,
             joint: Some(joint.to_owned()),
             place,
+        }
+    }
+}
+
+/// Keeps an object at a fixed place of the picture, for example what somebody holds in first person. It is
+/// lit like everything else there, but nothing in the world is ever in front of it, so it can't get
+/// stuck in a wall. Its children come along.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InView {
+    /// Seen from the camera: +X is right, +Y up and -Z ahead.
+    pub place: Transform,
+}
+
+/// Moves everything with an `InView` along with the game's camera. Call this before `place_children`.
+pub(crate) fn place_in_view(world: &mut World, camera: &Camera) {
+    for (view, place) in world.query_mut::<(&InView, &mut Transform)>() {
+        *place = Transform::from_matrix(camera.matrix() * view.place.matrix());
+    }
+}
+
+/// All objects with an `InView`, and what belongs to them.
+pub(crate) fn in_view(world: &World) -> HashSet<Entity> {
+    let mut query = world.query::<(Entity, &InView)>();
+    let mut found: HashSet<_> = query.iter().map(|(entity, _)| entity).collect();
+    if found.is_empty() {
+        return found;
+    }
+    let mut children = world.query::<(Entity, &ChildOf)>();
+    let children: Vec<_> = children
+        .iter()
+        .map(|(e, child)| (e, child.parent))
+        .collect();
+    // Each round finds one more generation.
+    loop {
+        let before = found.len();
+        let next = children.iter().filter(|(_, parent)| found.contains(parent));
+        let next: Vec<_> = next.map(|(entity, _)| *entity).collect();
+        found.extend(next);
+        if found.len() == before {
+            return found;
         }
     }
 }
@@ -154,6 +195,24 @@ mod tests {
         world.despawn(parent).unwrap();
         place_children(&mut world).unwrap();
         assert!(world.is_empty(), "children disappear with their parent");
+    }
+
+    #[test]
+    fn things_in_view_stay_in_front_of_the_camera() {
+        let mut world = World::new();
+        let place = at(Vec3::new(0.2, -0.1, -0.5));
+        let hand = world.spawn((at(Vec3::ZERO), InView { place }));
+        let pot = world.spawn((ChildOf::new(hand, at(Vec3::Y * 0.1)),));
+        let plant = world.spawn((ChildOf::new(pot, at(Vec3::ZERO)),));
+        let other = world.spawn((at(Vec3::ZERO),));
+        let camera = Camera::looking_at(Vec3::ONE, Vec3::new(3.0, 0.0, 2.0), 1.0);
+        place_in_view(&mut world, &camera);
+        place_children(&mut world).unwrap();
+        let seen = world.get::<&Transform>(plant).unwrap().position;
+        let expected = camera.matrix().transform_point3(Vec3::new(0.2, 0.0, -0.5));
+        assert!(seen.distance(expected) < 1e-5, "{seen} {expected}");
+        assert_eq!(in_view(&world), HashSet::from([hand, pot, plant]));
+        assert!(!in_view(&world).contains(&other));
     }
 
     #[test]

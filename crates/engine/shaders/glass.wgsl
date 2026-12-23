@@ -48,7 +48,7 @@ struct VertexOut {
 fn vs_main(in: VertexIn) -> VertexOut {
     var out: VertexOut;
     out.world = world_position(in);
-    out.clip = frame.view_proj * vec4f(out.world, 1.0);
+    out.clip = screen_position(in, out.world);
     out.normal = world_normal(in);
     out.uv = in.uv;
     out.glow = in.tint_glow.a;
@@ -181,8 +181,9 @@ fn fs_glow(in: VertexOut) -> @location(0) vec4f {
 // A thin pane bends light twice, by the same amount in opposite directions, so nothing behind it
 // moves. What is left is the reflection, drawn the way a comic artist would: a few slanted streaks.
 @fragment
-fn fs_window(in: VertexOut) -> @location(0) vec4f {
-    let normal = normalize(in.normal);
+fn fs_window(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    // From inside, the other side of the pane mirrors.
+    let normal = normalize(in.normal) * select(-1.0, 1.0, front);
     let view = to_camera(in.world);
     // The streaks are fixed to the mirrored sky, not to the pane. So they glide over the glass when
     // the camera moves, and a bent pane bends them.

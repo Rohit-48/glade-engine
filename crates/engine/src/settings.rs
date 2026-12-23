@@ -22,6 +22,7 @@ pub struct Settings {
     pub(crate) channels: Vec<String>,
     /// What else can be chosen, in the order of the settings page.
     pub(crate) choices: Vec<Choice>,
+    pub(crate) numbers: Vec<Number>,
     /// None in tests and screenshots, which must not depend on what someone has chosen.
     path: Option<PathBuf>,
     /// What the file contains.
@@ -39,6 +40,19 @@ pub(crate) struct Choice {
     pub options: &'static [&'static str],
 }
 
+/// A number that a game lets the player choose with a slider, see `App::number`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Number {
+    pub name: &'static str,
+    pub least: f32,
+    pub most: f32,
+    pub default: f32,
+    /// The slider goes on in steps of this size.
+    pub step: f32,
+    /// What follows the number, for example "%".
+    pub unit: &'static str,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Values {
@@ -46,6 +60,7 @@ struct Values {
     volumes: BTreeMap<String, f32>,
     /// The options, by the name of the choice. As text, so that a later version can have others.
     choices: BTreeMap<String, String>,
+    numbers: BTreeMap<String, f32>,
     /// Where the window was.
     window: Option<Place>,
 }
@@ -110,6 +125,30 @@ impl Settings {
         let place = choice.options.iter().position(|option| *option == now);
         let next = place.map_or(0, |place| (place + 1) % choice.options.len());
         self.choose(choice.name, choice.options[next]);
+    }
+
+    /// A number that the player has chosen. It has to be registered with `App::number`.
+    pub fn number(&self, name: &str) -> f32 {
+        let number = self.known_number(name);
+        let chosen = self.values.numbers.get(name).copied();
+        // A damaged file can contain anything.
+        let chosen = chosen.filter(|value| value.is_finite());
+        chosen
+            .unwrap_or(number.default)
+            .clamp(number.least, number.most)
+    }
+
+    pub fn set_number(&mut self, name: &str, value: f32) {
+        let number = self.known_number(name);
+        let value = value.clamp(number.least, number.most);
+        if value.is_finite() && value != self.number(name) {
+            self.values.numbers.insert(name.to_owned(), value);
+        }
+    }
+
+    fn known_number(&self, name: &str) -> Number {
+        let number = self.numbers.iter().find(|number| number.name == name);
+        *number.unwrap_or_else(|| panic!("nobody has registered the number {name}"))
     }
 
     pub(crate) fn window(&self) -> Option<Place> {
@@ -226,6 +265,33 @@ mod tests {
         let settings = load();
         assert_eq!((settings.volume("Music"), settings.window()), (0.5, None));
         assert_eq!(settings.choice("Speed"), "Slow");
+    }
+
+    #[test]
+    fn numbers_stay_between_their_limits() {
+        const SIZE: Number = Number {
+            name: "Size",
+            least: 1.0,
+            most: 3.0,
+            default: 2.0,
+            step: 0.5,
+            unit: "m",
+        };
+        let folder = TestFolder::new("numbers");
+        let load = || Settings {
+            numbers: vec![SIZE],
+            ..Settings::load(&folder.0)
+        };
+        let mut settings = load();
+        assert_eq!(settings.number("Size"), 2.0);
+        settings.set_number("Size", f32::NAN);
+        assert_eq!(settings.number("Size"), 2.0);
+        settings.set_number("Size", 9.0);
+        settings.write();
+        assert_eq!(load().number("Size"), 3.0);
+        // Another version may have other limits.
+        std::fs::write(folder.0.join("settings.ron"), "(numbers: {\"Size\": -4.0})").unwrap();
+        assert_eq!(load().number("Size"), 1.0);
     }
 
     #[test]

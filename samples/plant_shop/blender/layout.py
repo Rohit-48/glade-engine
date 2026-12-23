@@ -36,6 +36,7 @@ def layout():
     for name in ("ship", "ship_window", "room"):
         put(name, 0, 0)
     put("ground", 0, 0, GROUND)
+    put("meadow", 0, 0, GROUND)
 
     # Where the work is done.
     put("workbench", -1.65, 0.2)
@@ -74,6 +75,13 @@ def layout():
 
     for x in (-2.18, -0.72, -3.55, 4.6):
         put("wall_parts", x, wall(x, 0.5) + 0.01, 0.12)
+
+    # The left end, above the soil and the water. Its own dice, so that everything else stays as it was.
+    ends = random.Random(5)
+    put("wall_shelf", -5.36, 0.12, 1.42, 90)
+    for i, plant in enumerate(("moon_fern", "star_cactus", "comet_lily", "moon_fern", "star_cactus")):
+        potted("pot_small", plant, 2 + i % 3, -5.21, -0.38 + 0.25 * i, 1.455, ends)
+    put("strip_light", -5.4, 0.12, 2.0, 90)
 
     # Shelves at the right end.
     for y in (-0.72, 0.86):

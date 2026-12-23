@@ -9,7 +9,7 @@ use crate::{
     PlantShop,
     customers::{Customer, Doing, HAPPY, Match, Want, new_wish},
     data::{Data, Plant},
-    hands::{Hands, What, held},
+    hands::{Hands, What},
     people::Person,
     pots::{Pot, SOIL, STAGES},
 };
@@ -138,7 +138,7 @@ impl PlantShop {
         let mut add = |id: &str| *plants.entry(id.to_owned()).or_default() += 1;
         for (pot, child) in world.query::<(&Pot, Option<&ChildOf>)>().iter() {
             // What somebody carries out is sold.
-            let is_here = child.is_none_or(|child| child.parent == self.keeper);
+            let is_here = child.is_none_or(|child| child.parent == self.view.grip);
             if let Some(id) = pot.plant.as_deref().filter(|_| pot.is_ready() && is_here) {
                 add(id);
             }
@@ -304,7 +304,7 @@ impl PlantShop {
     fn soon(&self, world: &World, plant: &Plant) -> Vec<f32> {
         let mut times = Vec::new();
         for (pot, child) in world.query::<(&Pot, Option<&ChildOf>)>().iter() {
-            let is_here = child.is_none_or(|child| child.parent == self.keeper);
+            let is_here = child.is_none_or(|child| child.parent == self.view.grip);
             if is_here && pot.plant.as_ref() == Some(&plant.id) && !pot.is_dead() {
                 let slower = match plant.likes(pot.light) {
                     true => 1.0,
@@ -467,15 +467,6 @@ impl PlantShop {
         self.data.farm.bed_prices.get(bought).copied()
     }
 
-    /// Lets the keeper walk to the lift and send for a plant.
-    pub fn order(&mut self, world: &World, id: &str) {
-        self.close();
-        if let Some(lift) = crate::find(world, What::Lift) {
-            self.go_and_use(world, lift);
-            self.order = Some(id.to_owned());
-        }
-    }
-
     /// Whether a plant that suits somebody is ready in the shop: how well, and its name.
     pub fn in_shop_for(&self, world: &World, want: &Want) -> Option<(Match, &Plant)> {
         let mut pots = world.query::<&Pot>().without::<&ChildOf>();
@@ -497,7 +488,7 @@ impl PlantShop {
         suiting
     }
 
-    /// Sends a finished plant down. The keeper waits for it.
+    /// Sends a finished plant down. It waits in the lift until the keeper takes it.
     pub fn fetch(&mut self, world: &World, ctx: &mut Context, id: &str) {
         self.close();
         let mut beds = self.books.beds.iter_mut();
@@ -515,20 +506,20 @@ impl PlantShop {
         let left = self.data.farm.lift;
         self.books.lift = Some(Lift { plant, left });
         self.changed = true;
-        let lift = crate::find(world, What::Lift);
-        if let Some(lift) = lift {
-            if let Ok(place) = world.get::<&Transform>(lift) {
-                ctx.play("door", place.position);
-            }
-            self.wait_at(world, lift, left);
-        }
+        play_at_lift(world, ctx, "door");
     }
 
     /// One step of the beds and the lift.
-    pub fn run_farm(&mut self, ctx: &Context) {
+    pub fn run_farm(&mut self, world: &World, ctx: &mut Context) {
         grow(&mut self.books.beds, &self.data, ctx.dt());
-        if let Some(lift) = &mut self.books.lift {
+        if let Some(lift) = &mut self.books.lift
+            && lift.left > 0.0
+        {
             lift.left = (lift.left - ctx.dt()).max(0.0);
+            // The keeper may be anywhere, so they should hear that it is down.
+            if lift.left == 0.0 {
+                play_at_lift(world, ctx, "arrive");
+            }
         }
     }
 
@@ -556,7 +547,7 @@ impl PlantShop {
             ..Default::default()
         };
         self.arriving = pot.plant.clone();
-        let parts = (held(self.keeper, What::Pot), pot, Unsaved);
+        let parts = (self.view.held(What::Pot), pot, Unsaved);
         let pot = ctx.spawn(world, "grow_pot", parts);
         self.hold(world, Hands::Pot(pot));
     }
@@ -640,6 +631,13 @@ pub struct Platform {
 }
 
 /// Swaps the model at a place if another prefab belongs there now.
+fn play_at_lift(world: &World, ctx: &mut Context, sound: &str) {
+    let lift = crate::find(world, What::Lift);
+    if let Some(Ok(place)) = lift.map(|lift| world.get::<&Transform>(lift)) {
+        ctx.play(sound, place.position);
+    }
+}
+
 fn swap(
     world: &World,
     ctx: &mut Context,

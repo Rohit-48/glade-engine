@@ -1,0 +1,30 @@
+(
+    version: 1,
+    scene: "shop",
+    objects: {
+        "door_panel": {
+            "transform": (position: (2.7449899,0.0,-2.4522555)),
+        },
+        "door_panel.001": {
+            "transform": (position: (3.3550332,0.0,-2.4522555)),
+        },
+        "grow_pot": {
+            "pot": (water: 0.23325485),
+        },
+        "grow_pot.001": {
+            "pot": (growth: 0.69667697, water: 0.37751615),
+        },
+        "keeper": {
+            "books": (beds: [(plant:"moon_fern",growth:0.0,ready:["moon_fern","moon_fern","moon_fern"]),(plant:"star_cactus",growth:0.078529455,ready:["star_cactus","star_cactus"])], day: 1, door: (next:16.247974,came:2,back:0.0), ledger: (sold:0,income:0,tips:0,express:0,rent:0,lost:0,broken:0,stars_before:1.0), mode: Cosy, money: 30, seeds: {"moon_fern":3}, stars: 1.0, time: 26.699764),
+            "transform": (position: (-1.3348697,0.0,-1.7967073), rotation: (0.0,0.9717459,0.0,0.2360296)),
+        },
+    },
+    added: [
+        (prefab: "customer_a_yellow", place: (position:(0.55,0.0,0.72),rotation:(0.0,-0.9996316,0.0,-0.027143871),scale:(1.0,1.0,1.0)), components: {
+            "customer": (doing: Queuing(0), kind: "Neighbour", longest: 240.0, look: "customer_a_yellow", patience: 240.0, pays: 1.3588076, refused: None, says: None, slip: None, want: Plant("star_cactus")),
+        }),
+        (prefab: "customer_a_yellow", place: (position:(4.0,0.0,-0.75),rotation:(0.0,0.70685834,0.0,0.7073552),scale:(1.0,1.0,1.0)), components: {
+            "customer": (doing: Looking(3,3.707066), kind: "Neighbour", longest: 79.79004, look: "customer_a_yellow", patience: 79.79004, pays: 1.2264931, refused: None, says: None, slip: None, want: Plant("moon_fern")),
+        }),
+    ],
+)

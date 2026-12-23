@@ -36,9 +36,14 @@ pub struct Bounds {
 impl Bounds {
     pub(crate) fn of_model(model: &Model) -> Self {
         let points = || model.meshes.iter().flat_map(|mesh| &mesh.positions);
-        let min = points().copied().reduce(Vec3::min).unwrap_or_default();
-        let max = points().copied().reduce(Vec3::max).unwrap_or_default();
-        Self { min, max }
+        Self::around(points().copied())
+    }
+
+    fn around(points: impl Iterator<Item = Vec3> + Clone) -> Self {
+        Self {
+            min: points.clone().reduce(Vec3::min).unwrap_or_default(),
+            max: points.reduce(Vec3::max).unwrap_or_default(),
+        }
     }
 
     pub fn center(&self) -> Vec3 {
@@ -60,8 +65,14 @@ impl Bounds {
 
 /// The triangles that a click can hit, in the space of the model. Meshes whose name starts with `col_`
 /// replace the visible ones. That helps with thin things, which are hard to click.
+///
+/// They are in small groups, each with a box around it. Neighbours in a mesh are mostly neighbours in space
+/// too, so a ray misses nearly all boxes, and with them all the triangles inside.
 #[derive(Debug, Clone)]
-pub(crate) struct Surface(Arc<Vec<[Vec3; 3]>>);
+pub(crate) struct Surface(Arc<Vec<(Bounds, Vec<[Vec3; 3]>)>>);
+
+/// How many triangles share a box.
+const GROUP: usize = 24;
 
 impl Surface {
     /// None for a model with a skeleton. Its box has to do, because its triangles move.
@@ -80,13 +91,21 @@ impl Surface {
             let triangles = triangles.map(|t| t.map(|i| points[i as usize]));
             triangles.collect::<Vec<_>>()
         };
-        Some(Self(Arc::new(
-            parts.into_iter().flat_map(corners).collect(),
-        )))
+        let triangles: Vec<_> = parts.into_iter().flat_map(corners).collect();
+        let groups = triangles.chunks(GROUP).map(|group| {
+            let bounds = Bounds::around(group.iter().flatten().copied());
+            (bounds, group.to_vec())
+        });
+        Some(Self(Arc::new(groups.collect())))
     }
 
     fn hit(&self, ray: &Ray) -> Option<f32> {
-        let hits = self.0.iter().filter_map(|corners| meet(corners, ray));
+        let near = self
+            .0
+            .iter()
+            .filter(|(bounds, _)| bounds.hit(ray).is_some());
+        let triangles = near.flat_map(|(_, triangles)| triangles);
+        let hits = triangles.filter_map(|corners| meet(corners, ray));
         hits.min_by(f32::total_cmp)
     }
 }
@@ -114,10 +133,10 @@ fn meet([a, b, c]: &[Vec3; 3], ray: &Ray) -> Option<f32> {
 /// The nearest object that the ray hits, and how far away it is. Things that are not `wanted` are
 /// never in the way. Objects with a skeleton count as a box.
 pub fn pick(world: &World, ray: &Ray, wanted: impl Fn(Entity) -> bool) -> Option<(Entity, f32)> {
-    world
-        .query::<(Entity, &Bounds, &Transform, Option<&Surface>)>()
+    let mut objects = world.query::<(Entity, &Bounds, &Transform, Option<&Surface>)>();
+    // Most rays miss the box, and testing that is much quicker.
+    let mut boxes: Vec<_> = objects
         .iter()
-        .filter(|(entity, ..)| wanted(*entity))
         .filter_map(|(entity, bounds, place, surface)| {
             // Turning the ray instead of the box keeps the box's sides along the axes. The direction
             // is not made one unit long again, so distances stay those of the world.
@@ -126,12 +145,27 @@ pub fn pick(world: &World, ray: &Ray, wanted: impl Fn(Entity) -> bool) -> Option
                 origin: inverse.transform_point3(ray.origin),
                 direction: inverse.transform_vector3(ray.direction),
             };
-            // Most rays miss the box, and testing that is much quicker.
-            let box_hit = bounds.hit(&local)?;
-            let hit = surface.map_or(Some(box_hit), |surface| surface.hit(&local))?;
-            Some((entity, hit))
+            Some((bounds.hit(&local)?, entity, local, surface))
         })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .collect();
+    boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut nearest: Option<(Entity, f32)> = None;
+    for (box_hit, entity, local, surface) in boxes {
+        // Nothing in the boxes that are left can be nearer.
+        if nearest.is_some_and(|(_, distance)| distance <= box_hit) {
+            break;
+        }
+        if !wanted(entity) {
+            continue;
+        }
+        let hit = surface.map_or(Some(box_hit), |surface| surface.hit(&local));
+        if let Some(hit) = hit
+            && nearest.is_none_or(|(_, distance)| hit < distance)
+        {
+            nearest = Some((entity, hit));
+        }
+    }
+    nearest
 }
 
 #[cfg(test)]
@@ -185,7 +219,7 @@ mod tests {
             min: Vec3::ZERO,
             max: Vec3::new(2.0, 0.0, 2.0),
         };
-        let surface = Surface(Arc::new(vec![corners]));
+        let surface = Surface(Arc::new(vec![(bounds, vec![corners])]));
         let place = Transform::at(Vec3::Y);
         let half = world.spawn((place, bounds, surface));
         for direction in [Vec3::NEG_Y, Vec3::Y] {

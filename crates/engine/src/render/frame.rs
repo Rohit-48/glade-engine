@@ -47,7 +47,8 @@ struct FrameUniform {
     wind_speed: f32,
     gust_size: f32,
     lamp_count: u32,
-    padding: [f32; 2],
+    sun_open: f32,
+    padding: f32,
     ramp: [[f32; 4]; RAMP_SIZE],
     lamps: [LampUniform; MAX_LAMPS],
 }
@@ -115,7 +116,8 @@ impl FrameUniform {
             wind_speed: wind.speed,
             gust_size: wind.gust_size.max(0.1),
             lamp_count: shining.len() as u32,
-            padding: [0.0; 2],
+            sun_open: light.sun.open,
+            padding: 0.0,
             ramp: bake_ramp::<RAMP_SIZE>(&light.ramp).map(|[r, g, b]| [r, g, b, 1.0]),
             lamps,
         }

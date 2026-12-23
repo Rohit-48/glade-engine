@@ -33,7 +33,7 @@ struct VertexOut {
 fn vs_main(in: VertexIn) -> VertexOut {
     var out: VertexOut;
     out.world = swayed_position(in);
-    out.clip = frame.view_proj * vec4f(out.world, 1.0);
+    out.clip = screen_position(in, out.world);
     out.normal = world_normal(in);
     out.uv = in.uv;
     out.tint = in.tint_glow.rgb * mix(foliage.shade, 1.0, in.paint.g);
@@ -91,7 +91,7 @@ struct ShapeOut {
 
 @vertex
 fn vs_shape(in: VertexIn, @builtin(instance_index) index: u32) -> ShapeOut {
-    let clip = frame.view_proj * vec4f(swayed_position(in), 1.0);
+    let clip = screen_position(in, swayed_position(in));
     return ShapeOut(clip, world_normal(in), in.uv, shape_number(in, index));
 }
 

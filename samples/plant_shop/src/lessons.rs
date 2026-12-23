@@ -106,11 +106,15 @@ impl PlantShop {
     fn how_to_fill(&self, world: &World) -> (&'static str, Option<Entity>) {
         match self.hands {
             Hands::Soil(_) => (
-                "Click an empty pot to put the soil in.",
+                "Look at an empty pot and press E to put the soil in.",
                 find_pot(world, |pot| !pot.soil),
             ),
             Hands::Pot(_) => PUT_DOWN,
-            _ => ("Click the box of soil.", find(world, What::Soil)),
+            _ => (
+                "The mouse looks around, and W, A, S and D walk. Follow the arrow to the box of soil. Put \
+                 the dot on it and press E, or click.",
+                find(world, What::Soil),
+            ),
         }
     }
 
@@ -120,12 +124,12 @@ impl PlantShop {
                 ("Choose a seed. You have three moon ferns.", None)
             }
             Hands::Seed(..) => (
-                "Click a pot with soil in it.",
+                "Look at a pot with soil in it and press E.",
                 find_pot(world, |pot| pot.soil && pot.plant.is_none()),
             ),
             Hands::Pot(_) => PUT_DOWN,
             _ => (
-                "Click the white cabinet with the seeds.",
+                "The seeds are in the white cabinet.",
                 find(world, What::Seeds),
             ),
         }
@@ -140,7 +144,7 @@ impl PlantShop {
                     .filter(|(_, pot)| pot.plant.is_some() && !pot.is_dead());
                 let driest = planted.min_by(|a, b| a.1.water.total_cmp(&b.1.water));
                 (
-                    "Click the pot with the new seed. The mark on its blue bar shows how much water it likes.",
+                    "Water the pot with the new seed. The mark on its blue bar shows how much water it likes.",
                     driest.map(|(entity, _)| entity),
                 )
             }
@@ -181,10 +185,13 @@ impl PlantShop {
         };
         let is_held = |held: Entity| world.get::<&Pot>(held).is_ok_and(|pot| fits(&pot));
         match (&self.hands, find_pot(world, fits)) {
-            (Hands::Pot(held), _) if is_held(*held) => ("Click the customer.", Some(first)),
+            (Hands::Pot(held), _) if is_held(*held) => (
+                "Give it to the customer: look at them and press E.",
+                Some(first),
+            ),
             (Hands::Pot(_), _) => PUT_DOWN,
             (_, None) => (
-                "Nothing for this customer is ready in the shop. Click them: the roof farm may help.",
+                "Nothing for this customer is ready in the shop. Talk to them: the roof farm may help.",
                 Some(first),
             ),
             (Hands::Empty, wanted) => (

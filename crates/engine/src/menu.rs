@@ -151,6 +151,7 @@ impl Page {
                                 Self::Settings => settings_page(ui, settings, style),
                                 _ => {
                                     let has_settings = !settings.channels.is_empty()
+                                        || !settings.numbers.is_empty()
                                         || !settings.choices.is_empty();
                                     main_page(ui, menu, has_settings, style)
                                 }
@@ -220,6 +221,20 @@ fn settings_page(
             let slider = egui::Slider::new(&mut volume, 0.0..=1.0);
             ui.add(slider.show_value(false).trailing_fill(true));
             settings.set_volume(&channel, volume);
+            ui.end_row();
+        }
+        for number in settings.numbers.clone() {
+            let name = RichText::new(number.name).size(16.0);
+            ui.label(name.color(color(style.text)));
+            let mut value = settings.number(number.name);
+            let slider = egui::Slider::new(&mut value, number.least..=number.most);
+            let slider = slider.step_by(number.step.into()).show_value(false);
+            ui.add(slider.trailing_fill(true));
+            settings.set_number(number.name, value);
+            // Rounding hides what is left over from calculating with steps.
+            let shown = (value * 100.0).round() / 100.0;
+            let shown = RichText::new(format!("{shown}{}", number.unit)).size(14.0);
+            ui.label(shown.color(color(style.text)));
             ui.end_row();
         }
         for choice in settings.choices.clone() {

@@ -259,11 +259,12 @@ def grow_lamp():
     """A bar of light over the workbench, on two posts. The origin is on the table, below the middle of the bar."""
     m = Model()
     for x in (-1.1, 1.1):
-        m.tube([(x, 0, 0), (x, 0, 0.62)], 0.018, m.mat(*DARK), 8)
+        m.tube([(x, 0, 0), (x, 0, 1.2)], 0.018, m.mat(*DARK), 8)
         m.lathe([(0.055, 0), (0.055, 0.015), (0.02, 0.03)], m.mat(*ORANGE), 14, (x, 0, 0))
-        m.ball((x, 0, 0.63), (0.03, 0.03, 0.03), m.mat(*ORANGE), 10, 8)
-    m.box((0, 0, 0.62), (2.2, 0.07, 0.035), m.mat(*CREAM), 0.01)
-    m.box((0, 0, 0.6), (2.08, 0.045, 0.02), m.mat("glow.lamp", "#ffb7e4"), 0)
+        m.ball((x, 0, 1.21), (0.03, 0.03, 0.03), m.mat(*ORANGE), 10, 8)
+    # Well above the eyes of somebody who works here.
+    m.box((0, 0, 1.2), (2.2, 0.07, 0.035), m.mat(*CREAM), 0.01)
+    m.box((0, 0, 1.18), (2.08, 0.045, 0.02), m.mat("glow.lamp", "#ffb7e4"), 0)
     m.build("grow_lamp")
 
 
@@ -399,7 +400,7 @@ def ground():
     m = Model()
     rng = random.Random(3)
     base = m.mat("ground", "#a78c78")
-    m.lathe([(60, -0.3), (60, -0.02), (0.01, -0.02)], base, 48)
+    m.lathe([(15, -0.3), (15, -0.02), (0.01, -0.02)], base, 48, squash=(1, 0.8))
     stone = [m.mat("slab" + str(i), c) for i, c in enumerate(("#c9bba8", "#beb09e", "#d2c5b3"))]
     # Metal plates where the ship has landed.
     metal = [m.mat("pad" + str(i), c) for i, c in enumerate(("#8a99a8", "#7f8e9e", "#94a2af"))]
@@ -417,6 +418,54 @@ def ground():
             m.box((x, y, 0.02), (1.5, 0.16, 0.012), m.mat(*ORANGE), 0)
             m.box((x + math.copysign(0.67, x), y - math.copysign(0.59, y), 0.02), (0.16, 1.2, 0.012), m.mat(*ORANGE), 0)
     m.build("ground")
+
+
+def meadow():
+    """Grass from the paving to the hills, and the hills themselves. It is only there to be looked at."""
+    m = Model()
+    rng = random.Random(12)
+    green = m.mat("meadow", "#a3bf68")
+    rings = [13.0 * 1.17 ** i for i in range(18)]
+    around = 72
+    bumps = [(rng.uniform(0, TAU), rng.uniform(0.6, 1.0)) for _ in range(5)]
+
+    def height(radius, angle):
+        wave = sum(size * math.sin((i + 2) * angle + turn) for i, (turn, size) in enumerate(bumps)) / 5
+        far = min(1.0, max(0.0, (radius - 24) / 130))
+        return -0.06 + far * (5.0 + 9.0 * wave)
+    points = [(r * math.cos(TAU * k / around), r * math.sin(TAU * k / around), height(r, TAU * k / around)) for r in rings for k in range(around)]
+    # Soft patches instead of lines between colours.
+    patches = [(0.86 + 0.14 * math.sin(p[0] * 0.05 + 2 * math.sin(p[1] * 0.03)),) * 3 for p in points]
+    faces = []
+    for i in range(len(rings) - 1):
+        for k in range(around):
+            j = (k + 1) % around
+            faces.append((i * around + k, (i + 1) * around + k, (i + 1) * around + j, i * around + j))
+    m.add(points, faces, green, smooth_paint=patches)
+    # Farther hills stand behind each other, and the haze makes each row paler.
+    for distance, top, color in ((235, 24, "#6f9a68"), (330, 44, "#6b9484"), (450, 72, "#7c9ca6")):
+        mat = m.mat("hill" + str(distance), color)
+        waves = [(rng.randint(2, 11), rng.uniform(0, TAU), rng.uniform(0.3, 1)) for _ in range(7)]
+        total = sum(w[2] for w in waves)
+        crest = [top * (0.62 + 0.38 * sum(s * math.sin(n * TAU * k / 144 + t) for n, t, s in waves) / total * 1.8) for k in range(144)]
+        ring = []
+        for scale, lift in ((0.86, 0.0), (0.93, 0.7), (1.0, 1.0), (1.05, 0.8)):
+            ring += [(distance * scale * math.cos(TAU * k / 144), distance * scale * math.sin(TAU * k / 144), crest[k] * lift - (6 if lift == 0 else 0)) for k in range(144)]
+        m.add(ring, [(r * 144 + k, (r + 1) * 144 + k, (r + 1) * 144 + (k + 1) % 144, r * 144 + (k + 1) % 144) for r in range(3) for k in range(144)], mat)
+    # Round trees in small groups, never right in front of the window.
+    trunk = m.mat("trunk", "#7a5a42")
+    crowns = [m.mat("crown" + str(i), c) for i, c in enumerate(("#5f8f4a", "#74a052", "#8aae58"))]
+    for _ in range(26):
+        angle, radius = rng.uniform(0, TAU), rng.uniform(24, 95)
+        for _ in range(rng.randint(1, 4)):
+            a, r = angle + rng.uniform(-0.1, 0.1), radius + rng.uniform(-4, 4)
+            size, z = rng.uniform(1.5, 2.9), height(r, a % TAU)
+            x, y = r * math.cos(a), r * math.sin(a)
+            m.tube([(x, y, z - 0.4), (x, y, z + size * 1.2)], size * 0.09, trunk, 6)
+            mat = crowns[rng.randrange(3)]
+            m.ball((x, y, z + size * 1.75), (size * 0.95, size * 0.95, size * 0.85), mat, 12, 8)
+            m.ball((x + size * 0.6, y + size * 0.2, z + size * 1.35), (size * 0.6, size * 0.6, size * 0.5), mat, 10, 7)
+    m.build("meadow", sharp=180)
 
 
 def shrub():
@@ -438,7 +487,7 @@ FURNITURE = {
     f.__name__: f
     for f in (workbench, counter, register, shelf, wall_shelf, window_bench, seed_cabinet, water_tank, watering_can, soil_bin,
               mat, rug, compost_bin, crate, farm_lift, farm_lift_platform, farm_bed, pipes, wall_parts, strip_light, grow_lamp, plant_stand, sprinkler, pot_hanging, roof_unit, antenna, planter,
-              ground, shrub)
+              ground, meadow, shrub)
 }
 FURNITURE.update({name: lambda name=name: pot(name) for name in POTS})
 FURNITURE.update({"grow_pot": grow_pot, "soil": soil, "spot": spot, "soil_scoop": soil_scoop, "seed_bag": seed_bag})

@@ -43,6 +43,13 @@ impl Camera {
         Vec3::new(-yaw_sin * pitch_cos, pitch_sin, -yaw_cos * pitch_cos)
     }
 
+    /// Turns points as the camera sees them, with +X to the right, +Y up and -Z ahead, into points of the world.
+    pub fn matrix(&self) -> Mat4 {
+        Mat4::from_translation(self.position)
+            * Mat4::from_rotation_y(self.yaw)
+            * Mat4::from_rotation_x(self.pitch)
+    }
+
     /// World space to clip space. wgpu uses DirectX-style clip space on every backend: y points
     /// up and depth runs from 0 to 1. Depth is reversed, so the near plane is 1 and infinity is 0.
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
@@ -90,13 +97,16 @@ impl Camera {
         }
     }
 
-    /// One step of free flight: WASD to move, Q and E for down and up, right mouse drag to look.
-    pub fn fly(&mut self, input: &mut Input) {
-        let look = input.take_look() * LOOK_SPEED;
+    /// Turns the view by the way that the mouse has moved, in radians: +X to the right, +Y down.
+    pub fn turn(&mut self, look: Vec2) {
         self.yaw -= look.x;
         // Straight up or down would make "right" undefined.
         self.pitch = (self.pitch - look.y).clamp(-1.5, 1.5);
+    }
 
+    /// One step of free flight: WASD to move, Q and E for down and up, right mouse drag to look.
+    pub fn fly(&mut self, input: &mut Input) {
+        self.turn(input.take_look() * LOOK_SPEED);
         let forward = self.forward();
         let right = forward.cross(Vec3::Y).normalize();
         let movement = forward * input.axis(KeyCode::KeyS, KeyCode::KeyW)
@@ -191,6 +201,16 @@ mod tests {
         }
         let behind = camera.position - camera.forward();
         assert_eq!(camera.project(behind, 1.5), None);
+    }
+
+    #[test]
+    fn the_matrix_puts_things_where_the_camera_sees_them() {
+        let camera = Camera::looking_at(CAMERA.position, Vec3::new(4.0, 0.0, -3.0), 0.8);
+        let ahead = camera.matrix().transform_point3(Vec3::NEG_Z * 3.0);
+        assert!(ahead.distance(camera.position + camera.forward() * 3.0) < 1e-5);
+        let right_above = camera.matrix().transform_point3(Vec3::new(0.5, 0.2, -3.0));
+        let seen = camera.project(right_above, 1.5).unwrap();
+        assert!(seen.x > 0.0 && seen.y > 0.0, "{seen}");
     }
 
     #[test]

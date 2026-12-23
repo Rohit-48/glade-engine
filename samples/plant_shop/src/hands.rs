@@ -1,7 +1,5 @@
 //! What the keeper can do with things: which action fits, and what happens then.
 
-use std::f32::consts::FRAC_PI_2;
-
 use engine::{Start, Unsaved, prelude::*};
 
 use crate::{
@@ -13,13 +11,16 @@ use crate::{
     pots::{Held, Pot, place_for_new},
 };
 
-/// Something that can be clicked.
+/// How far away things can be to use them, from the eyes.
+pub const REACH: f32 = 2.4;
+/// How far somebody can walk away before what they are doing comes to nothing.
+const TOO_FAR: f32 = 3.0;
+
+/// Something that can be used.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Usable {
     pub what: What,
-    /// Where the keeper stands to use it, seen from the object. Otherwise as near as possible.
-    pub stand: Option<Vec3>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -109,22 +110,26 @@ impl Action {
     }
 }
 
-/// Something that the keeper is on the way to.
+/// Something that takes the keeper a moment.
 #[derive(Debug, Clone, Copy)]
 pub struct Plan {
-    pub target: Entity,
-    /// What they are doing now that they are there.
-    doing: Option<Action>,
+    pub action: Action,
+    target: Entity,
+    /// Seconds.
+    left: f32,
+    takes: f32,
 }
 
-/// Where things are in the hands, seen from the bone `carry`.
-pub fn held(entity: Entity, what: What) -> ChildOf {
-    let mut place = Transform::at(Vec3::new(0.0, -0.12, 0.0));
-    if what == What::Can {
-        // Its spout points to the side.
-        place.rotate_y(FRAC_PI_2);
+impl Plan {
+    /// From 0 to 1.
+    pub fn progress(&self) -> f32 {
+        1.0 - self.left / self.takes
     }
-    ChildOf::joint(entity, "carry", place)
+}
+
+/// Something in a customer's hands.
+fn held(entity: Entity) -> ChildOf {
+    ChildOf::joint(entity, "carry", Transform::at(Vec3::Y * -0.12))
 }
 
 impl PlantShop {
@@ -133,6 +138,10 @@ impl PlantShop {
         let usable = world.get::<&Usable>(target);
         let what = usable.map_err(|_| String::new())?.what;
         let no = |reason: &str| Err(reason.to_owned());
+        let nobody = match what {
+            What::Customer => "Not at the counter",
+            _ => "Nobody is waiting",
+        };
         let pot = |pot: Entity| world.get::<&Pot>(pot).map(|pot| Pot::clone(&pot));
         match (what, &self.hands) {
             (What::Pot, hands) => {
@@ -159,7 +168,7 @@ impl PlantShop {
             (What::Compost, _) => no("Bring a pot to empty it"),
             (What::Counter | What::Customer, Hands::Pot(held)) => {
                 let (Some(customer), Ok(pot)) = (self.guest(world, target), pot(*held)) else {
-                    return no("Nobody is waiting");
+                    return no(nobody);
                 };
                 let Some(plant) = pot.plant.as_deref().and_then(|id| self.data.plant(id)) else {
                     return no("There is no plant in it");
@@ -175,7 +184,7 @@ impl PlantShop {
             }
             (What::Counter | What::Customer, _) => match self.guest(world, target) {
                 Some(_) => Ok(Action::Talk),
-                None => no("Nobody is waiting"),
+                None => no(nobody),
             },
             (What::Lift, Hands::Pot(held)) => match pot(*held) {
                 Ok(pot) if pot.is_farmed && !pot.is_dead() => Ok(Action::SendBack),
@@ -183,10 +192,6 @@ impl PlantShop {
             },
             (What::Lift, _) => match &self.books.lift {
                 Some(lift) if lift.left > 0.0 => no("It is on its way"),
-                // Something else goes up again first.
-                Some(lift) if self.order.as_ref().is_some_and(|o| *o != lift.plant) => {
-                    Ok(Action::AskRoof)
-                }
                 Some(_) => Ok(Action::TakeFromLift),
                 None => Ok(Action::AskRoof),
             },
@@ -232,77 +237,49 @@ impl PlantShop {
         self.served.filter(|entity| waiting.contains(entity))
     }
 
-    /// Sends the keeper to something. What they do is decided when they get there.
-    pub fn go_and_use(&mut self, world: &World, target: Entity) {
-        if let Some((stand, _)) = self.stand(world, target)
-            && let Ok((person, place)) = world
-                .query_one::<(&mut Person, &Transform)>(self.keeper)
-                .get()
-        {
-            person.go(&self.paths, place.position, stand);
-            self.plan = Some(Plan {
-                target,
-                doing: None,
-            });
+    /// Starts to do something. It has an effect right away or after a moment, see `work`.
+    pub fn begin(&mut self, world: &mut World, ctx: &mut Context, action: Action, target: Entity) {
+        let place = world.get::<&Transform>(target).map(|place| place.position);
+        if let (Some(sound), Ok(place)) = (action.sound(), place) {
+            ctx.play(sound, place);
         }
-    }
-
-    /// Lets the keeper wait next to something, and then use it.
-    pub fn wait_at(&mut self, world: &World, target: Entity, seconds: f32) {
+        let Some((clip, takes)) = action.clip() else {
+            return self.apply(world, ctx, action, target);
+        };
+        // Nobody sees the keeper do it, but their shadow does.
         if let Ok(mut person) = world.get::<&mut Person>(self.keeper) {
-            person.busy = Some(("look", seconds));
-            self.plan = Some(Plan {
-                target,
-                doing: None,
-            });
+            person.busy = Some((clip, takes));
         }
+        self.plan = Some(Plan {
+            action,
+            target,
+            left: takes,
+            takes,
+        });
     }
 
-    /// Where to stand to use something, and where to look.
-    fn stand(&self, world: &World, mut target: Entity) -> Option<(Vec3, Vec3)> {
-        let is = |entity, what| world.get::<&Usable>(entity).is_ok_and(|u| u.what == what);
-        // Plants are handed over at the counter.
-        if is(target, What::Customer) {
-            let mut all = world.query::<(Entity, &Usable)>();
-            target = all.iter().find(|(_, u)| u.what == What::Counter)?.0;
-        }
-        let place = world.get::<&Transform>(target).ok()?.position;
-        let offset = world.get::<&Usable>(target).ok()?.stand;
-        let stand = self.paths.nearest(place + offset.unwrap_or_default())?;
-        Some((stand, place))
-    }
-
-    /// Carries out the plan, once the keeper is there.
+    /// Goes on with what the keeper is doing.
     pub fn work(&mut self, world: &mut World, ctx: &mut Context) {
-        let Some(mut plan) = self.plan else {
+        let Some(plan) = &mut self.plan else {
             return;
         };
-        let idle = world.get::<&Person>(self.keeper).map(|p| p.is_idle());
-        if !idle.unwrap_or(false) {
+        plan.left -= ctx.dt();
+        if plan.left > 0.0 {
             return;
         }
+        let Plan { action, target, .. } = *plan;
         self.plan = None;
-        // It may not fit any more, for example because the customer has left.
-        let action = match self.action(world, plan.target) {
-            Ok(action) => action,
-            Err(reason) => return self.say(reason),
+        let place = |entity| world.get::<&Transform>(entity).map(|place| place.position);
+        let is_near = match (place(self.keeper), place(target)) {
+            (Ok(keeper), Ok(target)) => (keeper - target).with_y(0.0).length() < TOO_FAR,
+            _ => false,
         };
-        if plan.doing != Some(action)
-            && let Some((_, look_at)) = self.stand(world, plan.target)
-            && let Ok(mut person) = world.get::<&mut Person>(self.keeper)
-        {
-            person.look_at = Some(look_at);
-            if let Some(sound) = action.sound() {
-                ctx.play(sound, look_at);
-            }
-            if action.clip().is_some() {
-                person.busy = action.clip();
-                plan.doing = Some(action);
-                self.plan = Some(plan);
-                return;
-            }
+        // It may not fit any more, for example because the customer has left.
+        match self.action(world, target) {
+            Ok(now) if now == action && is_near => self.apply(world, ctx, action, target),
+            Ok(_) => {}
+            Err(reason) => self.say(reason),
         }
-        self.apply(world, ctx, action, plan.target);
     }
 
     fn apply(&mut self, world: &mut World, ctx: &mut Context, action: Action, target: Entity) {
@@ -320,18 +297,12 @@ impl PlantShop {
             }
             Action::TakeSoil => {
                 self.put_away(world, ctx);
-                let scoop = ctx.spawn(world, "soil_scoop", (held(self.keeper, What::Soil),));
+                let scoop = ctx.spawn(world, "soil_scoop", (self.view.held(What::Soil),));
                 self.hold(world, Hands::Soil(scoop));
             }
             Action::ChooseSeed => self.open(Open::Seeds),
-            Action::AskRoof => match self.order.take() {
-                Some(plant) => self.fetch(world, ctx, &plant),
-                None => self.open(Open::Roof),
-            },
-            Action::TakeFromLift => {
-                self.order = None;
-                self.take_from_lift(world, ctx);
-            }
+            Action::AskRoof => self.open(Open::Roof),
+            Action::TakeFromLift => self.take_from_lift(world, ctx),
             Action::SendBack => self.send_back(world, ctx),
             Action::AddSoil | Action::Plant | Action::Water | Action::EmptyPot => {
                 self.change_pot(world, ctx, action, target);
@@ -404,7 +375,7 @@ impl PlantShop {
                 self.books.ledger.express += price;
             }
         }
-        let bag = ctx.spawn(world, "seed_bag", (held(self.keeper, What::Seeds),));
+        let bag = ctx.spawn(world, "seed_bag", (self.view.held(What::Seeds),));
         self.hold(world, Hands::Seed(plant.id, bag));
     }
 
@@ -489,7 +460,7 @@ impl PlantShop {
             _ => format!("+{price}, and {tip} as a tip"),
         });
         self.close();
-        let _ = world.insert_one(pot, held(entity, What::Pot));
+        let _ = world.insert_one(pot, held(entity));
         self.hold(world, Hands::Empty);
         self.line.leave(world, &self.paths, entity, true);
         if is_happy && let Ok(person) = world.query_one_mut::<&mut Person>(entity) {
@@ -530,7 +501,7 @@ impl PlantShop {
         {
             let _ = world.insert_one(thing, Held { from });
         }
-        let _ = world.insert_one(thing, held(self.keeper, what));
+        let _ = world.insert_one(thing, self.view.held(what));
         self.hold(
             world,
             match what {

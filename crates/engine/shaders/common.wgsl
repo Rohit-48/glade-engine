@@ -31,6 +31,7 @@ struct Frame {
     wind_speed: f32,
     gust_size: f32,
     lamp_count: u32,
+    sun_open: f32,
     ramp: array<vec4f, RAMP_SIZE>,
     lamps: array<Lamp, MAX_LAMPS>,
 }
@@ -43,6 +44,12 @@ struct Lamp {
 
 const RAMP_SIZE = 64;
 const MAX_LAMPS = 16;
+
+// Bits of `first_joint_flags.y`. Must match src/render/mesh.rs.
+const IS_HIGHLIGHTED = 1u;
+const IS_IN_VIEW = 2u;
+// Things in view count as this many times nearer than they are, so nothing in the world hides them.
+const IN_VIEW_NEARER = 4.0;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -67,8 +74,8 @@ struct VertexIn {
     @location(10) paint: vec3f,
     // Multiplies the object's colours. The fourth number is the brightness of its glowing parts.
     @location(13) tint_glow: vec4f,
-    // Its first matrix in `joints`, and 1 if its outline should stand out.
-    @location(14) first_joint_highlight: vec2u,
+    // Its first matrix in `joints`, and what is special about it, see IS_HIGHLIGHTED and IS_IN_VIEW.
+    @location(14) first_joint_flags: vec2u,
 }
 
 // Which joints move a vertex, and how much each one counts.
@@ -79,7 +86,7 @@ struct Influence {
 
 // Skinning: the weighted average of where each joint would put the vertex.
 fn skinned(in: VertexIn, by: Influence) -> VertexIn {
-    let j = by.joints + in.first_joint_highlight.x;
+    let j = by.joints + in.first_joint_flags.x;
     let m = joints[j.x] * by.weights.x + joints[j.y] * by.weights.y
         + joints[j.z] * by.weights.z + joints[j.w] * by.weights.w;
     var out = in;
@@ -94,6 +101,16 @@ fn skinned(in: VertexIn, by: Influence) -> VertexIn {
 fn world_position(in: VertexIn) -> vec3f {
     let model = mat4x4f(in.model_x, in.model_y, in.model_z, in.model_w);
     return (model * vec4f(in.position, 1.0)).xyz;
+}
+
+// Where a point of an object is on the screen. Its depth there is near_plane / distance. Multiplying only
+// the depth moves something in front of other things without changing how large it looks.
+fn screen_position(in: VertexIn, world: vec3f) -> vec4f {
+    var clip = frame.view_proj * vec4f(world, 1.0);
+    if (in.first_joint_flags.y & IS_IN_VIEW) != 0u {
+        clip.z *= IN_VIEW_NEARER;
+    }
+    return clip;
 }
 
 fn world_normal(in: VertexIn) -> vec3f {

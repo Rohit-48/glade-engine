@@ -21,9 +21,9 @@ use crate::{
     render::{MakeFeature, PostOptions},
     ron_fields::parse,
     save::{SaveFiles, SavedGame, SavedKind, SavedKinds},
-    scene::{Hidden, Tint},
+    scene::{Hidden, OnlyShadow, Tint},
     screen::Screen,
-    settings::{Choice, Settings},
+    settings::{Choice, Number, Settings},
     style::{Section, Style},
     time::STEP,
     transform::{Blend, Transform, remember},
@@ -65,6 +65,9 @@ pub trait Plugin: 'static {
     /// Registers components and sections of the style file.
     fn setup(&mut self, setup: &mut Setup) -> Result<()>;
 
+    /// After `Game::loaded`.
+    fn loaded(&mut self, world: &mut World, ctx: &mut Context) {}
+
     /// After each step of the game, in the order in which the plugins were added.
     fn step(&mut self, world: &mut World, ctx: &mut Context) {}
 
@@ -101,6 +104,7 @@ plugins_in_brackets!(A B C D E);
 plugins_in_brackets!(A B C D E F);
 plugins_in_brackets!(A B C D E F G);
 plugins_in_brackets!(A B C D E F G H);
+plugins_in_brackets!(A B C D E F G H I);
 
 /// Data on an entity that a scene file can fill in. Fields that the file leaves out keep their
 /// default.
@@ -124,6 +128,7 @@ pub struct Setup {
     pub(crate) channels: Option<Vec<String>>,
     pub(crate) post: PostOptions,
     pub(crate) choices: Vec<Choice>,
+    pub(crate) numbers: Vec<Number>,
     /// Names of the plugins.
     pub(crate) plugins: Vec<&'static str>,
 }
@@ -153,6 +158,34 @@ impl Setup {
     /// Adds a section to `style.ron` and to the F1 panel.
     pub fn style<T: Section>(&mut self) {
         self.style.add::<T>();
+    }
+
+    /// Lets the player choose a number, see `App::number`.
+    pub fn number(
+        &mut self,
+        name: &'static str,
+        (least, most, default): (f32, f32, f32),
+        step: f32,
+        unit: &'static str,
+    ) {
+        assert!(
+            least < most && (least..=most).contains(&default),
+            "{name} needs other limits"
+        );
+        self.numbers.push(Number {
+            name,
+            least,
+            most,
+            default,
+            step,
+            unit,
+        });
+    }
+
+    /// Lets the player choose one of several options, see `App::choice`.
+    pub fn choice(&mut self, name: &'static str, options: &'static [&'static str]) {
+        assert!(!options.is_empty(), "{name} needs options");
+        self.choices.push(Choice { name, options });
     }
 
     /// Shows this component between its last two states, for smooth movement on any screen.
@@ -219,6 +252,12 @@ pub struct Context {
     pub(crate) aspect: f32,
     pub(crate) focus_distance: f32,
     pub(crate) flying: bool,
+    /// Radians per unit of mouse movement, while the mouse turns the view directly.
+    pub(crate) quick_look: Option<f32>,
+    /// The next picture doesn't glide there from the last one.
+    pub(crate) cut: bool,
+    /// Something outside of the game, like the F1 panel, needs a free mouse.
+    pub(crate) needs_mouse: bool,
     pub(crate) appearing: Vec<Appearing>,
     pub(crate) disappearing: Vec<Entity>,
     pub(crate) ready: Vec<Entity>,
@@ -279,6 +318,12 @@ impl Context {
     /// Where a place in the world is on the screen, in the units of `Input::point_at`.
     pub fn on_screen(&self, place: Vec3) -> Option<Vec2> {
         self.shown.project(place, self.aspect)
+    }
+
+    /// Shows the next picture right from where the camera is then, instead of gliding there. For somebody who
+    /// is suddenly somewhere else.
+    pub fn cut(&mut self) {
+        self.cut = true;
     }
 
     /// Draws text or anything else right above a place in the world. `id` tells labels apart, for
@@ -342,6 +387,11 @@ impl Context {
         sounds.asked.push((name.to_owned(), place.into()));
     }
 
+    /// Whether the plugin `Audio` is on.
+    pub(crate) fn has_sounds(&self) -> bool {
+        self.sounds.is_some()
+    }
+
     /// What was played in the last step. For tests.
     pub fn played(&self) -> &[(String, Option<Vec3>)] {
         self.sounds.as_ref().map_or(&[], |sounds| &sounds.played)
@@ -403,6 +453,7 @@ impl App {
         let mut setup = std::mem::take(&mut self.setup);
         setup.component::<Tint>("tint");
         setup.component::<Hidden>("hidden");
+        setup.component::<OnlyShadow>("only_shadow");
         setup.blend::<Transform>();
         setup.blend::<crate::animation::Pose>();
         setup.plugins = self.plugins.iter().map(|plugin| plugin.name()).collect();

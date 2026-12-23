@@ -10,7 +10,7 @@ use crate::{
     app::{App, Options},
     asset_path,
     camera::Camera,
-    family::{ChildOf, children_first, place_children},
+    family::{ChildOf, children_first, place_children, place_in_view},
     files::folder,
     game::{Appearing, Context, Game, Plugin, Setup},
     input::Input,
@@ -71,6 +71,7 @@ impl<G: Game> Runner<G> {
         let mut settings = folder.as_deref().map(Settings::load).unwrap_or_default();
         settings.channels = setup.channels.clone().unwrap_or_default();
         settings.choices = setup.choices.clone();
+        settings.numbers = setup.numbers.clone();
         let mut ctx = Context {
             camera,
             focus: glam::Vec3::ZERO,
@@ -88,6 +89,9 @@ impl<G: Game> Runner<G> {
             aspect: WIDESCREEN,
             focus_distance: NEAREST_FOCUS,
             flying: false,
+            quick_look: None,
+            cut: false,
+            needs_mouse: false,
             appearing: Vec::new(),
             disappearing: Vec::new(),
             ready: Vec::new(),
@@ -189,6 +193,11 @@ impl<G: Game> Runner<G> {
         ctx.scene_edited = is_edited;
         let loaded = self.game.loaded(&mut world, ctx);
         ctx.scene_edited = false;
+        if loaded.is_ok() {
+            for plugin in &mut self.plugins {
+                plugin.loaded(&mut world, ctx);
+            }
+        }
         let loaded = loaded.and_then(|()| settle(&mut world, ctx, scene, &self.setup, entities));
         if let Err(error) = loaded {
             (ctx.physics, ctx.camera, ctx.focus) = old;
@@ -369,6 +378,9 @@ impl<G: Game> Runner<G> {
             }
             ctx.settings.step();
             ctx.missed.append(&mut ctx.changed);
+            if std::mem::take(&mut ctx.cut) {
+                self.camera_before = ctx.shown;
+            }
             return self.change_scene();
         }
         ctx.changed.append(&mut ctx.missed);
@@ -389,6 +401,9 @@ impl<G: Game> Runner<G> {
         for plugin in &mut self.plugins {
             plugin.step(&mut self.world, ctx);
         }
+        if std::mem::take(&mut ctx.cut) {
+            self.camera_before = ctx.shown;
+        }
         ctx.settings.step();
         ctx.changed.clear();
         settle(&mut self.world, ctx, &self.scene, &self.setup, Vec::new())?;
@@ -398,16 +413,24 @@ impl<G: Game> Runner<G> {
     /// The world between the previous step (alpha 0) and the current one (alpha 1).
     pub(crate) fn view(&self, alpha: f32, aspect: f32) -> View<'_> {
         let ctx = &self.ctx;
-        let camera = match alpha < 1.0 {
+        let simulated = match alpha < 1.0 {
             true => self.camera_before.lerp(&ctx.shown, alpha),
             false => ctx.shown,
         };
+        // Moving is smooth because it is blended, but that shows it a little late. For turning with the mouse
+        // that would feel heavy, so this always takes the newest angles, and what the mouse has done since.
+        let mut camera = simulated;
+        if let Some(speed) = ctx.quick_look {
+            (camera.yaw, camera.pitch) = (ctx.shown.yaw, ctx.shown.pitch);
+            camera.turn(ctx.input.look() * speed);
+        }
         View {
             world: &self.world,
             style: &ctx.style,
             alpha,
             aspect,
             camera,
+            simulated: (!ctx.flying).then_some(simulated),
             focus_distance: self.focus_before + (ctx.focus_distance - self.focus_before) * alpha,
             time: (self.steps as f32 + alpha - 1.0) * STEP,
             resolution: ctx.screen.resolution(),
@@ -431,6 +454,7 @@ fn settle(
     for entity in std::mem::take(&mut ctx.disappearing) {
         remove(world, ctx.physics.as_mut(), entity);
     }
+    place_in_view(world, &ctx.camera);
     place_children(world)?;
     new.retain(|entity| world.contains(*entity));
     ctx.ready = children_first(world, new)?;

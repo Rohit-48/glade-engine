@@ -18,8 +18,8 @@ The project lives at `C:\dev\glade` and builds with the Windows toolchain. From 
 
 - `cargo run -p glade` (WASD walks, E wakes the lantern, right mouse drag turns, wheel zooms, Esc menu). `-p my_game` is
   the template. Every game has the F1 panel, and F2 flies with WASD and Q/E.
-- `cargo run -p plant_shop` (click things to use them or the floor to walk, WASD walks, E uses, Q puts away, number
-  keys or arrows and Enter choose from a list, right mouse drag turns a little, wheel zooms, T skips the tutorial, Esc menu). `--play` starts without the menu. `--busy` builds every upgrade and fills the
+- `cargo run -p plant_shop` (first person: the mouse looks, WASD walks, E or click uses what the dot is on, Q puts away, number
+  keys or arrows and Enter choose from a list, T skips the tutorial, Esc menu). `--play` starts without the menu. `--busy` builds every upgrade and fills the
   queue with 8 customers, for measuring. `--evening` starts after the first day. These three never load or save a game.
   They play the cosy mode, and with `--classic` the classic one.
 - `--ui` next to `--shot` draws the user interface into the picture too.
@@ -100,6 +100,14 @@ the user replaces placeholders with finished models.
 - `Menu::pauses` stops the game's steps while the menu is open. Plugins go on. The menu only opens in a window or with `--ui`.
 - `ClipPlayer` blends clips: `play` starts one, `vary` changes to a variant without losing the beat, `passed(0.25)` is true in the step
   in which that share of the clip goes by.
+- `FirstPerson` moves whoever has `Eyes`, and needs `Physics`. A game sets `eyes.busy` while somebody reads a list: that frees the mouse and
+  stops the feet. Call `eyes.arrive()` after putting them somewhere else. With `OnlyShadow` their own body only casts a shadow.
+- `InView` keeps an object at a place in front of the camera (+X right, +Y up, -Z ahead) with everything that belongs to it. Nothing in the
+  world hides it. That is how hands are shown.
+- The game asks for the mouse with `input.caught`, and the window hides and locks it only while it has the focus. **Window tests set
+  `ENGINE_LEAVE_MOUSE=1`**, or they grab the user's mouse. Then the view follows `WM_MOUSEMOVE`.
+- `App::number` puts a slider on the settings page. Read it with `ctx.settings.number(name)`.
+- `sun.open` in the style lights what lies beyond the light pool. Without it, everything out there is in the shade.
 - Ask for the next frame in `about_to_wait`, never while drawing: Windows can lose that request, and the picture freezes.
 - Files that a game writes go to `%APPDATA%\<title>`: `settings.ron`, saved games and the log. Live tests set their own `APPDATA`, so they
   never touch the user's game. Run a program directly only with `CARGO_MANIFEST_DIR` set to the game's folder, because
@@ -112,6 +120,8 @@ the user replaces placeholders with finished models.
   Windows draws no covered window, and egui needs the focus. Scripted windows go off the screen (x = -4000), so that the user's
   own mouse can't get in the way. A resting game needs the messages for focus (`WM_NCACTIVATE`, `WM_SETFOCUS`) first. Close it by its first window
   handle, because `MainWindowHandle` changes when the window goes behind others. Clicking twice needs two places, or winit ignores the move. Send move, press and release of a click together, because Windows reports that the mouse left at once.
+- The log says how many pictures per second there were each time a game rests (`RUST_LOG=engine=debug`). Measure only while the computer is
+  unlocked: on the lock screen, Windows draws 3 per second for every window.
 - Any wgpu error is a bug. They are logged and make the program exit with a failure code.
 - +Y up, right-handed.
 
@@ -124,7 +134,13 @@ the user replaces placeholders with finished models.
 
 ## The plant shop
 - `docs/shop_reference.webp` is its target: match mood and style, never copy the character or layout.
-- `src/play.rs` plays the game with the mouse and keys, without a window. Extend it with every stage.
+- `src/play.rs` plays the game with the mouse and keys, without a window: it finds a place from where a thing can be seen, walks there with W,
+  turns the head and presses E. Extend it with every stage.
+- `view.rs` holds the player's hands: where they are for each thing (`Holds`), and how they move while they work (`gesture`).
+- `cargo test -p plant_shop pictures_through -- --ignored` writes what the keeper sees at many places to `target/eyes_*.png`. Look at them after
+  every change of a model or a place.
+- Real saved games of older versions are in `src/play/old_saves`. Add one before changing what is saved.
+- The places are built in the order of `docs/LIFE_PLAN.md`, one stage at a time. It wins over `COSY_PLAN.md`.
 - `assets/data`: `plants.ron`, `customers.ron` (kinds and hints), `upgrades.ron`, `farm.ron` (roof farm, lift, promises, liked plants), and `shop.ron` with the rules and the balance. After a change
   there, `a_careful_shopkeeper_wins` and `a_lazy_shopkeeper_goes_bankrupt...` show whether the game can still be won and lost.
 - Upgrades are markers in the layout. `for_sale` in the scene file says which prefab appears there once it is bought.

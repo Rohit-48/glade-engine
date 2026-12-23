@@ -16,7 +16,7 @@ struct VertexOut {
 fn vertex_out(in: VertexIn) -> VertexOut {
     var out: VertexOut;
     out.world = world_position(in);
-    out.clip = frame.view_proj * vec4f(out.world, 1.0);
+    out.clip = screen_position(in, out.world);
     out.normal = world_normal(in);
     out.uv = in.uv;
     out.paint = in.paint;
