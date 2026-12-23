@@ -24,11 +24,29 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `door_panel` | 0.6 x 2.03 x 0.1 | One half of the door, used twice, so it looks the same from left to right. Slides 0.56 to the side |
 | `ground` | 30 x 0.3 x 24 | Slabs and landing pad |
 | `meadow` | 940 x 75 x 940 | Grass, hills and trees around the ground, only to be looked at. Origin in the middle, on the ground |
-| `roof_unit` | 2.5 x 0.7 x 1.3 | On the roof |
-| `antenna` | 0.7 x 1.2 x 0.7 | On the roof |
-| `farm_bed` | 1.0 x 0.57 x 0.46 | A box of soil on the roof, up to six in a row. Origin in the middle, on the soil: up to three plants grow there |
 | `planter` | 2.6 x 0.45 x 0.9 | Outside |
 | `shrub` | 1.1 x 0.8 x 1.1 | Outside, 30 copies: keep it light |
+
+## Lift and roof
+
+The floor of the roof is 3.5 above the one in the shop. A mesh whose name starts with `col_` is never drawn: people bump into it.
+
+| File | Size | Notes |
+|---|---|---|
+| `lift_cabin` | 1.68 x 2.39 x 1.21 | Open at the front (-Y) and to be looked out of at the back. Origin in the middle of its floor, which moves. Pots stand on two boards at the right side, 0.45 and 1.12 high |
+| `lift_door` | 0.56 x 2.04 x 0.05 | One half, used twice, so it looks the same from left to right. Slides 0.5 to the side |
+| `lift_button` | 0.24 x 0.21 x 0.21 | On a post in the cabin. Origin under it |
+| `lift_portal` | 1.52 x 2.56 x 0.62 | The frame in the shop's back wall |
+| `lift_shaft` | 2.20 x 7.25 x 1.60 | Behind the ship, from the ground to above the roof. Keep the inside free |
+| `lift_house` | 2.50 x 2.69 x 1.78 | Around the lift on the roof |
+| `deck` | 9.43 x 5.89 x 4.48 | Boards with railings and legs. Origin on top of the boards, above the middle of the shop |
+| `farm_bed` | 1.67 x 0.46 x 0.70 | Three plants in a row, 0.52 apart. The soil is at 0.4 |
+| `plot_soil` | 0.48 x 0.04 x 0.48 | The soil around one plant in a bed, a bit higher than the rest. The game makes it darker when it is wet |
+| `bed_boards` | 1.62 x 0.26 x 0.68 | Lies where a bed can be built |
+| `roof_table` | 1.60 x 0.83 x 0.50 | Four pots stand on it at 0.83 |
+| `seed_box` | 0.86 x 1.23 x 0.57 | The seeds on the roof |
+| `rain_barrel` | 1.20 x 0.90 x 0.68 | With a box beside it, where the can stands at 0.32 |
+| `roof_bench`, `light_post` | 1.50 x 0.90 x 0.47, 0.18 x 2.86 x 0.18 | |
 
 ## Furniture and tools
 
@@ -46,15 +64,13 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `soil_bin`, `compost_bin` | 0.73 x 0.81 x 0.58, 0.52 x 0.65 x 0.52 | |
 | `crate` | 0.56 x 0.32 x 0.40 | Can be stacked |
 | `wall_parts`, `pipes` | 1.2 x 0.78, 1.33 x 1.19 | Wall decoration, about 0.1 to 0.4 deep, back at the wall |
-| `farm_lift` | 0.86 x 1.98 x 0.56 | At the back wall, open at the front. The platform moves inside it, from 0.7 upwards, so keep the shaft free |
-| `farm_lift_platform` | 0.62 x 0.05 x 0.41 | A plate, origin on top in the middle. The pot stands on it |
 | `strip_light` | 0.98 x 0.10 x 0.07 | Material `glow` |
 | `mat`, `rug` | 1.5 x 0.8, 2.1 x 1.7 | Flat, under 0.05 high |
 | `soil_scoop` | 0.31 x 0.12 x 0.18 | Carried, full of soil |
 | `seed_bag` | 0.16 x 0.22 x 0.07 | Carried |
 | `hand_left`, `hand_right` | 0.15 x 0.3 x 0.56 | The player's own hands with sleeve, half closed. Fingers point to +Y, thumb up, the arm goes back and down. Origin in the palm |
 | `pour` | 0.04 x 0.3 x 0.06 | Water that falls out of the can. Origin at the top, where the spout is |
-| `spot` | 0.37 x 0.01 x 0.37 | A flat ring that shows where a pot can be put down. The mesh `col_spot` is a full disc that is never drawn: clicks hit it |
+| `spot` | 0.37 x 0.01 x 0.37 | A flat ring that shows where a pot can be put down. The mesh `col_spot` is a low drum that is never drawn: clicks hit it, on a high shelf too |
 | `plant_stand` | 1.52 x 0.46 x 0.38 | Bought in the evening. Four pots stand on it at 0.45. Materials `stand_top` and `stand_side` get other colours in the shade |
 | `grow_lamp` | 2.31 x 1.24 x 0.11 | Bought. A bar of light on two posts, origin on the workbench. The bar must be above the player's eyes, so at least 1.1 high. Material `glow.lamp` |
 | `sprinkler` | 0.26 x 0.38 x 0.25 | Bought. Stands between pots |
@@ -73,12 +89,13 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 |---|---|---|
 | `pot_small` | 0.23 x 0.17 x 0.23 | 0.145 |
 | `pot_medium` | 0.33 x 0.25 x 0.33 | 0.215 |
-| `pot_large` | 0.52 x 0.40 x 0.52 | 0.35 |
-| `pot_hanging` | 0.35 x 0.80 x 0.35 | Origin at the hook above it, the soil is 0.62 below it |
+| `farm_pot` | 0.32 x 0.24 x 0.32 | 0.205. What came with the shop, and what comes from the roof. For sale with its plant |
+| `floor_bed` | 0.68 x 0.14 x 0.68 | 0.12. Built into the floor, for a large plant that is a part of the ship |
+| `ceiling_bed` | 0.42 x 0.28 x 0.43 | Origin at the ceiling, the soil is 0.1 below it |
 | `grow_pot` | 0.34 x 0.25 x 0.34 | The pot the player uses. Empty inside, the game puts `soil` in at 0.215 |
 | `soil` | 0.29 x 0.06 x 0.29 | Origin on top, in the middle, where stems come out |
 
-The game makes `soil` lighter when it is dry and darker when it is wet, so give it a medium brown. The other pots are decoration.
+The game makes `soil` lighter when it is dry and darker when it is wet, so give it a medium brown.
 
 ## Plants
 
@@ -93,7 +110,7 @@ those of stage 4 without the pot.
 | `ribbon_palm` | 1.05 x 0.84 x 1.04 | Long striped blades |
 | `comet_lily` | 0.69 x 0.57 x 0.68 | Orange star flowers from stage 3 on |
 | `creeping_ivy` | 0.82 x 0.29 x 0.71 | The star ivy that the player grows: creeps over the rim, may hang 0.2 below the soil |
-| `star_ivy` | 0.52 x 0.69 x 0.53 | Decoration in hanging pots, hangs down |
+| `star_ivy` | 0.52 x 0.69 x 0.53 | Hangs from the beds in the ceiling. Only the fourth one is used |
 
 ## People
 
@@ -139,7 +156,9 @@ Clips, 24 frames a second. All stay on the spot, the game moves the person:
 - `layout.glb` holds only empties. Each is named after its prefab, plus a number: `pot_small.012`. Move them in Blender to
   change the shop. `entrance`, `inside`, `browse` and `queue` are places without a model: where customers
   appear, enter, look around and wait. `sunny_stand_a`, `sunny_stand_b`, `shady_shelf`, their `..._spot`, `grow_lamp`, `sprinkler_bench` and
-  `sprinkler_window` are places where something appears once it is bought. `wake` is where the player gets up. `farm_bed` to `farm_bed.005` are the beds in the order in which they are bought.
+  `sprinkler_window` are places where something appears once it is bought. `wake` is where the player gets up. `bed_site` to `bed_site.005` are the beds in the order in which
+  they are built, and `plot` marks the three places in each. The names of the plants that came with the shop start with `stock_`, and saved games know
+  them by those names: move them as you like, but don't rename them.
 - `leaf_mask.png`, 4096 x 4096: white lets the sun through, black is a leaf shadow.
 
 ## Sounds
@@ -150,7 +169,8 @@ channel and variation, and can name more files for one sound: they take turns.
 |---|---|---|
 | `music` | 32 s, loops without a gap | Always. Quiet and slow |
 | `step_1` to `step_3` | 0.2 s | A foot lands, for everybody in the shop |
-| `door` | 0.8 s | The door starts to open |
+| `door` | 0.8 s | The door or the lift starts to open or to close |
+| `lift` | 4.5 s | The lift is on its way, as long as `seconds` in `shop.ron` |
 | `soil` | 0.6 s | Taking soil, filling and emptying a pot |
 | `seed` | 0.4 s | Planting |
 | `water` | 1.5 s | Watering, as long as the clip `water` |

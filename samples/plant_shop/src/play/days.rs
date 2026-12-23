@@ -25,11 +25,13 @@ fn a_day_from_the_morning_to_the_next() {
     // The clock waits, and so does everything else. But there is time to look after things.
     let (cactus, fern) = (player.pots()[0].0, player.pots()[1].0);
     let growth = player.pot(fern).growth;
+    let grown = |p: &Player| p.plots().iter().map(|(_, pot)| pot.growth).sum::<f32>();
+    let beds = grown(&player);
     player.wait(60.0);
     player.water(fern);
     player.press(KeyCode::KeyQ);
     let now = player.shop().books.clone();
-    assert_eq!((now.hour, now.time, &now.beds), (7.5, 0.0, &before.beds));
+    assert_eq!((now.hour, now.time, grown(&player)), (7.5, 0.0, beds));
     assert_eq!(player.pot(fern).growth, growth);
     assert!(player.customers().is_empty());
     // Nobody can sleep again right away.
@@ -125,7 +127,8 @@ fn going_to_bed_early_or_late_makes_no_difference() {
         player.wait(awake);
         player.sleep();
         let pots: Vec<_> = player.pots().into_iter().map(|(_, pot)| pot).collect();
-        (pots, player.shop().books.beds.clone())
+        let beds: Vec<_> = player.plots().into_iter().map(|(_, pot)| pot).collect();
+        (pots, beds)
     };
     let ((early, early_beds), (late, late_beds)) = (night(0.0), night(200.0));
     for (a, b) in early.iter().zip(&late) {
@@ -134,7 +137,7 @@ fn going_to_bed_early_or_late_makes_no_difference() {
         assert!((a.water - b.water).abs() < 0.02, "{a:?} {b:?}");
     }
     for (a, b) in early_beds.iter().zip(&late_beds) {
-        assert_eq!(a.ready, b.ready);
+        assert_eq!(a.plant, b.plant);
         assert!((a.growth - b.growth).abs() < 0.02, "{a:?} {b:?}");
     }
     assert!(early[1].growth > 0.9, "{:?}", early[1]);

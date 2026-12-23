@@ -803,3 +803,31 @@ What makes the look, most important first:
   - Clouds are drawn on a flat ceiling far up: `direction.xz / direction.y` is the point where you look through it. That is why they get smaller and closer
     together towards the horizon.
   - Screenshots: `docs/shots/shop_l2_golden.png`, `docs/shots/shop_l2_night.png`.
+- 23 Dec 2026: **Plant shop, part A of FEEDBACK.md: real plants, and a roof to walk on, done.**
+  - All 48 potted plants of the shop can be carried and sold. A lift takes the player to a deck with beds, where everything is done by hand.
+  - The engine got `Lifts`, solid shapes that move, and a fix in `pick`: a click shape larger than its model did nothing where it stuck out.
+  - Checked: fmt, clippy, 206 tests (108 engine, 30 glade, 68 shop), no wgpu errors. All three samples ran in a window, and the packaged shop too (15.1 MB). The
+    template's picture is identical, and the glade differs in as few pixels as after stage 1.
+  - Played by script with keys and mouse movement, 112 cosy and 400 classic days. Nobody gave up. "Longest" is until somebody had what they wanted:
+
+    | Case | Asked | Longest | With the lift | Income per day |
+    |---|---|---|---|---|
+    | cosy, pots and farm | 1250 | 5.0 s | 27.2 s | 757 |
+    | cosy, farm alone | 1089 | 6.1 s | 27.1 s | 341 |
+    | classic, pots and farm | 3584 | 6.6 s | 28.0 s | 456 |
+    | classic, farm alone | 2338 | 6.4 s | 27.1 s | 204 |
+
+  - The frame rate in a window is still open, as in stage 2: the computer was locked during both.
+  - Times at 1080p, release build, the shop with every upgrade and 8 customers. "Roof" looks from the lift over the glass roof:
+
+    | Game | Shadow | Shapes | Opaque | Sky | Foliage | Grass | Outlines | Glass | DoF | Bloom | Composite | Total | CPU step | Slowest | Save |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop, morning | 0.32 | 0.43 | 1.67 | 0.03 | 0.18 | | 0.45 | 0.16 | | 0.19 | 0.12 | 3.63 ms | 0.12 ms | 0.33 ms | 2.10 ms |
+    | plant shop, dusk | 0.23 | 0.44 | 2.01 | 0.04 | 0.19 | | 0.45 | 0.17 | | 0.20 | 0.12 | 3.90 ms | 0.12 ms | 0.61 ms | 2.05 ms |
+    | plant shop, roof | 0.33 | 0.26 | 0.84 | 0.05 | 0.12 | | 0.46 | 0.19 | | 0.20 | 0.12 | 2.64 ms | 0.07 ms | 0.29 ms | 1.27 ms |
+    | glade | 0.23 | | 0.54 | | 0.90 | 0.85 | | 0.33 | 1.15 | 0.20 | 0.12 | 4.37 ms | 0.12 ms | 0.33 ms | 0.58 ms |
+    | template | 0.03 | | 0.38 | | | | | | 1.04 | 0.17 | 0.11 | 1.76 ms | under 0.01 ms | 0.01 ms | 0.02 ms |
+
+  - The ride: `t` goes evenly from 0 to 1, and the height follows `t * t * (3 - 2t)`. That curve is flat at both ends, so the lift starts and stops gently.
+  - Whoever stands inside gets the same small step as the floor in every update. Putting them on the floor instead would take away their own walking.
+  - Screenshots: `docs/shots/shop_lA_roof.png`, `docs/shots/shop_lA_shelf.png`.

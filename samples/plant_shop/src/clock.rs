@@ -6,8 +6,9 @@ use engine::{Start, prelude::*, time::approach};
 
 use crate::{
     PlantShop,
+    data::Plant,
     day::Phase,
-    farm,
+    farm::Plot,
     hands::Hands,
     pots::{self, Pot},
 };
@@ -97,10 +98,14 @@ impl PlantShop {
 
     /// Plants that would grow tonight if they had some water.
     pub fn thirsty(&self, world: &World) -> usize {
-        let mut pots = world.query::<&Pot>();
-        let thirsty = pots.iter().filter(|pot| {
+        let mut pots = world.query::<(&Pot, Option<&Plot>)>();
+        let thirsty = pots.iter().filter(|(pot, plot)| {
             let plant = pot.plant.as_deref().and_then(|id| self.data.plant(id));
-            plant.is_some_and(|p| pot.growth < 1.0 && !pot.is_dead() && pot.water < p.comfort.0)
+            let is_dry = |plant: &Plant| match plot {
+                Some(_) => pot.water == 0.0,
+                None => pot.water < plant.comfort.0,
+            };
+            plant.is_some_and(|plant| pot.growth < 1.0 && !pot.is_dead() && is_dry(plant))
         });
         thirsty.count()
     }
@@ -113,7 +118,6 @@ impl PlantShop {
         while left > 0.0 {
             let piece = left.min(PIECE);
             pots::rest(world, &self.data, piece);
-            farm::grow(&mut self.books.beds, &self.data, piece);
             left -= piece;
         }
     }
@@ -123,7 +127,6 @@ impl PlantShop {
         self.plan = None;
         // Nobody holds a pot all night.
         match self.hands {
-            Hands::Pot(_) if self.just_fetched(world).is_some() => self.send_back(world, ctx),
             Hands::Pot(pot) => {
                 if let Some(spot) = pots::place_for_new(world) {
                     self.put_down(world, pot, Transform::at(spot));

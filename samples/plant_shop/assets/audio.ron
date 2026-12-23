@@ -16,7 +16,8 @@
         "soil": (files: ["soil.wav"], channel: "Effects", level: -8.0, pitch: 0.08, distance: 2.5),
         "seed": (files: ["seed.wav"], channel: "Effects", level: -13.0, pitch: 0.08, distance: 2.5),
         "pot": (files: ["pot.wav"], channel: "Effects", level: -11.0, pitch: 0.06, distance: 2.5),
-        // The lift is down.
+        // The lift, on its way and there.
+        "lift": (files: ["lift.wav"], channel: "Effects", level: -14.0, distance: 4.0),
         "arrive": (files: ["welcome.wav"], channel: "Effects", level: -9.0, distance: 2.5),
         // For sales, and for shopping in the evening.
         "coins": (files: ["coins.wav"], channel: "Effects", level: -11.0, pitch: 0.03),

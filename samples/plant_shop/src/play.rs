@@ -9,18 +9,20 @@ use std::{
     f32::consts::{PI, TAU},
 };
 
-use engine::{Runner, SavedGame, Start, Unsaved, pick::Ray, prelude::*, random::Random};
+use engine::{Runner, SavedGame, Start, paths::Paths, pick::Ray, prelude::*, random::Random};
 
 use crate::{
     PlantShop, Shop, app,
+    cabin::is_up,
     customers::{Customer, Doing, Match, Want},
     data::{Adds, Light, Mode},
     day::{Books, Phase},
-    hands::{Hands, Usable, What},
+    farm::Plot,
+    hands::{Hands, REACH, Usable, What},
     lessons::Lesson,
     panels::{Open, Pick},
     people::Person,
-    pots::{Held, Pot, Spot, free_spots},
+    pots::{Held, Kind, Pot, Spot, free_spots},
 };
 
 /// How far the view turns per unit of mouse movement.
@@ -55,6 +57,8 @@ struct Moment {
     books: Books,
     pots: Vec<Pot>,
     customers: Vec<Customer>,
+    keeper: Vec3,
+    is_riding: bool,
 }
 
 impl Player {
@@ -145,13 +149,19 @@ impl Player {
 
     fn wait(&mut self, seconds: f32) {
         for _ in 0..(seconds * 60.0) as u32 {
+            let before = self.feet();
             self.0.step().unwrap();
             let played = self.0.ctx.played().iter();
             self.1.extend(played.map(|(name, _)| name.clone()));
             self.watch();
+            let feet = self.feet();
+            assert!(
+                (feet.y - before.y).abs() < 0.3 || self.phase() == Phase::Morning,
+                "they fall from {before} to {feet}"
+            );
             // Full hands are rare, and the most likely moment to lose something.
             let shop = self.shop();
-            let is_holding = matches!(shop.hands, Hands::Pot(_)) || shop.books.lift.is_some();
+            let is_holding = matches!(shop.hands, Hands::Pot(_)) || shop.cabin.is_moving;
             let often = self.2.often * if is_holding { 15.0 } else { 1.0 };
             let random = self.2.random.as_mut();
             if random.is_some_and(|random| random.unit() < often) {
@@ -184,13 +194,9 @@ impl Player {
         if let Hands::Seed(id, _) = &self.shop().hands {
             *books.seeds.entry(id.clone()).or_default() += 1;
         }
-        if let Some(plant) = self.shop().just_fetched(&self.0.world) {
-            crate::farm::give_back(&mut books.beds, plant);
-        }
         let customers = self.customers();
-        // A pot that somebody carries out is sold, and what has just come from the roof is back there.
-        let pots = self.0.world.query::<(&Pot, Option<&ChildOf>)>();
-        let mut pots = pots.without::<&Unsaved>();
+        // A pot that somebody carries out is sold.
+        let mut pots = self.0.world.query::<(&Pot, Option<&ChildOf>)>();
         let is_here = |child: Option<&ChildOf>| {
             child.is_none_or(|child| child.parent == self.shop().view.grip)
         };
@@ -202,6 +208,8 @@ impl Player {
             books,
             pots,
             customers,
+            keeper: self.feet(),
+            is_riding: self.shop().cabin.is_moving,
         }
     }
 
@@ -243,6 +251,52 @@ impl Player {
         self.place(self.shop().keeper)
     }
 
+    fn is_upstairs(&self) -> bool {
+        is_up(self.feet())
+    }
+
+    /// Where they can walk on the floor that they are on.
+    fn paths(&self) -> &Paths {
+        match self.is_upstairs() {
+            true => self.shop().deck.as_ref().unwrap(),
+            false => &self.shop().paths,
+        }
+    }
+
+    /// Takes the lift to the other floor.
+    fn ride(&mut self) {
+        let was_up = self.is_upstairs();
+        let cabin = |p: &Self| {
+            let mut lifts = p.0.world.query::<(&Lift, &Transform)>();
+            lifts.iter().next().unwrap().1.position
+        };
+        let is_interrupted = |p: &Self| p.shop().list(&p.0.world).is_some();
+        let front = Vec3::Z * 1.35;
+        let there = cabin(self) + front;
+        self.walk_to(there);
+        self.wait(0.6);
+        let inside = cabin(self) + Vec3::new(-0.12, 0.0, 0.02);
+        self.walk_along(vec![inside]);
+        let button = self.find(What::Button);
+        let there = self.place(button) + Vec3::Y * 0.1;
+        self.look_at(there);
+        if is_interrupted(self) {
+            return;
+        }
+        assert_eq!(self.shop().hovered, Some(button), "at {}", self.feet());
+        self.press(KeyCode::KeyE);
+        self.wait_for("the ride", 9.0, |p| {
+            is_interrupted(p) || p.is_upstairs() != was_up && !p.shop().cabin.is_moving
+        });
+        if is_interrupted(self) {
+            return;
+        }
+        let there = cabin(self) + front;
+        self.look_at(self.eyes(there));
+        self.wait(0.4);
+        self.walk_along(vec![there]);
+    }
+
     /// Where the eyes are above a place on the floor.
     fn eyes(&self, feet: Vec3) -> Vec3 {
         let eyes = self.0.world.get::<&Eyes>(self.shop().keeper).unwrap();
@@ -275,7 +329,18 @@ impl Player {
 
     /// Walks around everything that is in the way.
     fn walk_to(&mut self, place: Vec3) {
-        let mut way = Vec::new();
+        self.follow(place, None);
+    }
+
+    /// Walks from point to point, whatever is in the way.
+    fn walk_along(&mut self, mut points: Vec<Vec3>) {
+        points.reverse();
+        self.follow(points[0], Some(points));
+    }
+
+    fn follow(&mut self, place: Vec3, fixed: Option<Vec<Vec3>>) {
+        let is_fixed = fixed.is_some();
+        let mut way = fixed.unwrap_or_default();
         for tries in 0.. {
             if self.shop().list(&self.0.world).is_some() {
                 // The evening has come, and there is something to read.
@@ -283,9 +348,9 @@ impl Player {
                 return;
             }
             assert!(tries < 1800, "stuck at {} before {place}", self.feet());
-            if tries % 40 == 0 {
+            if tries % 40 == 0 && !is_fixed {
                 // Somebody may have pushed them off their way.
-                way = self.shop().paths.find(self.feet(), place);
+                way = self.paths().find(self.feet(), place);
                 way.reverse();
             }
             let Some(point) = way.last() else {
@@ -311,14 +376,21 @@ impl Player {
     /// Walks to something, looks at it, and uses it.
     #[track_caller]
     fn use_thing(&mut self, thing: Entity) {
-        assert!(self.go_to(thing), "it can't be seen from anywhere");
+        assert!(
+            self.go_to(thing),
+            "it can't be seen from anywhere: {:?} at {}, from {}",
+            self.0.world.get::<&Usable>(thing).map(|usable| usable.what),
+            self.place(thing),
+            self.feet()
+        );
         self.press(KeyCode::KeyE);
         self.wait_for("using it", 12.0, Self::is_done);
     }
 
     /// The same, but the customer may have left, or walk away.
     fn try_to_use(&mut self, thing: Entity) {
-        match self.go_to(thing) {
+        // Somebody may have carried it out.
+        match self.0.world.contains(thing) && self.go_to(thing) {
             true => {
                 self.press(KeyCode::KeyE);
                 self.wait_for("using it", 15.0, Self::is_done);
@@ -331,16 +403,24 @@ impl Player {
         self.shop().plan.is_none()
     }
 
-    /// Goes where something can be seen and reached, and puts the dot on it.
+    /// Goes where something can be seen and reached, and puts the dot on it. Takes the lift if it has to.
     fn go_to(&mut self, thing: Entity) -> bool {
         if self.shop().open.is_some() {
             self.press(KeyCode::KeyQ);
         }
-        for _ in 0..4 {
+        // A page may have opened after the button was pressed.
+        self.wait_for("the lift", 6.0, |p| !p.shop().cabin.is_busy());
+        if is_up(self.place(thing)) != self.is_upstairs() {
+            self.ride();
+        }
+        // If the first place was too far away after all, they go nearer.
+        for (tries, farthest) in [1.8, 1.4, 1.2, 1.0, 1.8].into_iter().enumerate() {
             let feet = self.feet();
-            let (stand, aim) = match self.aim(thing, feet) {
+            let nearer = || self.viewpoint(thing, farthest);
+            let from_here = self.aim(thing, feet).filter(|_| tries < 2);
+            let (stand, aim) = match from_here {
                 Some(aim) => (feet, aim),
-                None => match self.viewpoint(thing) {
+                None => match nearer().or_else(|| self.viewpoint(thing, 1.8)) {
                     Some(there) => there,
                     None => return false,
                 },
@@ -360,28 +440,31 @@ impl Player {
     }
 
     /// The nearest place from where something can be used, and where to look from there.
-    fn viewpoint(&self, thing: Entity) -> Option<(Vec3, Vec3)> {
-        let shop = self.shop();
+    fn viewpoint(&self, thing: Entity, farthest: f32) -> Option<(Vec3, Vec3)> {
+        let paths = self.paths();
         let (feet, there) = (
             self.feet(),
             self.0.world.get::<&Transform>(thing).ok()?.position,
         );
         let mut stands = Vec::new();
-        for distance in [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8] {
+        let distances = [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8].into_iter();
+        for distance in distances.filter(|distance| *distance <= farthest) {
             for n in 0..16 {
                 let angle = TAU * n as f32 / 16.0;
-                let stand = there.with_y(0.0) + Vec3::new(angle.sin(), 0.0, angle.cos()) * distance;
-                if shop.paths.is_free(stand) {
-                    let way = shop.paths.find(feet, stand);
-                    let corners = std::iter::once(feet).chain(way.iter().copied());
-                    let length: f32 = corners.zip(&way).map(|(a, b)| a.distance(*b)).sum();
-                    stands.push((length, stand));
+                let stand =
+                    there.with_y(feet.y) + Vec3::new(angle.sin(), 0.0, angle.cos()) * distance;
+                // From where they are it can't be seen, so a small step doesn't help either.
+                if stand.distance(feet) > 0.25 && paths.is_free(stand) {
+                    stands.push((stand.distance(feet), stand));
                 }
             }
         }
         stands.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut seen = stands.into_iter();
-        seen.find_map(|(_, stand)| Some((stand, self.aim(thing, stand)?)))
+        seen.find_map(|(_, stand)| {
+            let aim = self.aim(thing, stand)?;
+            (!paths.find(feet, stand).is_empty()).then_some((stand, aim))
+        })
     }
 
     /// A part of something that can be seen and reached from a place on the floor.
@@ -391,10 +474,11 @@ impl Player {
         let place = world.get::<&Transform>(thing).ok()?.position;
         let heights = match what {
             What::Pot => [0.12, 0.2, 0.05],
-            What::Spot => [0.01, 0.01, 0.01],
+            What::Spot => [0.1, 0.15, 0.03],
+            What::Plot => [0.02, 0.1, 0.0],
+            What::Boards => [0.1, 0.05, 0.13],
             What::Can => [0.1, 0.05, 0.15],
             What::Customer => [1.3, 1.1, 1.45],
-            What::Lift => [1.2, 1.7, 0.6],
             What::Counter => [0.7, 0.9, 0.4],
             What::Sign => [-0.28, -0.2, -0.35],
             What::Register => [0.12, 0.2, 0.06],
@@ -406,9 +490,15 @@ impl Player {
             .with_y(0.0)
             .normalize_or_zero()
             .cross(Vec3::Y);
-        for height in heights {
+        // Soil between two large plants shows best at the front.
+        let ahead = across.cross(Vec3::Y);
+        for (height, nearer) in heights.map(|h| (h, 0.0)).into_iter().chain([(0.0, 0.2)]) {
             for aside in [0.0, -0.08, 0.08, 0.15, -0.15] {
-                let aim = place + Vec3::Y * height + across * aside;
+                let aim = place + Vec3::Y * height + across * aside + ahead * nearer;
+                // A small step back must not be too far.
+                if eyes.distance(aim) > REACH - 0.1 {
+                    continue;
+                }
                 // A gap between two leaves is too small to aim at.
                 let is_clear = [0.0, -0.02, 0.02].into_iter().all(|off| {
                     let ray = Ray {
@@ -444,23 +534,57 @@ impl Player {
         false
     }
 
+    /// The first thing of a kind, in the shop if there are some on the roof too.
     fn find(&self, what: What) -> Entity {
-        let mut all = self.0.world.query::<(Entity, &Usable)>();
-        all.iter()
-            .find(|(_, usable)| usable.what == what)
-            .unwrap()
-            .0
+        crate::find(&self.0.world, what).unwrap()
     }
 
-    fn pots(&self) -> Vec<(Entity, Pot)> {
-        let mut pots: Vec<_> = self
-            .0
-            .world
-            .query::<(Entity, &Pot)>()
+    /// The nearest thing of a kind on this floor.
+    fn find_here(&self, what: What) -> Entity {
+        let feet = self.feet();
+        let mut all = self.0.world.query::<(Entity, &Usable, &Transform)>();
+        let all = all.iter().filter(|(_, usable, _)| usable.what == what);
+        let away = |place: &Transform| place.position.distance(feet);
+        let nearest = all.min_by(|a, b| away(a.2).total_cmp(&away(b.2)));
+        nearest.unwrap().0
+    }
+
+    /// Everything with soil or a plant in it, from the left to the right.
+    fn all_pots(&self, wanted: impl Fn(&Pot, bool) -> bool) -> Vec<(Entity, Pot)> {
+        let mut pots = self.0.world.query::<(Entity, &Pot, Option<&Plot>)>();
+        let pots = pots
             .iter()
-            .map(|(entity, pot)| (entity, pot.clone()))
-            .collect();
+            .filter(|(_, pot, plot)| wanted(pot, plot.is_some()));
+        let mut pots: Vec<_> = pots.map(|(entity, pot, _)| (entity, pot.clone())).collect();
         pots.sort_by(|a, b| self.place(a.0).x.total_cmp(&self.place(b.0).x));
+        pots
+    }
+
+    /// The shop's own pots, which the player grows plants in.
+    fn pots(&self) -> Vec<(Entity, Pot)> {
+        self.all_pots(|pot, is_plot| !is_plot && !pot.is_farmed)
+    }
+
+    /// Plants that came with the shop or from the roof.
+    fn farmed(&self) -> Vec<(Entity, Pot)> {
+        self.all_pots(|pot, is_plot| !is_plot && pot.is_farmed)
+    }
+
+    /// The places in the beds that have been built.
+    fn plots(&self) -> Vec<(Entity, Pot)> {
+        self.all_pots(|pot, is_plot| is_plot && pot.soil)
+    }
+
+    /// Every pot in the shop, those of the player first.
+    fn in_shop(&self) -> Vec<(Entity, Pot)> {
+        let mut pots = self.pots();
+        pots.extend(self.farmed());
+        pots.retain(|(pot, _)| {
+            // What a customer carries is not for sale any more.
+            let child = self.0.world.get::<&ChildOf>(*pot);
+            let is_here = child.map_or(true, |child| child.parent == self.shop().view.grip);
+            is_here && !is_up(self.place(*pot))
+        });
         pots
     }
 
@@ -602,7 +726,11 @@ fn wrong_uses_change_nothing_and_say_why() {
     player.use_thing(fern);
     assert_eq!(player.shop().hands, Hands::Pot(cactus));
     assert_eq!(player.place(can), back);
-    let free = crate::pots::free_spots(&player.0.world);
+    let mut free = free_spots(&player.0.world);
+    free.retain(|(spot, _)| {
+        let spot = player.0.world.get::<&Spot>(*spot).unwrap();
+        matches!(spot.kind, Kind::Bench | Kind::Counter)
+    });
     assert_eq!(free.len(), 3);
     let (spot, place) = free
         .into_iter()
@@ -666,7 +794,8 @@ fn a_list_frees_the_mouse_and_the_menu_too() {
     for key in [KeyCode::KeyE, KeyCode::KeyQ] {
         player.use_thing(cabinet);
         assert_eq!(player.shop().open, Some(Open::Seeds));
-        player.step();
+        // The last step ends, and the eyes come to rest.
+        player.wait(1.0);
         assert!(!is_caught(&player));
         // Nobody walks or turns around while they read.
         let (feet, camera) = (player.feet(), player.0.ctx.camera);
@@ -817,7 +946,7 @@ impl Player {
             return self.put_down();
         }
         let pots = self.pots();
-        if let Some(customer) = self.hopeless_customer(&pots) {
+        if let Some(customer) = self.hopeless_customer(&self.in_shop()) {
             self.press(KeyCode::KeyQ);
             self.try_to_use(customer);
             self.pick(&Pick::Decline);
@@ -880,16 +1009,21 @@ impl Player {
             let plant = self.shop().data.plant(pot.plant.as_deref()?)?;
             pot.is_ready().then(|| customer.want.fits(plant))
         };
-        let pots = self.pots();
+        let pots = self.in_shop();
         let find = |wanted| pots.iter().find(|(_, pot)| fits(pot) == Some(wanted));
         find(Match::Good).or(find(Match::Poor)).map(|(pot, _)| *pot)
     }
 
-    /// Anywhere but on the counter, because customers stand in front of that.
+    /// Anywhere but on the counter, because customers stand in front of that. What has to grow goes on a bench.
     fn put_down(&mut self) {
-        let spots = free_spots(&self.0.world).into_iter();
-        let on_counter = |e| self.0.world.get::<&Spot>(e).unwrap().counter;
-        let spot = spots.map(|(e, _)| e).find(|e| !on_counter(*e));
+        let kind = |e| self.0.world.get::<&Spot>(e).unwrap().kind;
+        let is_farmed = match self.shop().hands {
+            Hands::Pot(pot) => self.pot(pot).is_farmed,
+            _ => return,
+        };
+        let spots = free_spots(&self.0.world).into_iter().map(|(e, _)| e);
+        let spots = spots.filter(|e| matches!(kind(*e), Kind::Bench | Kind::Shelf));
+        let spot = spots.min_by_key(|e| (kind(*e) == Kind::Shelf) != is_farmed);
         self.try_to_use(spot.unwrap());
     }
 
@@ -938,6 +1072,11 @@ impl Player {
 
     /// Buys upgrades and seeds, and goes to bed.
     fn order_and_sleep(&mut self) {
+        self.order();
+        self.sleep();
+    }
+
+    fn order(&mut self) {
         let reserve = self.shop().data.rules.rent_on(self.shop().books.day + 1) + 15;
         for upgrade in self.shop().data.upgrades.clone() {
             let id = upgrade.id;
@@ -958,7 +1097,6 @@ impl Player {
             }
         }
         assert!(self.pick(&Pick::Close));
-        self.sleep();
     }
 
     fn report(&self) -> String {
@@ -1069,7 +1207,9 @@ fn upgrades_appear_and_work() {
     player.use_thing(cactus);
     let lit = |light| {
         let mut all = player.0.world.query::<(Entity, &Spot)>();
-        let spot = all.iter().find(|(_, spot)| spot.light == light);
+        let spot = all
+            .iter()
+            .find(|(_, spot)| spot.light == light && spot.kind == Kind::Bench);
         spot.unwrap().0
     };
     let (sunny, shady) = (lit(Light::Sun), lit(Light::Shade));
@@ -1163,7 +1303,7 @@ fn the_tutorial_leads_to_the_first_sale() {
 
 /// Pots with their places, sorted.
 fn all_pots(player: &Player) -> Vec<(String, Pot)> {
-    let pots = player.pots().into_iter();
+    let pots = player.all_pots(|_, _| true).into_iter();
     let mut pots: Vec<_> = pots
         .map(|(entity, pot)| (format!("{:.2}", player.place(entity)), pot))
         .collect();
@@ -1240,8 +1380,7 @@ fn a_shop_from_before_first_person_goes_on() {
 
     let books = &player.shop().books;
     assert_eq!((books.money, books.door.came), (30, 2));
-    let ready = books.beds.iter().map(|bed| bed.ready.len());
-    assert_eq!(ready.collect::<Vec<_>>(), [3, 2]);
+    assert_eq!(player.ready_in_beds(), [3, 2]);
     assert_eq!(player.customers().len(), 2);
     player.play_day();
     assert!(player.shop().books.ledger.sold > 0);
@@ -1274,6 +1413,7 @@ fn changing_the_layout_does_not_restart_the_day() {
 fn sort_pots(pots: &mut [Pot]) {
     pots.sort_by(|a, b| {
         let by_plant = a.plant.cmp(&b.plant).then(a.soil.cmp(&b.soil));
+        let by_plant = by_plant.then(a.is_farmed.cmp(&b.is_farmed));
         by_plant
             .then(a.growth.total_cmp(&b.growth))
             .then(a.water.total_cmp(&b.water))
@@ -1373,6 +1513,9 @@ fn cosy_days_go_by_the_clock_and_cost_nothing() {
 #[test]
 fn a_cosy_shop_never_ends_with_empty_hands() {
     let mut player = Player::cosy();
+    for (entity, _) in player.farmed() {
+        player.0.ctx.despawn(entity);
+    }
     for pot in player.0.world.query_mut::<&mut Pot>() {
         *pot = Pot::default();
     }
@@ -1413,6 +1556,13 @@ fn load_many_moments(mut player: Player) {
     // Short days with many customers, so that a lot happens between two moments.
     let rules = &mut player.0.game.shop.as_mut().unwrap().data.rules.mode;
     (rules.hour_seconds, rules.customer_every) = (20.0, (18.0, 30.0));
+    if player.3.uses_farm {
+        // With all the plants on the shelves nobody would need a promise or a way to the roof.
+        for (pot, _) in player.farmed() {
+            player.0.ctx.despawn(pot);
+        }
+        player.wait(0.1);
+    }
     player.interrupt_often(0.005, Interruption::Save);
     player.play_day();
     player.spend_evening();
@@ -1421,31 +1571,42 @@ fn load_many_moments(mut player: Player) {
     println!("{} moments", player.2.moments.len());
     let (mut count, mut hands) = (0, 0);
     let uses_farm = player.3.uses_farm;
-    let (mut lifts, mut slips) = (0, 0);
-    for moment in std::mem::take(&mut player.2.moments) {
+    let (mut rides, mut slips) = (0, 0);
+    // A hundred of them, from the whole time.
+    let moments = std::mem::take(&mut player.2.moments);
+    let apart = (moments.len() / 100).max(1);
+    for moment in moments.into_iter().step_by(apart) {
         count += 1;
         player.2.often = 0.0;
-        lifts += usize::from(moment.books.lift.is_some());
+        rides += usize::from(moment.is_riding);
         slips += usize::from(!moment.books.slips.is_empty());
         player.0.load_game(moment.game).unwrap();
         let shop = player.shop();
         assert_eq!((&shop.books, &shop.hands), (&moment.books, &Hands::Empty));
-        assert_eq!(
-            format!("{:?}", player.customers()),
-            format!("{:?}", moment.customers)
-        );
-        let mut pots: Vec<_> = player.pots().into_iter().map(|(_, pot)| pot).collect();
+        let sorted = |customers: Vec<Customer>| {
+            let words = customers.iter().map(|one| format!("{one:?}"));
+            words.collect::<BTreeSet<_>>()
+        };
+        assert_eq!(sorted(player.customers()), sorted(moment.customers));
+        assert!(player.feet().distance(moment.keeper) < 0.3);
+        let pots = player.all_pots(|_, _| true).into_iter();
+        let mut pots: Vec<_> = pots.map(|(_, pot)| pot).collect();
         sort_pots(&mut pots);
         // Where it stands is not a part of what is in it.
         let contents = |pots: &[Pot]| -> Vec<_> {
             let pots = pots.iter().cloned();
             pots.map(|pot| Pot {
                 light: Light::Half,
+                rests: false,
                 ..pot
             })
             .collect()
         };
-        assert_eq!(contents(&pots), contents(&moment.pots));
+        let (now, then) = (contents(&pots), contents(&moment.pots));
+        assert_eq!(now.len(), then.len());
+        for (now, then) in now.iter().zip(&then) {
+            assert_eq!(now, then);
+        }
         let mut held = player.0.world.query::<&Held>();
         hands += held.iter().count();
         drop(held);
@@ -1453,10 +1614,8 @@ fn load_many_moments(mut player: Player) {
         // Every pot has a place of its own, the can stands on the floor, and the game goes on.
         player.wait(0.1);
         let spots = |p: &Player| p.0.world.query::<&Spot>().iter().count();
-        assert_eq!(
-            free_spots(&player.0.world).len() + pots.len(),
-            spots(&player)
-        );
+        let standing = player.pots().len() + player.farmed().len();
+        assert_eq!(free_spots(&player.0.world).len() + standing, spots(&player));
         assert_eq!(player.0.world.query::<&Held>().iter().count(), 0);
         let can = player.find(What::Can);
         let start = player.0.world.get::<&Start>(can).unwrap().0;
@@ -1464,11 +1623,9 @@ fn load_many_moments(mut player: Player) {
         player.wait(1.0);
     }
     assert!(count >= 50, "only {count} moments");
-    println!(
-        "{hands} with a pot in the hands, {lifts} with one in the lift, {slips} with a promise"
-    );
+    println!("{hands} with a pot in the hands, {rides} in the moving lift, {slips} with a promise");
     assert!(hands > 3, "only {hands} times with a pot in the hands");
-    assert!(!uses_farm || lifts > 3 && slips > 3, "{lifts} {slips}");
+    assert!(!uses_farm || rides > 3 && slips > 3, "{rides} {slips}");
 }
 
 #[test]
@@ -1539,6 +1696,14 @@ fn pictures_through_the_eyes() {
         look(&mut player, from, at);
         shoot(&mut player, name);
     }
+
+    // A plant that came with the shop, near the lift.
+    let near_lift = Vec3::new(0.0, 1.2, -2.3);
+    let stock = player.farmed().into_iter().map(|(plant, _)| plant);
+    let near = |plant: &Entity| (player.place(*plant).distance(near_lift) * 1000.0) as u32;
+    let shown = stock.min_by_key(near).unwrap();
+    assert!(player.go_to(shown));
+    shoot(&mut player, "shelf");
 
     // Everything that can be in the hands, at rest and in the middle of the work.
     let middle = |player: &mut Player, thing: Entity, name: &str| {

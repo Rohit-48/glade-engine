@@ -153,16 +153,12 @@ fn there_are_enough_plants_to_measure() {
     let mut plants = 0;
     shop()
         .edit_scene(|scene| {
-            let grown = |name: &str| {
-                let name = name.split('.').next().unwrap();
-                let (_, stage) = name.rsplit_once('_')?;
-                stage.parse::<u32>().ok()
+            let is_plant = |name: &str| {
+                let kinds = ["stock_", "rooted_", "grow_pot"];
+                kinds.iter().any(|kind| name.starts_with(kind))
             };
-            plants = scene
-                .objects
-                .iter()
-                .filter(|o| grown(&o.name).is_some())
-                .count();
+            let objects = scene.objects.iter();
+            plants = objects.filter(|o| is_plant(&o.name)).count();
         })
         .unwrap();
     assert!(plants >= 60, "{plants}");

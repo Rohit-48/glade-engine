@@ -178,50 +178,6 @@ def crate():
     m.build("crate")
 
 
-def farm_lift():
-    """A shaft in the back wall. A plant from the roof comes down in it and stops at 0.7. The front is open."""
-    m = Model()
-    frame, dark, orange = m.mat("console_top", "#6b7c8c"), m.mat("screen_dark", "#24414a"), m.mat(*ORANGE)
-    m.box((0, 0, 0), (0.8, 0.5, 0.62), m.mat("console", "#4a5968"), 0.02)
-    m.box((0, 0.22, 0.6), (0.74, 0.05, 1.25), dark, 0.0)
-    for x in (-0.37, 0.37):
-        m.box((x, 0, 0.6), (0.07, 0.5, 1.3), frame, 0.015)
-        m.box((x * 0.86, -0.12, 0.66), (0.025, 0.025, 1.2), m.mat(*METAL), 0)
-        m.box((x * 1.0, -0.256, 0.7), (0.035, 0.012, 1.05), m.mat(*GREEN_LIGHT), 0)
-    m.box((0, 0, 1.82), (0.86, 0.54, 0.16), orange, 0.03)
-    # An arrow that points down, and the button.
-    for i in range(4):
-        m.box((0, -0.275, 1.94 - 0.022 * i), (0.16 - 0.04 * i, 0.012, 0.018), m.mat(*CREAM), 0)
-    m.box((0, -0.255, 0.3), (0.5, 0.02, 0.2), m.mat(*CREAM), 0.01)
-    for i in range(3):
-        m.ball((-0.14 + 0.14 * i, -0.27, 0.4), (0.035, 0.02, 0.035), orange if i == 1 else dark, 10, 6)
-    m.build("farm_lift")
-
-
-def farm_lift_platform():
-    """The part that moves. A pot stands on its origin."""
-    m = Model()
-    m.box((0, 0, -0.05), (0.62, 0.4, 0.05), m.mat(*CREAM), 0.012)
-    m.box((0, -0.2, -0.045), (0.62, 0.015, 0.04), m.mat(*ORANGE), 0)
-    m.build("farm_lift_platform")
-
-
-def farm_bed():
-    """A garden bed for the roof, with room for three plants in a row. The soil is at 0.26."""
-    m = Model()
-    wood, dark = m.mat(*WOOD), m.mat("wood_dark", "#8a5f3b")
-    for y in (-0.21, 0.21):
-        for z in (0.0, 0.15):
-            m.box((0, y, z), (0.98, 0.035, 0.14), wood, 0.01)
-    for x in (-0.475, 0.475):
-        for z in (0.0, 0.15):
-            m.box((x, 0, z), (0.035, 0.42, 0.14), wood, 0.01)
-        for y in (-0.2, 0.2):
-            m.box((x, y, -0.25), (0.06, 0.06, 0.57), dark, 0.008)
-    m.box((0, 0, 0.1), (0.94, 0.4, 0.16), m.mat("soil", "#4b3527"), 0.02)
-    m.build("farm_bed")
-
-
 def pipes():
     m = Model()
     for i, (z, radius, color) in enumerate(((0.0, 0.05, METAL), (0.14, 0.035, ("pipe_blue", "#6f93ab")), (0.25, 0.028, ORANGE))):
@@ -416,24 +372,20 @@ def sprinkler():
 
 
 # Height of the pot, radius at the top, and how high the soil is.
-POTS = {"pot_small": (0.17, 0.11, 0.145), "pot_medium": (0.25, 0.16, 0.215), "pot_large": (0.4, 0.25, 0.35)}
+POTS = {"pot_small": (0.17, 0.11, 0.145), "pot_medium": (0.25, 0.16, 0.215), "farm_pot": (0.24, 0.15, 0.205)}
 
 
 def pot(name):
     height, radius, soil = POTS[name]
-    colors = {"pot_small": TERRACOTTA, "pot_medium": ("stone", "#8f9a9c"), "pot_large": ("glaze", "#d9d3c4")}
+    colors = {"pot_small": TERRACOTTA, "pot_medium": ("stone", "#8f9a9c"), "farm_pot": TERRACOTTA}
     m = Model()
     body = m.mat(*colors[name])
-    if name == "pot_small":
+    if name != "pot_medium":
         outline = [(0.7, 0), (0.92, 0.72), (1.04, 0.74), (1.06, 1.0), (0.93, 1.0), (0.9, 0.84)]
-    elif name == "pot_medium":
-        outline = [(0.6, 0), (0.85, 0.1), (1.02, 0.45), (1.0, 0.8), (0.95, 1.0), (0.86, 1.0), (0.86, 0.84)]
     else:
-        outline = [(0.68, 0), (0.75, 0.04), (1.0, 0.92), (1.05, 0.95), (1.05, 1.0), (0.93, 1.0), (0.9, 0.86)]
+        outline = [(0.6, 0), (0.85, 0.1), (1.02, 0.45), (1.0, 0.8), (0.95, 1.0), (0.86, 1.0), (0.86, 0.84)]
     m.lathe([(r * radius, h * height) for r, h in outline], body, 20)
     m.lathe([(0.9 * radius, soil - 0.02), (0.88 * radius, soil), (0.02, soil + 0.012)], m.mat(*SOIL), 16)
-    if name == "pot_large":
-        m.lathe([(0.91 * radius, 0.62 * height), (0.97 * radius, 0.63 * height), (0.99 * radius, 0.7 * height), (0.95 * radius, 0.71 * height)], m.mat(*ORANGE), 20)
     m.build(name)
 
 
@@ -459,9 +411,9 @@ def spot():
     m = Model()
     m.lathe([(0.15, 0.002), (0.15, 0.01), (0.185, 0.01), (0.185, 0.002)], m.mat("spot", "#fff2b0"), 28, closed=False)
     m.build("spot")
-    # Never drawn. Without it, a click into the ring would miss.
+    # Never drawn. Without it, a click into the ring would miss, and so would one at a high shelf.
     solid = Model()
-    solid.lathe([(0.185, 0.002), (0.185, 0.01)], solid.mat("spot", "#fff2b0"), 16)
+    solid.lathe([(0.16, 0.002), (0.16, 0.2)], solid.mat("spot", "#fff2b0"), 16)
     solid.build("col_spot")
 
 
@@ -481,34 +433,24 @@ def seed_bag():
     m.build("seed_bag")
 
 
-def pot_hanging():
-    """The origin is where the strings start. The soil is 0.62 below it."""
+def floor_bed():
+    """A round bed in the floor for a plant that stays. The soil is at 0.12."""
     m = Model()
-    m.lathe([(0.03, -0.8), (0.12, -0.78), (0.17, -0.68), (0.175, -0.6), (0.155, -0.6), (0.15, -0.63)], m.mat(*TERRACOTTA), 18)
-    m.lathe([(0.15, -0.64), (0.14, -0.62), (0.02, -0.615)], m.mat(*SOIL), 14)
+    m.lathe([(0.33, 0), (0.33, 0.13), (0.315, 0.145), (0.285, 0.145), (0.28, 0.1)], m.mat(*CREAM), 28)
+    m.lathe([(0.334, 0.03), (0.342, 0.035), (0.342, 0.06), (0.334, 0.065)], m.mat(*ORANGE), 28, closed=False)
+    m.lathe([(0.285, 0.1), (0.27, 0.118), (0.02, 0.13)], m.mat(*SOIL), 24)
+    m.build("floor_bed")
+
+
+def ceiling_bed():
+    """A trough that is a part of the ceiling. Its origin is there, and the soil is 0.1 below."""
+    m = Model()
+    m.lathe([(0.05, -0.2), (0.15, -0.185), (0.2, -0.13), (0.205, -0.085), (0.18, -0.085), (0.17, -0.11)], m.mat(*CREAM), 24)
+    m.lathe([(0.175, -0.12), (0.16, -0.1), (0.02, -0.095)], m.mat(*SOIL), 16)
     for i in range(3):
         a = TAU * i / 3 + 0.4
-        m.tube([(0.17 * math.cos(a), 0.17 * math.sin(a), -0.62), (0, 0, 0)], 0.007, m.mat("rope", "#c9b58a"), 5)
-    m.build("pot_hanging")
-
-
-def roof_unit():
-    """Orange intake on the roof."""
-    m = Model()
-    m.rounded((0, 0, 0), (2.4, 1.2, 0.5), 0.45, m.mat(*CREAM), 0.08)
-    m.rounded((0, 0, 0.45), (2.5, 1.3, 0.2), 0.5, m.mat(*ORANGE), 0.06)
-    m.rounded((0.1, 0, 0.62), (1.6, 0.7, 0.05), 0.3, m.mat("intake", "#c9b9a2"), 0.02)
-    for i in range(5):
-        m.box((-0.4 + 0.25 * i, 0, 0.66), (0.08, 0.6, 0.03), m.mat(*DARK), 0.01)
-    m.build("roof_unit")
-
-
-def antenna():
-    m = Model()
-    m.lathe([(0.16, 0), (0.16, 0.05), (0.05, 0.08), (0.03, 0.9), (0.02, 0.95)], m.mat(*METAL), 14)
-    m.lathe([(0.03, 0.9), (0.2, 0.98), (0.34, 1.1), (0.32, 1.1), (0.04, 0.95)], m.mat(*CREAM), 20)
-    m.ball((0, 0, 1.2), (0.04, 0.04, 0.04), m.mat(*ORANGE), 10, 8)
-    m.build("antenna")
+        m.tube([(0.19 * math.cos(a), 0.19 * math.sin(a), -0.1), (0.21 * math.cos(a), 0.21 * math.sin(a), 0.08)], 0.018, m.mat(*METAL), 8)
+    m.build("ceiling_bed")
 
 
 def planter():
@@ -610,8 +552,8 @@ def shrub():
 FURNITURE = {
     f.__name__: f
     for f in (workbench, counter, register, shelf, wall_shelf, window_bench, seed_cabinet, water_tank, watering_can, soil_bin,
-              mat, rug, compost_bin, crate, farm_lift, farm_lift_platform, farm_bed, pipes, wall_parts, strip_light, grow_lamp, light_string, hanging_lamp,
-              bunk, bed_lamp, wall_clock, clock_hour, clock_minute, sign_bracket, sign, plant_stand, sprinkler, pot_hanging, roof_unit, antenna, planter,
+              mat, rug, compost_bin, crate, pipes, wall_parts, strip_light, grow_lamp, light_string, hanging_lamp,
+              bunk, bed_lamp, wall_clock, clock_hour, clock_minute, sign_bracket, sign, plant_stand, sprinkler, floor_bed, ceiling_bed, planter,
               ground, meadow, shrub)
 }
 FURNITURE.update({name: lambda name=name: pot(name) for name in POTS})

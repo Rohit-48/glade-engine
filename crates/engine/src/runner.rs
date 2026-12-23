@@ -191,6 +191,10 @@ impl<G: Game> Runner<G> {
         ctx.appearing.clear();
         ctx.disappearing.clear();
         ctx.scene_edited = is_edited;
+        if let Some(solids) = &mut ctx.physics {
+            // A saved game may have them somewhere else than the layout.
+            solids.follow(&world);
+        }
         let loaded = self.game.loaded(&mut world, ctx);
         ctx.scene_edited = false;
         if loaded.is_ok() {
@@ -398,6 +402,9 @@ impl<G: Game> Runner<G> {
             self.game.step(&mut self.world, ctx);
             ctx.shown = ctx.camera;
         }
+        if let Some(solids) = &mut ctx.physics {
+            solids.follow(&self.world);
+        }
         for plugin in &mut self.plugins {
             plugin.step(&mut self.world, ctx);
         }
@@ -473,11 +480,11 @@ fn appear(
     let (entity, prefab) = (appearing.entity, &appearing.prefab);
     scene.appear(world, entity, prefab, &mut appearing.own, saved, setup)?;
     if let Some(solids) = solids
-        && let Some(model) = scene.solid(prefab)
+        && let Some((model, solidity)) = scene.solid(prefab)
         && !world.satisfies::<&ChildOf>(entity)
     {
         let place = world.get::<&Transform>(entity)?.matrix();
-        let added = solids.add(model, place, entity);
+        let added = solids.add(model, place, entity, solidity);
         added.with_context(|| format!("prefab {prefab} cannot be made solid"))?;
     }
     Ok(())

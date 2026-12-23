@@ -69,7 +69,11 @@ impl Bounds {
 /// They are in small groups, each with a box around it. Neighbours in a mesh are mostly neighbours in space
 /// too, so a ray misses nearly all boxes, and with them all the triangles inside.
 #[derive(Debug, Clone)]
-pub(crate) struct Surface(Arc<Vec<(Bounds, Vec<[Vec3; 3]>)>>);
+pub(crate) struct Surface {
+    /// Around all of them. It can be larger than the visible model.
+    bounds: Bounds,
+    groups: Arc<Vec<(Bounds, Vec<[Vec3; 3]>)>>,
+}
 
 /// How many triangles share a box.
 const GROUP: usize = 24;
@@ -96,12 +100,15 @@ impl Surface {
             let bounds = Bounds::around(group.iter().flatten().copied());
             (bounds, group.to_vec())
         });
-        Some(Self(Arc::new(groups.collect())))
+        Some(Self {
+            bounds: Bounds::around(triangles.iter().flatten().copied()),
+            groups: Arc::new(groups.collect()),
+        })
     }
 
     fn hit(&self, ray: &Ray) -> Option<f32> {
         let near = self
-            .0
+            .groups
             .iter()
             .filter(|(bounds, _)| bounds.hit(ray).is_some());
         let triangles = near.flat_map(|(_, triangles)| triangles);
@@ -145,6 +152,7 @@ pub fn pick(world: &World, ray: &Ray, wanted: impl Fn(Entity) -> bool) -> Option
                 origin: inverse.transform_point3(ray.origin),
                 direction: inverse.transform_vector3(ray.direction),
             };
+            let bounds = surface.map_or(bounds, |surface| &surface.bounds);
             Some((bounds.hit(&local)?, entity, local, surface))
         })
         .collect();
@@ -219,9 +227,17 @@ mod tests {
             min: Vec3::ZERO,
             max: Vec3::new(2.0, 0.0, 2.0),
         };
-        let surface = Surface(Arc::new(vec![(bounds, vec![corners])]));
+        let surface = Surface {
+            bounds,
+            groups: Arc::new(vec![(bounds, vec![corners])]),
+        };
+        // What can be seen may be smaller than what can be hit.
+        let visible = Bounds {
+            max: Vec3::ONE * 0.1,
+            ..bounds
+        };
         let place = Transform::at(Vec3::Y);
-        let half = world.spawn((place, bounds, surface));
+        let half = world.spawn((place, visible, surface));
         for direction in [Vec3::NEG_Y, Vec3::Y] {
             let hit = |x, z| {
                 let origin = Vec3::new(x, 1.0, z) - direction * 3.0;

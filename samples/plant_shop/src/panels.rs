@@ -18,11 +18,6 @@ pub enum Open {
     Seeds,
     Price,
     Talk,
-    /// What the lift can bring.
-    Roof,
-    Beds,
-    /// What grows in one of them.
-    Bed(usize),
     /// Seeds and things for the shop, while it is closed.
     Shop,
     /// Whether to close early.
@@ -37,20 +32,11 @@ pub enum Pick {
     /// A share of the usual price.
     Price(f32),
     Decline,
-    /// `Plant::id` of something on the roof.
-    Fetch(String),
     /// Keep a plant for the customer.
     Promise,
-    Beds,
-    Bed(usize),
-    /// What a bed should grow.
-    Grow(usize, String),
-    BuyBed,
     Close,
     BuySeed(String),
     BuyUpgrade(String),
-    /// Back from the beds.
-    Shop,
     CloseShop,
     /// The day is over, and now the evening is free.
     FreeTime,
@@ -136,9 +122,6 @@ impl PlantShop {
             Open::Seeds => Some(self.seed_list(world)),
             Open::Price => self.price_list(world),
             Open::Talk => self.talk(world),
-            Open::Roof => Some(self.roof_list()),
-            Open::Beds => Some(self.bed_list()),
-            Open::Bed(index) => Some(self.bed_plants(index)),
             Open::Shop => Some(self.orders(world)),
             Open::Sign => Some(self.close_early()),
             Open::Sleep => Some(self.bedtime(world)),
@@ -239,87 +222,6 @@ impl PlantShop {
         }
     }
 
-    fn roof_list(&self) -> List {
-        let ready = self.on_roof().into_iter();
-        let mut entries: Vec<_> = ready
-            .map(|(plant, count)| Entry {
-                text: plant.name.clone(),
-                note: format!("{count} ready"),
-                enabled: true,
-                pick: Pick::Fetch(plant.id.clone()),
-            })
-            .collect();
-        entries.push(entry("Look after the beds", Pick::Beds));
-        entries.push(entry("Close", Pick::Close));
-        let next = self.books.beds.iter().filter_map(|bed| {
-            let plant = self.data.plant(&bed.plant)?;
-            let left = format!("in {}", time(self.bed_left(bed)?));
-            Some(line(&format!("Next {}", plant.name), left, Tone::Normal))
-        });
-        List {
-            title: "Roof farm".into(),
-            lines: next.collect(),
-            entries,
-        }
-    }
-
-    fn bed_list(&self) -> List {
-        let mut entries = Vec::new();
-        for (index, bed) in self.books.beds.iter().enumerate() {
-            let name = self.data.plant(&bed.plant).map_or("", |plant| &plant.name);
-            entries.push(Entry {
-                text: format!("Bed {}: {name}", index + 1),
-                note: match (self.bed_left(bed), bed.ready.len()) {
-                    (None, ready) => format!("{ready} ready, full"),
-                    (Some(left), ready) => format!("{ready} ready, next in {}", time(left)),
-                },
-                enabled: true,
-                pick: Pick::Bed(index),
-            });
-        }
-        if let Some(price) = self.bed_price() {
-            entries.push(Entry {
-                text: "One more bed".into(),
-                note: price.to_string(),
-                enabled: price <= self.books.money,
-                pick: Pick::BuyBed,
-            });
-        }
-        entries.push(entry("Back", Pick::Shop));
-        List {
-            title: "Beds on the roof".into(),
-            lines: vec![line("They need no seeds and no water.", "", Tone::Good)],
-            entries,
-        }
-    }
-
-    fn bed_plants(&self, index: usize) -> List {
-        let now = self.books.beds.get(index).map(|bed| bed.plant.as_str());
-        let mut entries: Vec<_> = self
-            .data
-            .plants_on(self.books.day)
-            .map(|plant| Entry {
-                text: plant.name.clone(),
-                note: match now == Some(plant.id.as_str()) {
-                    true => "grows here".into(),
-                    false => format!("{} each", time(self.data.bed_seconds(plant))),
-                },
-                enabled: true,
-                pick: Pick::Grow(index, plant.id.clone()),
-            })
-            .collect();
-        entries.push(entry("Back", Pick::Beds));
-        List {
-            title: format!("What grows in bed {}?", index + 1),
-            lines: vec![line(
-                "Finished plants stay until you fetch them.",
-                "",
-                Tone::Good,
-            )],
-            entries,
-        }
-    }
-
     fn price_list(&self, world: &World) -> Option<List> {
         let (customer, fits, usual) = self.deal(world)?;
         let customer = world.get::<&Customer>(customer).ok()?;
@@ -359,17 +261,6 @@ impl PlantShop {
     fn talk(&self, world: &World) -> Option<List> {
         let customer = world.get::<&Customer>(self.served(world)?).ok()?;
         let mut entries = Vec::new();
-        for (suits, plant) in self.on_roof_for(&customer.want) {
-            entries.push(Entry {
-                text: format!("Fetch a {} from the roof", plant.name),
-                note: match suits {
-                    Match::Good => "just right".into(),
-                    _ => "similar".into(),
-                },
-                enabled: true,
-                pick: Pick::Fetch(plant.id.clone()),
-            });
-        }
         if customer.slip.is_some() {
             entries.push(entry("It takes a bit longer", Pick::Promise));
         } else if let Some((plant, left)) = self.to_promise(world, &customer.want) {
@@ -393,6 +284,13 @@ impl PlantShop {
             let words = match suits {
                 Match::Good => format!("A {} is ready in the shop", plant.name),
                 _ => format!("The {} in the shop would do", plant.name),
+            };
+            lines.push(line(&words, "", Tone::Good));
+        }
+        for (suits, plant) in self.on_roof_for(world, &customer.want) {
+            let words = match suits {
+                Match::Good => format!("A {} is ready on the roof", plant.name),
+                _ => format!("A {} from the roof would do", plant.name),
             };
             lines.push(line(&words, "", Tone::Good));
         }
@@ -480,12 +378,6 @@ impl PlantShop {
                 pick: Pick::BuyUpgrade(upgrade.id.clone()),
             });
         }
-        entries.push(Entry {
-            text: "Beds on the roof".into(),
-            note: format!("{} beds", self.books.beds.len()),
-            enabled: true,
-            pick: Pick::Beds,
-        });
         entries.push(entry("That is all", Pick::Close));
         let rent = self.data.rules.rent_on(day);
         let mut lines = vec![line("Your money", self.books.money, Tone::Normal)];
@@ -560,23 +452,10 @@ impl PlantShop {
             }
             Pick::Price(share) => self.sell(world, ctx, *share),
             Pick::Decline => self.decline(world),
-            Pick::Fetch(id) => self.fetch(world, ctx, id),
             Pick::Promise => self.promise(world),
-            Pick::Beds => self.open(Open::Beds),
-            Pick::Bed(index) => self.open(Open::Bed(*index)),
-            Pick::Grow(index, plant) => {
-                self.choose_for_bed(*index, plant);
-                self.open(Open::Beds);
-            }
-            Pick::BuyBed => {
-                self.buy_bed(ctx);
-                // It is empty, so what it grows comes next.
-                self.open(Open::Bed(self.books.beds.len() - 1));
-            }
             Pick::Close => self.close(),
             Pick::BuySeed(id) => self.buy_seed(ctx, id),
             Pick::BuyUpgrade(id) => self.buy_upgrade(world, ctx, id),
-            Pick::Shop => self.open(Open::Shop),
             Pick::CloseShop => self.close_shop(ctx),
             Pick::FreeTime => {
                 self.enter(Phase::Evening);

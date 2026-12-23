@@ -7,6 +7,7 @@ mod foliage;
 mod glass;
 mod grass;
 mod lamps;
+mod lifts;
 mod meadow;
 mod outlines;
 mod panels;
@@ -24,6 +25,7 @@ pub use glass::{Filling, FillingStyle, Glass, GlassStyle, Glow, WindowStyle};
 pub use grass::{BendsGrass, Grass, GrassStyle, Moss};
 pub(crate) use lamps::nearest as nearest_lamps;
 pub use lamps::{Lamp, Lamps};
+pub use lifts::{Lift, Lifts, Passenger};
 pub use outlines::{Highlight, OutlineStyle, Outlines};
 pub use panels::{Choice, PanelStyle, Panels};
 pub use physics::{Physics, Solids, Walked, Walker};
@@ -46,6 +48,7 @@ pub(crate) fn owner(name: &str) -> Option<&'static str> {
         "glass" | "filling" | "glow" | "window" => Some("Glass"),
         "eyes" => Some("FirstPerson"),
         "lamp" => Some("Lamps"),
+        "lift" | "passenger" => Some("Lifts"),
         "sky" | "lit_at" => Some("Daytime"),
         "outlines" | "highlight" => Some("Outlines"),
         "panels" => Some("Panels"),

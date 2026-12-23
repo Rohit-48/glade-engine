@@ -21,6 +21,7 @@
                 // The player looks out of here, and only sees the shadow of this body.
                 "eyes": (height: 1.6, speed: 2.4, stride: 1.3, radius: 0.24, step_height: 0.12, first_pitch_degrees: -16.0, footstep: Some("step")),
                 "only_shadow": (true),
+                "passenger": (),
             },
         ),
         // Customers share the keeper's bones, so they can use the same clips.
@@ -57,7 +58,7 @@
         // Where customers look around first. They look the way that it points.
         "browse": (components: {"browse": ()}),
         // What the keeper works with. Pots stand on spots, which only show while a pot is carried.
-        "grow_pot": (model: "grow_pot.glb", moves: true, components: {"pot": (), "usable": (what: Pot)}),
+        "grow_pot": (model: "grow_pot.glb", moves: true, components: {"pot": (), "usable": (what: Pot), "passenger": ()}),
         "spot": (
             model: "spot.glb",
             moves: true,
@@ -65,6 +66,14 @@
         ),
         "sunny_spot": (from: "spot", components: {"spot": (light: Sun)}),
         "shady_spot": (from: "spot", components: {"spot": (light: Shade)}),
+        // `kind` says what a place is for: Bench, Counter, Shelf, Roof or Cabin. Plants grow anywhere, but only
+        // a finished one on a Bench still needs water.
+        "place": (from: "spot", components: {"spot": (kind: Shelf)}),
+        "sunny_place": (from: "place", components: {"spot": (light: Sun)}),
+        "shady_place": (from: "place", components: {"spot": (light: Shade)}),
+        "counter_spot": (from: "spot", components: {"spot": (kind: Counter)}),
+        "roof_spot": (from: "sunny_spot", components: {"spot": (kind: Roof)}),
+        "cabin_spot": (from: "spot", components: {"spot": (kind: Cabin), "passenger": ()}),
         // Things that can be bought. The layout only says where they go: when `upgrade` is bought, `adds`
         // appears there. The names of upgrades are in data/upgrades.ron.
         "sunny_stand_a": (components: {"for_sale": (upgrade: "sunny_stand_a", adds: "plant_stand")}),
@@ -163,39 +172,102 @@
         "mat": (model: "mat.glb"),
         "rug": (model: "rug.glb"),
         "crate": (model: "crate.glb"),
-        // Brings plants from the roof. `up` is how far the platform goes, in metres.
-        "farm_lift": (
-            model: "farm_lift.glb",
+        // The lift to the roof. `by` is how far it goes, `room` is what it takes along, and one door is the
+        // other one's mirror image. `by` of a door is how far it slides.
+        "lift_portal": (model: "lift_portal.glb", components: {"glow": (strength: 2.2)}),
+        "lift_shaft": (model: "lift_shaft.glb"),
+        "lift_house": (model: "lift_house.glb"),
+        "lift_cabin": (
+            model: "lift_cabin.glb",
+            moves: true,
+            stays_solid: true,
             components: {
-                "usable": (what: Lift),
-                "glow": (strength: 2.2),
-                "lamp": (color: "#9dff7a", strength: 0.32, range: 1.6, offset: (0.0, 1.4, 0.45)),
+                "lift": (by: (0.0, 3.5, 0.0), seconds: 4.5, room: ((-0.85, -0.2, -0.65), (0.85, 2.3, 0.62))),
+                "glow": (strength: 2.0),
+                "lamp": (color: "#ffc27a", strength: 0.55, range: 2.4, offset: (0.0, 1.95, 0.0)),
             },
         ),
-        "farm_lift_platform": (
-            model: "farm_lift_platform.glb",
+        "lift_door": (
+            model: "lift_door.glb",
             moves: true,
-            components: {"platform": (up: 1.5)},
+            stays_solid: true,
+            components: {"lift_door": (by: (-0.5, 0.0, 0.0)), "passenger": ()},
         ),
-        // What the platform shows until the keeper takes the real one.
-        "lift_pot": (model: "grow_pot.glb", moves: true),
-        // Beds on the roof. Those that the shop doesn't have yet are hidden.
-        "farm_bed": (
-            model: "farm_bed.glb",
+        "lift_button": (
+            model: "lift_button.glb",
             moves: true,
-            components: {"bed_place": (number: 0), "hidden": (true)},
+            components: {"usable": (what: Button), "passenger": (), "glow": (strength: 2.0)},
         ),
+        // The roof. A bed can be built on each `bed_site`, in the order of their numbers. Until then, boards
+        // lie there. The three plots of a bed are pots that nobody can carry.
+        "deck": (model: "deck.glb"),
+        "bed_site": (components: {"bed_site": (number: 0)}),
+        "bed_boards": (model: "bed_boards.glb", components: {"usable": (what: Boards)}),
+        "farm_bed": (model: "farm_bed.glb"),
+        "plot": (components: {
+            "pot": (),
+            "plot": (),
+            "shape": (soil: 0.0, size: 0.9, model: "plot_soil"),
+            "usable": (what: Plot),
+        }),
+        "plot_soil": (model: "plot_soil.glb", moves: true),
+        "roof_table": (model: "roof_table.glb"),
+        "roof_bench": (model: "roof_bench.glb"),
+        "seed_box": (model: "seed_box.glb", components: {"usable": (what: Seeds)}),
+        "rain_barrel": (model: "rain_barrel.glb"),
+        "light_post": (model: "light_post.glb"),
         "wall_parts": (model: "wall_parts.glb"),
         "pipes": (model: "pipes.glb"),
         "shelf": (model: "shelf.glb"),
         "wall_shelf": (model: "wall_shelf.glb"),
         "window_bench": (model: "window_bench.glb"),
-        "pot_small": (model: "pot_small.glb"),
-        "pot_medium": (model: "pot_medium.glb"),
-        "pot_large": (model: "pot_large.glb"),
-        "pot_hanging": (model: "pot_hanging.glb"),
-        "roof_unit": (model: "roof_unit.glb"),
-        "antenna": (model: "antenna.glb"),
+        // What came with the shop. `shape` says how high the soil is in a pot, and how large plants are in it.
+        "stock_moon_fern": (
+            from: "farm_pot",
+            model: "pot_small.glb",
+            components: {
+                "pot": (soil: true, plant: Some("moon_fern"), growth: 1.0, water: 0.55, is_farmed: true),
+                "shape": (soil: 0.145, size: 0.66),
+            },
+        ),
+        "stock_star_cactus": (
+            from: "stock_moon_fern",
+            components: {"pot": (plant: Some("star_cactus"), water: 0.3), "shape": (size: 0.95)},
+        ),
+        "stock_creeping_ivy": (
+            from: "stock_moon_fern",
+            components: {"pot": (plant: Some("creeping_ivy")), "shape": (size: 0.72)},
+        ),
+        "stock_comet_lily": (
+            from: "stock_moon_fern",
+            model: "pot_medium.glb",
+            components: {"pot": (plant: Some("comet_lily")), "shape": (soil: 0.215, size: 0.8)},
+        ),
+        "stock_cloud_leaf": (
+            from: "stock_comet_lily",
+            components: {"pot": (plant: Some("cloud_leaf")), "shape": (size: 0.62)},
+        ),
+        "stock_ribbon_palm": (
+            from: "stock_comet_lily",
+            components: {"pot": (plant: Some("ribbon_palm"), water: 0.4), "shape": (size: 0.72)},
+        ),
+        // The keeper cuts plants from the roof into these.
+        "farm_pot": (
+            model: "farm_pot.glb",
+            moves: true,
+            components: {
+                "pot": (is_farmed: true),
+                "shape": (soil: 0.205, size: 0.8),
+                "usable": (what: Pot),
+                "passenger": (),
+            },
+        ),
+        // Large ones that grow in the ship itself.
+        "floor_bed": (model: "floor_bed.glb"),
+        "ceiling_bed": (model: "ceiling_bed.glb"),
+        "rooted_cloud_leaf": (model: "cloud_leaf_4.glb", moves: true, components: {"usable": (what: Rooted)}),
+        "rooted_ribbon_palm": (from: "rooted_cloud_leaf", model: "ribbon_palm_4.glb"),
+        "rooted_ivy": (from: "rooted_cloud_leaf", model: "star_ivy_4.glb"),
         "planter": (model: "planter.glb"),
         "shrub": (model: "shrub.glb"),
         // Six plants with four growth stages each.
@@ -219,31 +291,28 @@
         "comet_lily_2": (model: "comet_lily_2.glb"),
         "comet_lily_3": (model: "comet_lily_3.glb"),
         "comet_lily_4": (model: "comet_lily_4.glb"),
-        // The ivy again, but for pots that stand on a table.
+        // For pots that stand on a table. The one that hangs from the ceiling is `rooted_ivy`.
         "creeping_ivy_1": (model: "creeping_ivy_1.glb"),
         "creeping_ivy_2": (model: "creeping_ivy_2.glb"),
         "creeping_ivy_3": (model: "creeping_ivy_3.glb"),
         "creeping_ivy_4": (model: "creeping_ivy_4.glb"),
-        "star_ivy_1": (model: "star_ivy_1.glb"),
-        "star_ivy_2": (model: "star_ivy_2.glb"),
-        "star_ivy_3": (model: "star_ivy_3.glb"),
-        "star_ivy_4": (model: "star_ivy_4.glb"),
     },
     // What single objects do differently from their prefab.
     objects: {
         "door_panel.001": {"slide": (by: (0.56, 0.0, 0.0))},
+        "lift_door.001": {"lift_door": (by: (0.5, 0.0, 0.0))},
         // The day starts with one plant ready to sell, one on its way, and room for three more.
         "grow_pot": {"pot": (soil: true, plant: Some("star_cactus"), growth: 1.0, water: 0.3)},
         "grow_pot.001": {"pot": (soil: true, plant: Some("moon_fern"), growth: 0.4, water: 0.6)},
         "grow_pot.002": {"pot": (soil: true)},
-        // The two places on the counter.
-        "spot.005": {"spot": (counter: true)},
-        "spot.006": {"spot": (counter: true)},
-        "farm_bed.001": {"bed_place": (number: 1)},
-        "farm_bed.002": {"bed_place": (number: 2)},
-        "farm_bed.003": {"bed_place": (number: 3)},
-        "farm_bed.004": {"bed_place": (number: 4)},
-        "farm_bed.005": {"bed_place": (number: 5)},
+        // The two places on the counter where the player's own plants go.
+        "spot.005": {"spot": (kind: Counter)},
+        "spot.006": {"spot": (kind: Counter)},
+        "bed_site.001": {"bed_site": (number: 1)},
+        "bed_site.002": {"bed_site": (number: 2)},
+        "bed_site.003": {"bed_site": (number: 3)},
+        "bed_site.004": {"bed_site": (number: 4)},
+        "bed_site.005": {"bed_site": (number: 5)},
         "queue.001": {"queue": (place: 1)},
         "queue.002": {"queue": (place: 2)},
         "queue.003": {"queue": (place: 3)},

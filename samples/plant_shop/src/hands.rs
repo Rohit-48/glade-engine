@@ -1,6 +1,6 @@
 //! What the keeper can do with things: which action fits, and what happens then.
 
-use engine::{Start, Unsaved, prelude::*};
+use engine::{Start, prelude::*};
 
 use crate::{
     PlantShop,
@@ -9,7 +9,7 @@ use crate::{
     lessons::Lesson,
     panels::Open,
     people::Person,
-    pots::{Held, Pot, place_for_new},
+    pots::{Held, Pot, has_room, place_for_new},
 };
 
 /// How far away things can be to use them, from the eyes.
@@ -35,7 +35,14 @@ pub enum What {
     Compost,
     Counter,
     Customer,
-    Lift,
+    /// Starts the lift.
+    Button,
+    /// A place for one plant in a bed on the roof.
+    Plot,
+    /// They lie where a bed can be built.
+    Boards,
+    /// A plant that is a part of the ship.
+    Rooted,
     /// Turns between open and closed.
     Sign,
     /// Orders seeds and things for the shop.
@@ -69,10 +76,11 @@ pub enum Action {
     EmptyPot,
     Offer,
     Talk,
-    /// Looks at what is ready on the roof.
-    AskRoof,
-    TakeFromLift,
-    SendBack,
+    RideUp,
+    RideDown,
+    BuildBed,
+    Harvest,
+    WaterBed,
     OpenShop,
     CloseShop,
     Order,
@@ -93,9 +101,11 @@ impl Action {
             Self::EmptyPot => "Empty the pot",
             Self::Offer => "Offer the plant",
             Self::Talk => "Talk to the customer",
-            Self::AskRoof => "Look what is ready on the roof",
-            Self::TakeFromLift => "Take the plant",
-            Self::SendBack => "Send it back to the roof",
+            Self::RideUp => "Go up to the roof",
+            Self::RideDown => "Go down to the shop",
+            Self::BuildBed => "Build a bed",
+            Self::Harvest => "Put it into a pot",
+            Self::WaterBed => "Water the bed",
             Self::OpenShop => "Open the shop",
             Self::CloseShop => "Close the shop for today",
             Self::Order => "Order something",
@@ -105,12 +115,12 @@ impl Action {
 
     fn sound(self) -> Option<&'static str> {
         match self {
-            Self::PickUp | Self::PutDown | Self::TakeCan | Self::TakeFromLift => Some("pot"),
-            Self::TakeSoil | Self::AddSoil | Self::EmptyPot => Some("soil"),
+            Self::PickUp | Self::PutDown | Self::TakeCan | Self::BuildBed => Some("pot"),
+            Self::RideUp | Self::RideDown => Some("seed"),
+            Self::TakeSoil | Self::AddSoil | Self::EmptyPot | Self::Harvest => Some("soil"),
             Self::Plant => Some("seed"),
-            Self::Water => Some("water"),
-            Self::SendBack => Some("door"),
-            Self::ChooseSeed | Self::Offer | Self::Talk | Self::AskRoof => None,
+            Self::Water | Self::WaterBed => Some("water"),
+            Self::ChooseSeed | Self::Offer | Self::Talk => None,
             // They make their own sound, if any.
             Self::OpenShop | Self::CloseShop | Self::Order | Self::Sleep => None,
         }
@@ -119,8 +129,11 @@ impl Action {
     /// The clip that goes with it and its length in seconds.
     fn clip(self) -> Option<(&'static str, f32)> {
         match self {
-            Self::Water => Some(("water", 1.6)),
-            Self::AddSoil | Self::Plant | Self::TakeSoil | Self::EmptyPot => Some(("work", 0.9)),
+            Self::Water | Self::WaterBed => Some(("water", 1.6)),
+            Self::AddSoil | Self::Plant | Self::TakeSoil | Self::EmptyPot | Self::Harvest => {
+                Some(("work", 0.9))
+            }
+            Self::BuildBed => Some(("work", 1.8)),
             _ => None,
         }
     }
@@ -202,15 +215,32 @@ impl PlantShop {
                 Some(_) => Ok(Action::Talk),
                 None => no(nobody),
             },
-            (What::Lift, Hands::Pot(held)) => match pot(*held) {
-                Ok(pot) if pot.is_farmed && !pot.is_dead() => Ok(Action::SendBack),
-                _ => no("Put the pot down first"),
+            (What::Plot, hands) => {
+                let pot = pot(target).unwrap_or_default();
+                match hands {
+                    Hands::Empty if pot.is_ready() && !has_room(world) => {
+                        no("There is no free place for one more pot")
+                    }
+                    Hands::Empty if pot.is_ready() => Ok(Action::Harvest),
+                    Hands::Empty if pot.plant.is_some() => no(""),
+                    Hands::Empty => no("Bring a seed"),
+                    Hands::Can(_) => Ok(Action::WaterBed),
+                    Hands::Seed(..) if pot.plant.is_some() => no("Something grows here already"),
+                    Hands::Seed(..) => Ok(Action::Plant),
+                    Hands::Soil(_) => no("It has soil already"),
+                    Hands::Pot(_) => no("Your hands are full"),
+                }
+            }
+            (What::Boards, _) => match self.bed_price(world) {
+                Some(price) if price <= self.books.money => Ok(Action::BuildBed),
+                _ => no("You can't afford that yet"),
             },
-            (What::Lift, _) => match &self.books.lift {
-                Some(lift) if lift.left > 0.0 => no("It is on its way"),
-                Some(_) => Ok(Action::TakeFromLift),
-                None => Ok(Action::AskRoof),
+            (What::Button, _) => match self.can_ride(world) {
+                Ok(()) if self.is_downstairs(world) => Ok(Action::RideUp),
+                Ok(()) => Ok(Action::RideDown),
+                Err(reason) => no(reason),
             },
+            (What::Rooted, _) => no("It has its roots here"),
             (What::Sign, _) => match self.books.phase {
                 Phase::Evening => no("The shop opens again tomorrow"),
                 Phase::Open if self.left() == 0.0 => no("It is late, and the shop is closed"),
@@ -316,7 +346,7 @@ impl PlantShop {
         match action {
             Action::PickUp => self.take(world, target, What::Pot),
             Action::PutDown => {
-                let spot = world.get::<&Start>(target).map(|start| start.0.position);
+                let spot = world.get::<&Transform>(target).map(|spot| spot.position);
                 if let (Hands::Pot(pot), Ok(spot)) = (self.hands.clone(), spot) {
                     self.put_down(world, pot, Transform::at(spot));
                 }
@@ -331,13 +361,14 @@ impl PlantShop {
                 self.hold(world, Hands::Soil(scoop));
             }
             Action::ChooseSeed => self.open(Open::Seeds),
-            Action::AskRoof => self.open(Open::Roof),
             Action::OpenShop => self.open_shop(ctx),
             Action::CloseShop => self.open(Open::Sign),
             Action::Order => self.open(Open::Shop),
             Action::Sleep => self.open(Open::Sleep),
-            Action::TakeFromLift => self.take_from_lift(world, ctx),
-            Action::SendBack => self.send_back(world, ctx),
+            Action::RideUp | Action::RideDown => self.ride(),
+            Action::BuildBed => self.build_bed(world, ctx, target),
+            Action::Harvest => self.harvest(world, ctx, target),
+            Action::WaterBed => self.water_bed(world, target),
             Action::AddSoil | Action::Plant | Action::Water | Action::EmptyPot => {
                 self.change_pot(world, ctx, action, target);
             }
@@ -357,7 +388,7 @@ impl PlantShop {
             _ => target,
         };
         if action == Action::EmptyPot && world.get::<&Pot>(pot).is_ok_and(|pot| pot.is_farmed) {
-            // Its pot belongs to the roof.
+            // The shop has enough pots of its own.
             ctx.despawn(pot);
             return self.hold(world, Hands::Empty);
         }
@@ -502,8 +533,8 @@ impl PlantShop {
         }
         ctx.play("coins", None);
         self.learn(Lesson::Sell);
-        // They bring back an old pot, so the shop doesn't run out of them. Those from the roof are not
-        // the shop's.
+        // They bring back an old pot, so the shop doesn't run out of them. Those that hold a
+        // plant from the roof don't come back.
         if !is_farmed && let Some(spot) = place_for_new(world) {
             ctx.spawn(world, "grow_pot", (Transform::at(spot),));
         }
@@ -548,7 +579,6 @@ impl PlantShop {
     pub fn put_down(&mut self, world: &mut World, thing: Entity, place: Transform) {
         let _ = world.remove_one::<ChildOf>(thing);
         let _ = world.remove_one::<Held>(thing);
-        let _ = world.remove_one::<Unsaved>(thing);
         let _ = world.insert_one(thing, place);
         self.hold(world, Hands::Empty);
     }

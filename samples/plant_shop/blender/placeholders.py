@@ -21,11 +21,12 @@ from furniture import FURNITURE  # noqa: E402
 from hands import hand, pour  # noqa: E402
 from layout import layout  # noqa: E402
 from people import customer_a, customer_b, customer_c, keeper  # noqa: E402
+from roof import ROOF  # noqa: E402
 from plants import PLANTS, plant  # noqa: E402
 from ship import door, door_panel, room, ship, ship_window  # noqa: E402
 
 ASSETS = os.path.join(HERE, "..", "assets")
-MODELS = {"ship": ship, "ship_window": ship_window, "room": room, "door": door, "door_panel": door_panel, "keeper": keeper, "customer_a": customer_a, "customer_b": customer_b, "customer_c": customer_c, "hand_left": lambda: hand("hand_left", -1), "hand_right": lambda: hand("hand_right", 1), "pour": pour, **FURNITURE, "layout": layout}
+MODELS = {"ship": ship, "ship_window": ship_window, "room": room, "door": door, "door_panel": door_panel, "keeper": keeper, "customer_a": customer_a, "customer_b": customer_b, "customer_c": customer_c, "hand_left": lambda: hand("hand_left", -1), "hand_right": lambda: hand("hand_right", 1), "pour": pour, **FURNITURE, **ROOF, "layout": layout}
 MODELS.update({f"{kind}_{stage + 1}": lambda kind=kind, stage=stage: plant(kind, stage) for kind in PLANTS for stage in range(4)})
 
 

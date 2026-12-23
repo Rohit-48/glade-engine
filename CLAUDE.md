@@ -102,6 +102,8 @@ the user replaces placeholders with finished models.
   in which that share of the clip goes by.
 - `FirstPerson` moves whoever has `Eyes`, and needs `Physics`. A game sets `eyes.busy` while somebody reads a list: that frees the mouse and
   stops the feet. Call `eyes.arrive()` after putting them somewhere else. With `OnlyShadow` their own body only casts a shadow.
+- `Lifts` moves everything with a `Lift`, and every `Passenger` inside. Put it before `FirstPerson` in the list of plugins, or the view lags one step
+  behind. `stays_solid: true` in a prefab gives something that moves a solid shape that follows it.
 - `InView` keeps an object at a place in front of the camera (+X right, +Y up, -Z ahead) with everything that belongs to it. Nothing in the
   world hides it. That is how hands are shown.
 - The game asks for the mouse with `input.caught`, and the window hides and locks it only while it has the focus. **Window tests set
@@ -146,9 +148,15 @@ the user replaces placeholders with finished models.
 - `cargo test -p plant_shop pictures_of_every_hour -- --ignored` writes `target/hour_*.png`. Look at them after every change of the light.
 - `cargo test -p plant_shop pictures_through -- --ignored` writes what the keeper sees at many places to `target/eyes_*.png`. Look at them after
   every change of a model or a place.
+- `cargo test -p plant_shop pictures_of_the_roof -- --ignored` does the same for the lift and the roof (`target/roof_*.png`). `--timings --roof` measures the
+  view from up there.
+- **Every plant is a `Pot`.** `is_farmed` ones came with the shop or from the roof and cost 60 %. A `Plot` is a pot that is a part of a bed. `Spot::kind` says
+  what a place is for: plants grow on a `Bench`, and rest everywhere else once they are ready (`pots::settle`).
+- Everything above 2.6 m is on the roof (`cabin::is_up`). The keeper can only be there while the lift is, so it always waits for them.
+- `every_place_can_be_reached` takes each plant from its shelf and puts it back. Run it after moving a shelf or a plant.
 - Real saved games of older versions are in `src/play/old_saves`. Add one before changing what is saved.
 - The places are built in the order of `docs/LIFE_PLAN.md`, one stage at a time. It wins over `COSY_PLAN.md`.
-- `assets/data`: `plants.ron`, `customers.ron` (kinds and hints), `upgrades.ron`, `farm.ron` (roof farm, lift, promises, liked plants), and `shop.ron` with the rules and the balance. After a change
+- `assets/data`: `plants.ron`, `customers.ron` (kinds and hints), `upgrades.ron`, `farm.ron` (roof farm, promises, liked plants), and `shop.ron` with the rules and the balance. After a change
   there, `a_careful_shopkeeper_wins` and `a_lazy_shopkeeper_goes_bankrupt...` show whether the game can still be won and lost.
 - Upgrades are markers in the layout. `for_sale` in the scene file says which prefab appears there once it is bought.
 - `Books` (`day.rs`) holds everything about the business. The keeper carries a copy, which is what gets saved. New values that must survive a

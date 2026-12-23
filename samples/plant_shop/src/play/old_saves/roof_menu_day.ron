@@ -1,0 +1,70 @@
+(
+    version: 1,
+    scene: "shop",
+    objects: {
+        "clock_hour": {
+            "transform": (rotation: (0.0,0.0,-0.8183226,-0.5747592)),
+        },
+        "clock_minute": {
+            "transform": (rotation: (0.0,0.0,-0.87456197,0.48491374)),
+        },
+        "door_panel": {
+            "transform": (position: (2.7449985,0.0,-2.4522555)),
+        },
+        "door_panel.001": {
+            "transform": (position: (3.355002,0.0,-2.4522555)),
+        },
+        "keeper": {
+            "books": (beds: [(plant:"moon_fern",growth:0.031759206,ready:["moon_fern"]),(plant:"star_cactus",growth:0.0,ready:["star_cactus","star_cactus","star_cactus"]),(plant:"moon_fern",growth:0.0,ready:["moon_fern","moon_fern","moon_fern"]),(plant:"comet_lily",growth:0.04298627,ready:["comet_lily","comet_lily"]),(plant:"cloud_leaf",growth:0.59329194,ready:[])], day: 4, door: (next:11.332386,came:1,back:0.0), has_won: true, hour: 8.338851, learnt: [Fill,Sow,Water,Sell,Goodbye,Open,Sleep], ledger: (sold:0,income:0,tips:0,express:0,rent:0,lost:0,broken:0,stars_before:5.0), lift: Some((plant:"moon_fern",left:0.0)), liked: ["moon_fern","comet_lily"], mode: Cosy, money: 136, owned: ["grow_lamp","shady_shelf","sprinkler_bench","sprinkler_window","sunny_stand_a","sunny_stand_b"], reached_goal: true, seeds: {"cloud_leaf":3,"comet_lily":3,"creeping_ivy":3,"moon_fern":3,"ribbon_palm":3,"star_cactus":3}, slips: [(id:1,plant:"ribbon_palm",kind:"Traveller",look:"customer_c_red",pays:1.0280204,until:None,is_here:false)], stars: 5.0, time: 22.016502),
+            "transform": (position: (3.1885946,0.020096252,-0.93025833), rotation: (0.0,0.892433,0.0,-0.45117998), scale: (1.0000001,1.0,1.0000001)),
+        },
+        "sign": {
+            "transform": (rotation: (0.0,1.0,0.0,3.1391647e-7)),
+        },
+    },
+    added: [
+        (prefab: "grow_pot", place: (position:(-2.955,0.45,1.15),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("comet_lily"), soil: true, water: 0.55),
+        }),
+        (prefab: "grow_pot", place: (position:(-2.585,0.45,1.15),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 0.8839609, plant: Some("ribbon_palm"), soil: true, water: 0.40258378),
+        }),
+        (prefab: "grow_pot", place: (position:(-2.49,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("creeping_ivy"), soil: true, water: 0.625),
+        }),
+        (prefab: "grow_pot", place: (position:(-2.215,0.45,1.15),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("star_cactus"), soil: true, water: 0.275),
+        }),
+        (prefab: "grow_pot", place: (position:(-2.07,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("star_cactus"), soil: true, water: 0.275),
+        }),
+        (prefab: "grow_pot", place: (position:(-1.845,0.45,1.15),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("star_cactus"), soil: true, water: 0.3152634),
+        }),
+        (prefab: "grow_pot", place: (position:(-1.655,0.45,-2.4027135),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("cloud_leaf"), soil: true, water: 0.43975496),
+        }),
+        (prefab: "grow_pot", place: (position:(-1.65,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("comet_lily"), soil: true, water: 0.55),
+        }),
+        (prefab: "grow_pot", place: (position:(-1.285,0.45,-2.4027135),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("moon_fern"), soil: true, water: 0.07837695, wilt: 0.29200232),
+        }),
+        (prefab: "grow_pot", place: (position:(-1.23,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 0.95446503, plant: Some("ribbon_palm"), soil: true, water: 0.375),
+        }),
+        (prefab: "grow_pot", place: (position:(-0.915,0.45,-2.4027135),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("cloud_leaf"), soil: true, water: 0.39464712),
+        }),
+        (prefab: "grow_pot", place: (position:(-0.81,0.87,-0.4),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("creeping_ivy"), soil: true, water: 0.625),
+        }),
+        (prefab: "grow_pot", place: (position:(-0.545,0.45,-2.4027135),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, plant: Some("moon_fern"), soil: true, water: 0.15934949, wilt: 0.09766631),
+        }),
+        (prefab: "grow_pot", place: (position:(0.84,0.96,-0.36),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)), components: {
+            "pot": (growth: 1.0, is_farmed: true, plant: Some("moon_fern"), soil: true, water: 0.5197244),
+        }),
+    ],
+    removed: ["grow_pot.004","grow_pot.003","grow_pot.002","grow_pot.001","grow_pot"],
+)

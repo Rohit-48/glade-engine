@@ -5,8 +5,10 @@ use engine::prelude::*;
 
 use crate::{
     PlantShop,
+    cabin::is_up,
     customers::{Customer, Match},
     day::Phase,
+    farm::Plot,
     find,
     hands::{Hands, What},
     panels::Open,
@@ -102,12 +104,12 @@ impl PlantShop {
             Lesson::Goodbye => {
                 let text = match self.data.rules.mode.rent {
                     0 => {
-                        "Nothing that fits? The lift behind the counter brings plants from the roof, or you \
-                         promise to keep one. Nobody is in a hurry, and you can leave at any time."
+                        "All the small plants on the shelves are for sale too. The lift in the back wall takes you \
+                         to the farm on the roof. Nobody is in a hurry, and you can leave at any time."
                     }
                     _ => {
-                        "Nothing that fits? The lift behind the counter brings plants from the roof, or you \
-                         promise to keep one. The rent is due every evening."
+                        "All the small plants on the shelves are for sale too. The lift in the back wall takes you \
+                         to the farm on the roof. The rent is due every evening."
                     }
                 };
                 return Some(Advice {
@@ -131,7 +133,7 @@ impl PlantShop {
         match self.hands {
             Hands::Soil(_) => (
                 "Look at an empty pot and press E to put the soil in.",
-                find_pot(world, |pot| !pot.soil),
+                find_pot(world, |pot| !pot.soil && !pot.is_farmed),
             ),
             Hands::Pot(_) => PUT_DOWN,
             _ => (
@@ -162,10 +164,10 @@ impl PlantShop {
     fn how_to_water(&self, world: &World) -> (&'static str, Option<Entity>) {
         match self.hands {
             Hands::Can(_) => {
-                let mut pots = world.query::<(Entity, &Pot)>();
+                let mut pots = world.query::<(Entity, &Pot)>().without::<&Plot>();
                 let planted = pots
                     .iter()
-                    .filter(|(_, pot)| pot.plant.is_some() && !pot.is_dead());
+                    .filter(|(_, pot)| pot.plant.is_some() && !pot.is_dead() && !pot.is_farmed);
                 let driest = planted.min_by(|a, b| a.1.water.total_cmp(&b.1.water));
                 (
                     "Water the pot with the new seed. The mark on its blue bar shows how much water it likes.",
@@ -181,8 +183,7 @@ impl PlantShop {
         match self.open {
             Some(Open::Shop) => ("Seeds are cheaper now than during the day.", None),
             Some(Open::Sleep) => ("The next day waits for you.", None),
-            Some(_) => ("Choose what grows on the roof.", None),
-            None => (
+            _ => (
                 "The evening is yours. The register on the counter orders seeds and things for the shop. The bunk \
                  in the corner takes you to the next morning.",
                 find(world, What::Bunk),
@@ -193,7 +194,7 @@ impl PlantShop {
     fn how_to_sell(&self, world: &World) -> (&'static str, Option<Entity>) {
         if self.open == Some(Open::Talk) {
             return (
-                "Fetch a plant from the roof, promise to keep one, or let them wait.",
+                "Bring them a plant, promise to keep one, or let them wait.",
                 None,
             );
         }
@@ -228,7 +229,7 @@ impl PlantShop {
             ),
             (Hands::Pot(_), _) => PUT_DOWN,
             (_, None) => (
-                "Nothing for this customer is ready in the shop. Talk to them: the roof farm may help.",
+                "Nothing for this customer is ready in the shop. Talk to them: you can promise one.",
                 Some(first),
             ),
             (Hands::Empty, wanted) => (
@@ -242,12 +243,14 @@ impl PlantShop {
 
 const PUT_DOWN: (&str, Option<Entity>) = ("Put the pot down on a free place first.", None);
 
-/// The first one from the left.
+/// The first one from the left in the shop.
 fn find_pot(world: &World, fits: impl Fn(&Pot) -> bool) -> Option<Entity> {
     let mut all = world
         .query::<(Entity, &Pot, &Transform)>()
         .without::<&ChildOf>();
-    let fitting = all.iter().filter(|(_, pot, _)| fits(pot));
+    let fitting = all
+        .iter()
+        .filter(|(_, pot, place)| fits(pot) && !is_up(place.position));
     let first = fitting.min_by(|a, b| a.2.position.x.total_cmp(&b.2.position.x));
     first.map(|(entity, ..)| entity)
 }

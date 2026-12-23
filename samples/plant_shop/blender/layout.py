@@ -4,13 +4,14 @@ import random
 
 import bpy
 
-from furniture import LAMPS, POTS, cable
-from ship import AROUND, DOOR_X, GROUND, WINDOW_TO, floor_edge, inside, surface
+from furniture import LAMPS, cable
+from roof import DECK, SPOTS, STEP
+from ship import AROUND, DOOR_X, GROUND, LIFT_X, LIFT_Y, WINDOW_TO, inside
 
-LIGHT_PLANTS = ("star_cactus", "comet_lily", "ribbon_palm")
+# The plants that came with the shop, one letter for each. A place without one is free for the player's own.
+KINDS = {"f": "moon_fern", "c": "star_cactus", "i": "creeping_ivy", "l": "comet_lily", "b": "cloud_leaf", "p": "ribbon_palm"}
 # How far back the string of lights hangs.
 STRING = 0.0
-SHADE_PLANTS = ("moon_fern", "star_ivy", "cloud_leaf")
 
 
 def put(name, x, y, z=0.0, turn=0.0, scale=1.0):
@@ -27,10 +28,47 @@ def wall(x, z):
     return min(steps, key=lambda p: abs(p.z - z) + (0 if p.y > 0 else 9)).y
 
 
-def potted(pot, plant, stage, x, y, z, rng, scale=1.0):
-    turn = rng.uniform(0, 360)
-    put(pot, x, y, z, turn, scale)
-    put(f"{plant}_{stage}", x, y, z + POTS[pot][2] * scale, turn, scale)
+def stock(kind, spot, x, y, z, turn):
+    """A place for a pot, and what stands there on the first day."""
+    put(spot, x, y, z)
+    if kind in KINDS:
+        put("stock_" + KINDS[kind], x, y, z, turn)
+
+
+def lift():
+    """The lift behind the hull: what stands still, the cabin, and what goes up and down with it."""
+    put("lift_portal", LIFT_X, LIFT_Y)
+    put("lift_shaft", LIFT_X, LIFT_Y)
+    put("lift_house", LIFT_X, LIFT_Y, DECK)
+    put("lift_cabin", LIFT_X, LIFT_Y)
+    for side in (-1, 1):
+        put("lift_door", LIFT_X + side * 0.28, LIFT_Y - 0.585)
+    put("lift_button", LIFT_X - 0.12, LIFT_Y + 0.5, 1.0)
+    for z in SPOTS:
+        for i in range(3):
+            put("cabin_spot", LIFT_X + 0.64, LIFT_Y - 0.36 + 0.37 * i, z)
+
+
+def roof():
+    """Everything on the deck above the shop."""
+    put("deck", 0, 0, DECK)
+    for x, y in ((-1.98, 3.3), (-3.7, 3.3), (3.45, 3.3), (-1.98, 4.95), (-3.7, 4.95), (3.45, 4.95)):
+        put("bed_site", x, y, DECK)
+        for i in (-1, 0, 1):
+            put("plot", x + i * STEP, y, DECK + 0.4)
+    put("roof_table", 2.5, 1.78, DECK)
+    for i in range(4):
+        put("roof_spot", 1.96 + 0.36 * i, 1.78, DECK + 0.83)
+    put("seed_box", 3.85, 1.75, DECK, 180)
+    put("rain_barrel", -1.05, 1.78, DECK)
+    put("watering_can", -0.42, 1.76, DECK + 0.32, 200)
+    put("roof_bench", -3.3, 1.75, DECK, 180)
+    # Light for the evening, between two posts.
+    for side in (-1, 1):
+        put("light_post", side * 4.42, 2.45, DECK, 90 * side)
+    put("light_string", 0, 2.45, DECK)
+    for x in (-3.0, 3.0):
+        put("hanging_lamp", x, 2.45, DECK + cable(x))
 
 
 def layout():
@@ -50,25 +88,23 @@ def layout():
     put("water_tank", -4.68, 0.95, 0, 60)
     put("soil_bin", -3.75, 0.1, 0, 78)
     put("compost_bin", -2.55, wall(-2.5, 0.5) - 0.4)
-    put("crate", 2.0, wall(2.0, 0.3) - 0.42, 0, 6)
-    put("crate", 2.03, wall(2.0, 0.3) - 0.44, 0.34, -9)
+    put("crate", 1.98, wall(2.0, 0.3) - 0.42, 0, 6)
+    put("crate", 2.0, wall(2.0, 0.3) - 0.44, 0.34, -9)
 
     # The back wall.
     door = wall(DOOR_X, 0.3) - 0.16
     put("door", DOOR_X, door)
     for side in (-1, 1):
         put("door_panel", DOOR_X + side * 0.305, door + 0.03)
-    # The lift stands free of the wall, which leans inwards at the top.
-    lift = min(wall(0.72, z) for z in (0.1, 1.0, 1.9)) - 0.3
-    put("farm_lift", 0.72, lift)
-    put("farm_lift_platform", 0.72, lift, 0.7)
-    put("pipes", 1.95, wall(1.95, 1.4) - 0.0, 1.45, 0, 0.8)
-    for x in (-2.18, -0.72):
+    lift()
+    put("pipes", 2.1, wall(2.1, 1.4) - 0.0, 1.45, 0, 0.8)
+    for x, kinds in ((-2.18, "fcif"), (-0.72, "cf-c")):
         y = wall(x, 1.1)
         put("wall_shelf", x, y, 1.05)
-        for i in range(5):
-            plant = SHADE_PLANTS[(i + (x > -1)) % 2] if i % 2 else "star_cactus"
-            potted("pot_small", plant, 2 + (i * 2 + 1) % 3, x - 0.5 + 0.25 * i, y - 0.15, 1.085, rng)
+        # One more number than plants: there once were five.
+        turns = [rng.uniform(0, 360) for _ in range(5)]
+        for i, kind in enumerate(kinds):
+            stock(kind, "shady_place", x - 0.48 + 0.32 * i, y - 0.16, 1.07, turns[i])
     for x, z in ((-2.18, 1.72), (-0.72, 1.72), (-0.72, 0.42), (-3.65, 1.78)):
         put("strip_light", x, wall(x, z) - 0.01, z)
 
@@ -96,42 +132,32 @@ def layout():
     put("bed_lamp", -5.1, -1.66, 0.7)
     put("wake", -4.05, -0.75, 0, 90)
 
-    # The left end, above the soil and the water. Its own dice, so that everything else stays as it was.
-    ends = random.Random(5)
+    # The left end, above the soil and the water.
     put("wall_shelf", -5.36, 0.12, 1.42, 90)
-    for i, plant in enumerate(("moon_fern", "star_cactus", "comet_lily", "moon_fern", "star_cactus")):
-        potted("pot_small", plant, 2 + i % 3, -5.21, -0.38 + 0.25 * i, 1.455, ends)
+    for i, kind in enumerate("fci-"):
+        stock(kind, "place", -5.21, -0.36 + 0.32 * i, 1.44, 100 * i)
     put("strip_light", -5.4, 0.12, 2.0, 90)
 
-    # Shelves at the right end.
-    for y in (-0.72, 0.86):
+    # Shelves at the right end. The tall ones are at the top.
+    for y, boards in ((-0.72, ("ifcf", "cfic", "lb-l")), (0.86, ("fc-i", "icff", "p-cf"))):
         put("shelf", 4.72, y, 0, -90)
-        for board, z in enumerate((0.35, 0.85, 1.35)):
-            for i in range(4):
-                plant = (LIGHT_PLANTS + SHADE_PLANTS)[(board * 4 + i + (y > 0) * 2) % 5]
-                stage = 1 + rng.randrange(4)
-                size = "pot_medium" if board == 0 and i % 2 else "pot_small"
-                potted(size, plant, stage, 4.72, y - 0.54 + 0.36 * i, z, rng, 0.92)
+        for z, kinds in zip((0.35, 0.85, 1.35), boards):
+            for i, kind in enumerate(kinds):
+                rng.randrange(4)
+                stock(kind, "place", 4.72, y - 0.54 + 0.36 * i, z, rng.uniform(0, 360))
 
     # Light above them.
     for y in (-0.72, 0.86):
         put("strip_light", 5.05, y, 1.95, -90)
 
-    # Two rows of plants along the window.
-    for x in (-1.95, 1.95):
+    # Two rows of plants along the window. Those on the left are low, because the sunny stands are behind them.
+    for x, kinds in ((-1.95, "fcfc-cfcf"), (1.95, "bfclf-clf")):
         put("window_bench", x, -1.98)
-        for i in range(9):
-            plant = LIGHT_PLANTS[i % 3] if i % 4 else "moon_fern"
-            stage = (4, 3, 4, 2, 4, 3, 1, 4)[(i + (x > 0) * 3) % 8]
-            large = 1.2 if stage == 4 else 1.05
-            if x < 0 < i:
-                # Low ones, because the sunny stands are behind them.
-                plant, stage, large = ("star_cactus", "moon_fern")[i % 2], (3, 1, 4, 2)[i % 4], 0.9
-            size = "pot_medium" if stage > 2 else "pot_small"
-            potted(size, plant, stage, x - 1.6 + 0.4 * i, -1.98 + (0.13 if i % 2 else -0.12), 0.48, rng, large)
+        for i, kind in enumerate(kinds):
+            stock(kind, "sunny_place", x - 1.6 + 0.4 * i, -1.98 + (0.13 if i % 2 else -0.12), 0.48, rng.uniform(0, 360))
 
-    # On the counter and the bench.
-    potted("pot_small", "comet_lily", 4, 0.0, 0.34, 0.96, rng)
+    # On the counter.
+    stock("l", "counter_spot", 0.0, 0.34, 0.96, rng.uniform(0, 360))
 
     # Pots that the player works with, and the places where they can stand.
     for x in (-2.49, -2.07, -1.65, -1.23, -0.81):
@@ -159,36 +185,22 @@ def layout():
     put("sprinkler_bench", -1.62, 0.1, 0.87)
     put("sprinkler_window", -1.55, -1.15)
 
-    # Large ones on the floor.
-    # Two more stood where the bunk is now. The dice still count them, so that all others stay as they were.
-    for _ in range(2):
+    # Large ones that grow in the floor and the ceiling. They belong to the ship, so nobody can buy them.
+    for _ in range(6):
         rng.uniform(0, 360)
-    potted("pot_large", "cloud_leaf", 4, 4.05, 1.72, 0, rng, 1.1)
-    potted("pot_large", "ribbon_palm", 3, 1.35, floor_edge(1.3) - 0.35, 0, rng)
-    potted("pot_medium", "moon_fern", 4, -3.45, -1.3, 0, rng, 1.1)
-    potted("pot_large", "cloud_leaf", 3, 4.2, -1.75, 0, rng)
-
-    for x, stage in ((-2.95, 4), (-0.1, 3), (1.7, 4), (3.9, 4)):
+    for plant, x, y, turn, scale in (("cloud_leaf", 4.05, 1.72, 40, 1.15), ("ribbon_palm", -3.45, -1.3, 0, 1.0), ("cloud_leaf", 4.2, -1.7, 200, 1.0)):
+        put("floor_bed", x, y)
+        put("rooted_" + plant, x, y, 0.12, turn, scale)
+    for x in (-2.95, -0.1, 1.7, 3.9):
         p = inside(x, WINDOW_TO + 0.42)
-        put("pot_hanging", x, p.y, p.z, rng.uniform(0, 360))
-        put(f"star_ivy_{stage}", x, p.y, p.z - 0.62, rng.uniform(0, 360))
+        put("ceiling_bed", x, p.y, p.z, rng.uniform(0, 360))
+        put("rooted_ivy", x, p.y, p.z - 0.1, rng.uniform(0, 360))
 
-    # On the roof and around the ship.
-    def roof(name, x, t, turn=0.0, scale=1.0, sink=0.05):
-        p, _ = surface(x, t)
-        put(name, x, p.y, p.z - sink, turn, scale)
-        return p
-    back = WINDOW_TO + 1.05
-    roof("roof_unit", -2.5, back + 0.3, 2, 0.95, 0.2)
-    roof("antenna", -0.3, back + 0.6)
+    roof()
     # Keeps the turns of everything below as they were.
     for _ in range(3):
         rng.uniform(0, 360)
-    # The farm. The scene file numbers the beds.
-    front = WINDOW_TO + 0.5
-    for x, t in ((-0.62, front), (0.5, front), (1.62, front), (2.74, front), (3.8, front), (1.06, front + 0.75)):
-        roof("farm_bed", x, t, 0, 1.0, -0.1)
-    for x, y, turn in ((4.4, -5.0, 8), (-7.6, -2.6, 75), (-0.6, -5.7, -3), (7.8, 1.4, 80), (4.6, 5.0, -5), (1.0, 5.6, 4), (8.4, -3.0, 60)):
+    for x, y, turn in ((4.4, -5.0, 8), (-7.6, -2.6, 75), (-0.6, -5.7, -3), (7.8, 1.4, 80), (5.4, 7.6, -5), (-2.4, 7.9, 4), (8.4, -3.0, 60)):
         put("planter", x, y, GROUND, turn, 1.25)
         c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
         for i, plant in enumerate(("shrub", "cloud_leaf_4", "shrub", "moon_fern_4")):

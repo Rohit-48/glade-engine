@@ -217,10 +217,9 @@ impl Rules {
 pub struct FarmRules {
     pub beds: Vec<Bed>,
     pub bed_prices: Vec<i32>,
-    pub most_ready: usize,
     pub slower: f32,
+    pub dries: f32,
     pub price: f32,
-    pub lift: f32,
     pub slips: usize,
     pub promise_pays: f32,
     pub back_every: f32,
@@ -273,7 +272,7 @@ impl Data {
         }
     }
 
-    /// Seconds that a plant needs in a bed on the roof.
+    /// Seconds that a plant needs in a bed on the roof, as long as it has water.
     pub fn bed_seconds(&self, plant: &Plant) -> f32 {
         plant.seconds * self.farm.slower
     }

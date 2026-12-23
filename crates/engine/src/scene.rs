@@ -88,6 +88,8 @@ struct PrefabFile {
     /// The game moves it. Other things can't bump into it by themselves, and grass grows where it
     /// happens to start.
     moves: Option<bool>,
+    /// It moves, and is in the way all the same: a lift, or a door that can be shut.
+    stays_solid: Option<bool>,
     /// Which shading a material gets, if its name in Blender doesn't say.
     materials: BTreeMap<String, MaterialKind>,
     /// Other colours for materials, by their name in Blender.
@@ -112,6 +114,7 @@ impl PrefabFile {
         let own = self.clone();
         whole.model = own.model.or(whole.model);
         whole.moves = own.moves.or(whole.moves);
+        whole.stays_solid = own.stays_solid.or(whole.stays_solid);
         whole.clips = own.clips.or(whole.clips);
         whole.materials.extend(own.materials);
         whole.colors.extend(own.colors);
@@ -143,7 +146,27 @@ struct Prefab {
     /// Index into `Scene::models`.
     model: Option<usize>,
     moves: bool,
+    stays_solid: bool,
     components: Components,
+}
+
+impl Prefab {
+    /// Whether others bump into it.
+    fn solidity(&self) -> Option<Solidity> {
+        match (self.moves, self.stays_solid) {
+            (false, _) => Some(Solidity::Fixed),
+            (true, true) => Some(Solidity::Moving),
+            (true, false) => None,
+        }
+    }
+}
+
+/// How something is solid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Solidity {
+    Fixed,
+    /// See `Solids::follow`.
+    Moving,
 }
 
 /// A loaded scene file, before any of its objects are in the world.
@@ -181,8 +204,9 @@ pub struct Object {
     /// Index into `Scene::models`. None for something that is only a place.
     pub model: Option<usize>,
     pub transform: Mat4,
-    /// See `Prefab::moves`.
+    /// See `PrefabFile::moves`.
     pub moves: bool,
+    pub(crate) solidity: Option<Solidity>,
 }
 
 /// An entity that was placed by the layout.
@@ -236,6 +260,7 @@ impl Object {
             model: Some(model),
             transform,
             moves,
+            solidity: (!moves).then_some(Solidity::Fixed),
         }
     }
 }
@@ -280,6 +305,7 @@ impl Scene {
                 name: name.clone(),
                 model: index,
                 moves: prefab.moves.unwrap_or(false),
+                stays_solid: prefab.stays_solid.unwrap_or(false),
                 components: prefab.components,
             });
         }
@@ -418,12 +444,9 @@ impl Scene {
 
     /// Adds what every object with this prefab needs to be seen.
     /// The model of a prefab, if it stands in the way.
-    pub(crate) fn solid(&self, prefab: &str) -> Option<&Model> {
+    pub(crate) fn solid(&self, prefab: &str) -> Option<(&Model, Solidity)> {
         let prefab = self.prefabs.iter().find(|p| p.name == prefab)?;
-        prefab
-            .model
-            .filter(|_| !prefab.moves)
-            .map(|m| &self.models[m])
+        Some((&self.models[prefab.model?], prefab.solidity()?))
     }
 
     fn build(&self, prefab: usize, order: usize, start: Mat4, entity: &mut EntityBuilder) {
@@ -502,6 +525,7 @@ fn place(markers: &[Marker], prefabs: &[Prefab]) -> Result<Vec<Object>> {
                 model: prefabs[prefab].model,
                 transform: marker.transform,
                 moves: prefabs[prefab].moves,
+                solidity: prefabs[prefab].solidity(),
             })
         })
         .collect()
@@ -571,6 +595,7 @@ mod tests {
                     name: name.clone(),
                     model: Some(0),
                     moves: false,
+                    stays_solid: false,
                     components: prefab.complete(&files, 0)?.components,
                 })
             })

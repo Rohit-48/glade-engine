@@ -66,6 +66,16 @@ def door():
     return soft(0.5 * air + 0.25 * hum + 0.6 * knock)
 
 
+def lift():
+    """A motor that starts, pulls and stops. As long as a ride in `shop.ron`."""
+    t = times(4.5)
+    effort = np.clip(np.minimum(t / 0.7, (4.5 - t) / 0.7), 0, 1)
+    turn = np.cumsum(38 + 24 * effort) / RATE
+    motor = sum(np.sin(math.tau * k * turn) / k for k in (1, 2, 3, 5))
+    rope = noise(9, len(t), 300, 1400) * (0.6 + 0.4 * np.sin(math.tau * 6 * t))
+    return soft((0.5 * motor + 0.25 * rope) * effort**2, 0.05, 0.1)
+
+
 def water():
     """A thin stream: noise, and drops that rise in pitch."""
     t = times(1.5)
@@ -173,7 +183,7 @@ AUDIO.mkdir(parents=True, exist_ok=True)
 write("music", music, 0.5)
 for number in (1, 2, 3):
     write(f"step_{number}", lambda: step(number), 0.6)
-for name, make in (("door", door), ("water", water), ("soil", soil), ("seed", seed), ("pot", pot), ("coins", coins), ("refuse", refuse)):
+for name, make in (("door", door), ("lift", lift), ("water", water), ("soil", soil), ("seed", seed), ("pot", pot), ("coins", coins), ("refuse", refuse)):
     write(name, make, 0.7)
 write("welcome", lambda: bells(((0, 1318.5), (0.14, 1046.5)), 1.2, 0.35), 0.5)
 write("evening", lambda: bells(((0, 523.25), (0.25, 440), (0.5, 392)), 2.2), 0.6)

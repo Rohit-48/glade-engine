@@ -3,6 +3,7 @@
 // The packaged game opens no console next to its window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cabin;
 mod clock;
 mod customers;
 mod data;
@@ -29,15 +30,16 @@ use engine::{
     prelude::*,
 };
 
+use cabin::{Cabin, LiftDoor};
 use clock::{ClockHand, Sign, Wake};
 use customers::{Browse, Customer, Entrance, Inside, Line, Queue, Today};
 use data::{Adds, Data, Mode};
 use day::{Books, ForSale, Phase};
-use farm::{BedPlace, Platform};
+use farm::{BedSite, Plot};
 use hands::{Hands, Plan, REACH, Usable, What};
 use panels::Open;
 use people::{BODY, Person, Slide};
-use pots::{GrowLamp, Held, Pot, Spot, Sprinkler};
+use pots::{GrowLamp, Held, Pot, Shape, Spot, Sprinkler};
 use view::View;
 
 const SCENE: &str = "shop";
@@ -52,6 +54,8 @@ Q   put away
 Esc   this menu, and a free mouse";
 /// Opposite corners of the floor that people can walk on.
 const FLOOR: (Vec3, Vec3) = (Vec3::new(-5.4, 0.0, -2.8), Vec3::new(5.4, 0.0, 2.8));
+/// The same on the roof.
+const DECK: (Vec3, Vec3) = (Vec3::new(-4.7, 3.5, -5.7), Vec3::new(4.7, 3.5, -1.3));
 /// How long a message stays, in seconds.
 const NOTICE: f32 = 2.5;
 
@@ -75,6 +79,9 @@ struct PlantShop {
     /// What the player sees of their own hands.
     view: View,
     paths: Paths,
+    /// Where the keeper can walk on the roof.
+    deck: Option<Paths>,
+    cabin: Cabin,
     keeper: Entity,
     books: Books,
     /// Something happened that should not get lost.
@@ -86,7 +93,7 @@ struct PlantShop {
     hands: Hands,
     /// What the keeper is doing right now.
     plan: Option<Plan>,
-    /// The last plant that came out of the lift. In the step in which it does, it is nowhere else.
+    /// The last plant that was cut on the roof. In the step in which that happens, it is nowhere else.
     arriving: Option<String>,
     line: Line,
     /// Who the open list is about, if they don't have to be first in the queue.
@@ -132,10 +139,7 @@ impl PlantShop {
         if is_new {
             books = Books::new(mode, &data);
         }
-        // It was saved before there was a farm.
-        if books.beds.is_empty() {
-            books.beds = data.farm.beds.clone();
-        }
+        farm::lay_out(world, ctx, &data, &mut books);
         books.add_clock(&data.rules);
         ctx.style.set_hour(books.hour);
         // Whatever was in the hands when the game was saved is back in its place. Pots follow in `tidy`.
@@ -155,6 +159,8 @@ impl PlantShop {
             welcomed: None,
             goodbye: 0.0,
             paths,
+            deck: None,
+            cabin: Cabin::of_saved(world),
             keeper,
             hands: Hands::Empty,
             plan: None,
@@ -199,9 +205,12 @@ impl PlantShop {
             if let Ok(start) = world.get::<&Start>(self.keeper) {
                 self.paths = paths(ctx, start.0.position);
             }
+            let landing = cabin::landing(world);
+            self.deck = landing.map(|landing| Paths::new(ctx.physics(), &BODY, DECK, 0.1, landing));
             self.make_room(world);
             pots::tidy(world);
         }
+        pots::settle(world);
         self.choose(world, ctx);
         self.age += ctx.dt();
         if self.books.phase.is_page() || self.asleep.is_some() {
@@ -219,7 +228,6 @@ impl PlantShop {
         }
         people::open_doors(world, ctx);
         pots::show(world, ctx);
-        self.show_farm(world, ctx);
         self.mark(world);
         if let Some((_, left)) = &mut self.notice {
             *left -= ctx.dt();
@@ -241,9 +249,6 @@ impl PlantShop {
             if let Hands::Seed(id, _) = &self.hands {
                 *copy.seeds.entry(id.clone()).or_default() += 1;
             }
-            if let Some(plant) = self.just_fetched(world) {
-                farm::give_back(&mut copy.beds, plant);
-            }
         }
     }
 
@@ -253,7 +258,7 @@ impl PlantShop {
             is_open: self.is_open(),
             fame: self.books.stars / self.data.rules.goal,
             liked: self.books.liked.clone(),
-            is_help_coming: self.is_lift_moving(),
+            is_help_coming: self.cabin.is_away,
         }
     }
 
@@ -273,7 +278,6 @@ impl PlantShop {
 
     /// Customers, and everything that grows meanwhile.
     fn run_shop(&mut self, world: &mut World, ctx: &mut Context) {
-        farm::grow(&mut self.books.beds, &self.data, ctx.dt());
         let today = self.today();
         let gone = self.line.step(world, ctx, &self.data, &self.paths, &today);
         self.open_door(world, ctx);
@@ -340,10 +344,17 @@ impl PlantShop {
 
     /// Something that was built may stand where the keeper is.
     fn make_room(&self, world: &mut World) {
+        if self.is_in_lift(world) {
+            return;
+        }
         let keeper = world.query_one_mut::<(&mut Transform, &mut Eyes)>(self.keeper);
         if let Ok((place, eyes)) = keeper
-            && !self.paths.is_free(place.position)
-            && let Some(free) = self.paths.nearest(place.position)
+            && let Some(paths) = match cabin::is_up(place.position) {
+                true => self.deck.as_ref(),
+                false => Some(&self.paths),
+            }
+            && !paths.is_free(place.position)
+            && let Some(free) = paths.nearest(place.position)
         {
             place.position = free;
             eyes.arrive();
@@ -402,11 +413,12 @@ impl PlantShop {
     }
 }
 
-/// The first thing of a kind.
+/// The first thing of a kind. Some are on the roof too, but the one in the shop is meant.
 fn find(world: &World, what: What) -> Option<Entity> {
-    let mut all = world.query::<(Entity, &Usable)>();
-    let found = all.iter().find(|(_, usable)| usable.what == what);
-    found.map(|(entity, _)| entity)
+    let mut all = world.query::<(Entity, &Usable, &Start)>();
+    let all = all.iter().filter(|(_, usable, _)| usable.what == what);
+    let lowest = all.min_by(|a, b| a.2.0.position.y.total_cmp(&b.2.0.position.y));
+    lowest.map(|(entity, ..)| entity)
 }
 
 /// Where people can walk. It has to be found again when something new stands in the way.
@@ -513,6 +525,16 @@ impl Game for Shop {
         if ctx.flag("busy") {
             shop.open_shop(ctx);
         }
+        if ctx.flag("roof")
+            && let Some(landing) = cabin::landing(world)
+        {
+            // Also for measuring. From there, both the farm and the shop can be seen.
+            let keeper = world.query_one_mut::<(&mut Transform, &mut Eyes)>(shop.keeper);
+            if let Ok((place, eyes)) = keeper {
+                *place = Transform::at(landing);
+                eyes.arrive();
+            }
+        }
         if ctx.flag("evening") {
             let closes = shop.data.rules.closes;
             // Together with "busy" the shop is still open, with all lamps on.
@@ -577,7 +599,7 @@ impl Game for Shop {
     }
 }
 
-const TRIALS: [&str; 3] = ["busy", "evening", "play"];
+const TRIALS: [&str; 4] = ["busy", "evening", "play", "roof"];
 
 fn app() -> App {
     App::new("Plant shop")
@@ -585,13 +607,15 @@ fn app() -> App {
             Audio,
             Bloom,
             Daytime,
-            FirstPerson,
             Foliage,
             Glass,
             Lamps,
+            Lifts,
             Outlines,
             Panels,
             Physics,
+            // Last, so that the eyes come along with the lift.
+            FirstPerson,
         ))
         .component::<Person>("person")
         .component::<Keeper>("keeper")
@@ -609,8 +633,10 @@ fn app() -> App {
         .component::<Sprinkler>("sprinkler")
         .component::<Customer>("customer")
         .component::<Held>("held")
-        .component::<BedPlace>("bed_place")
-        .component::<Platform>("platform")
+        .component::<Shape>("shape")
+        .component::<BedSite>("bed_site")
+        .component::<Plot>("plot")
+        .component::<LiftDoor>("lift_door")
         .component::<ClockHand>("clock_hand")
         .component::<Sign>("sign")
         .component::<Wake>("wake")
@@ -631,6 +657,8 @@ fn app() -> App {
         .flag("evening")
         // Starts without the menu.
         .flag("play")
+        // Starts on the roof, for measuring.
+        .flag("roof")
         // Plays the classic mode, whatever the settings say.
         .flag("classic")
 }

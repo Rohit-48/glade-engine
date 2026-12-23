@@ -2,7 +2,7 @@
 
 use anyhow::{Context as _, Result};
 use glam::{Mat4, Vec3};
-use hecs::Entity;
+use hecs::{Entity, World};
 use rapier3d::{
     control::{CharacterAutostep, CharacterLength, KinematicCharacterController},
     parry::shape::Capsule,
@@ -12,8 +12,9 @@ use rapier3d::{
 use crate::{
     assets::gltf::Model,
     game::{Plugin, Setup},
-    scene::Scene,
+    scene::{Scene, Solidity},
     time::STEP,
+    transform::Transform,
 };
 
 /// Switches on `Context::physics`.
@@ -43,10 +44,19 @@ pub struct Walker {
     pub max_slope_degrees: f32,
 }
 
-/// All solid things of the scene, and those that were spawned later. Prefabs with `moves: true` and
-/// children of other objects are not solid.
+/// All solid things of the scene, and those that were spawned later. Children of other objects are not
+/// solid, and neither are prefabs with `moves: true`, unless they have `stays_solid: true` too.
 pub struct Solids {
     world: PhysicsWorld,
+    moving: Vec<Moving>,
+}
+
+/// Something solid that can be somewhere else in the next step.
+struct Moving {
+    entity: Entity,
+    /// Where it was when it was made solid. The points of its shape belong to that place.
+    from: Mat4,
+    now: Mat4,
 }
 
 /// Result of one step of walking.
@@ -61,28 +71,92 @@ pub struct Walked {
 impl Solids {
     /// `entities` are the ones that show the scene's objects.
     pub(crate) fn new(scene: &Scene, entities: &[Entity]) -> Result<Self> {
-        let mut world = PhysicsWorld::new();
+        let mut solids = Self {
+            world: PhysicsWorld::new(),
+            moving: Vec::new(),
+        };
         for (index, (object, entity)) in scene.objects.iter().zip(entities).enumerate() {
-            let Some(model) = object.model.filter(|_| !object.moves) else {
+            let (Some(model), Some(solidity)) = (object.model, object.solidity) else {
                 continue;
             };
-            insert(&mut world, &scene.models[model], object.transform, *entity)
-                .with_context(|| format!("object {index} cannot be made solid"))?;
+            let (model, place) = (&scene.models[model], object.transform);
+            let added = solids.insert(model, place, *entity, solidity);
+            added.with_context(|| format!("object {index} cannot be made solid"))?;
         }
         // Nothing moves by itself, so one step is enough to sort everything for fast searching.
-        world.step();
-        Ok(Self { world })
+        solids.world.step();
+        Ok(solids)
     }
 
     /// Something solid has appeared.
-    pub(crate) fn add(&mut self, model: &Model, place: Mat4, entity: Entity) -> Result<()> {
-        insert(&mut self.world, model, place, entity)?;
+    pub(crate) fn add(
+        &mut self,
+        model: &Model,
+        place: Mat4,
+        entity: Entity,
+        solidity: Solidity,
+    ) -> Result<()> {
+        self.insert(model, place, entity, solidity)?;
         self.world.step();
         Ok(())
     }
 
+    fn insert(
+        &mut self,
+        model: &Model,
+        place: Mat4,
+        entity: Entity,
+        solidity: Solidity,
+    ) -> Result<()> {
+        for (points, triangles) in model.solid_parts() {
+            let points = points.iter().map(|p| place.transform_point3(*p)).collect();
+            let triangles = triangles.as_chunks::<3>().0.to_vec();
+            let shape = ColliderBuilder::trimesh(points, triangles)?.user_data(owner(entity));
+            self.world.insert_collider(shape, None);
+        }
+        if solidity == Solidity::Moving {
+            self.moving.push(Moving {
+                entity,
+                from: place,
+                now: place,
+            });
+        }
+        Ok(())
+    }
+
+    /// Takes the shapes of everything that moves to where the objects are now. The engine does it after
+    /// each step of the game.
+    ///
+    /// The points of a shape were calculated for the place where it started. `now * from⁻¹` first undoes
+    /// that place and then applies the new one, so it is how far the shape has to go.
+    pub(crate) fn follow(&mut self, world: &World) {
+        let mut has_moved = false;
+        for moving in &mut self.moving {
+            let Ok(place) = world.get::<&Transform>(moving.entity) else {
+                continue;
+            };
+            let now = place.matrix();
+            if now.abs_diff_eq(moving.now, 1e-6) {
+                continue;
+            }
+            (moving.now, has_moved) = (now, true);
+            let (_, rotation, translation) =
+                (now * moving.from.inverse()).to_scale_rotation_translation();
+            let pose = Pose::from_parts(translation, rotation);
+            for (_, collider) in self.world.colliders.iter_mut() {
+                if collider.user_data == owner(moving.entity) {
+                    collider.set_position(pose);
+                }
+            }
+        }
+        if has_moved {
+            self.world.step();
+        }
+    }
+
     /// Something has gone. Things that were never solid change nothing.
     pub(crate) fn remove(&mut self, entity: Entity) {
+        self.moving.retain(|moving| moving.entity != entity);
         let gone: Vec<_> = self
             .world
             .colliders
@@ -171,16 +245,6 @@ fn owner(entity: Entity) -> u128 {
     entity.to_bits().get().into()
 }
 
-fn insert(world: &mut PhysicsWorld, model: &Model, place: Mat4, entity: Entity) -> Result<()> {
-    for (points, triangles) in model.solid_parts() {
-        let points = points.iter().map(|p| place.transform_point3(*p)).collect();
-        let triangles = triangles.as_chunks::<3>().0.to_vec();
-        let shape = ColliderBuilder::trimesh(points, triangles)?.user_data(owner(entity));
-        world.insert_collider(shape, None);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,9 +313,26 @@ mod tests {
         // The same wall appears somewhere else, and goes away again.
         let (new, there) = (world.spawn(()), Vec3::new(0.0, 0.0, 3.0));
         assert!(physics.is_free(&walker, there));
-        physics.add(&scene.models[0], wall(3.0), new).unwrap();
+        let model = &scene.models[0];
+        physics.add(model, wall(3.0), new, Solidity::Fixed).unwrap();
         assert!(!physics.is_free(&walker, there));
         physics.remove(new);
         assert!(physics.is_free(&walker, there));
+
+        // One that moves is in the way wherever it is.
+        let place = Transform::from_matrix(wall(3.0));
+        let moving = world.spawn((place,));
+        physics
+            .add(model, wall(3.0), moving, Solidity::Moving)
+            .unwrap();
+        for (z, x) in [(1.5, 0.0), (3.0, 0.0), (3.0, 40.0)] {
+            world.get::<&mut Transform>(moving).unwrap().position = Vec3::new(x, 0.0, z);
+            physics.follow(&world);
+            for stand in [1.5, 3.0] {
+                let is_free = x > 0.0 || stand != z;
+                let feet = Vec3::new(0.0, 0.0, stand);
+                assert_eq!(physics.is_free(&walker, feet), is_free, "{z} {x} {stand}");
+            }
+        }
     }
 }

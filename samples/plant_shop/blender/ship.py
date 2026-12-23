@@ -125,7 +125,7 @@ def ship():
             return cream2 if t > 2 else cream
         return cream2 if t > WINDOW_TO and math.floor((x + 9) / 1.9) % 2 else cream
 
-    shell(m, 0, color, lambda x, t: not in_window(x, t, -0.1), False)
+    shell(m, 0, color, lambda x, t: not in_window(x, t, -0.1) and not in_liftway(surface(x, t)[0]), False)
     m.sweep(around_window(0.02), [(-0.02, -0.26), (0.24, -0.1), (0.3, 0.02), (0.26, 0.07), (0.04, 0.09), (-0.03, 0.05)],
             cream, closed=True)
     m.sweep(around_window(0.0), [(-0.035, 0.03), (0.02, 0.03), (0.02, 0.095), (-0.02, 0.095), (-0.035, 0.08)], dark, closed=True)
@@ -189,6 +189,14 @@ def in_doorway(p):
     return p.y > 0 and abs(p.x - DOOR_X) < 0.68 and -0.1 < p.z < 2.12
 
 
+# Another opening leads into the lift, which stands behind the hull. This is the middle of its cabin.
+LIFT_X, LIFT_Y = 0.72, 3.62
+
+
+def in_liftway(p):
+    return p.y > 0 and abs(p.x - LIFT_X) < 0.62 and -0.16 < p.z < 2.14
+
+
 def floor_edge(x):
     """How far the floor reaches to the front and back."""
     s = end_scale(x)
@@ -211,7 +219,7 @@ def room():
 
     def keep(x, t):
         p = inside(x, t)
-        return not in_window(x, t, -0.12) and p.z > -0.15 and not in_doorway(p)
+        return not in_window(x, t, -0.12) and p.z > -0.15 and not in_doorway(p) and not in_liftway(p)
 
     shell(m, WALL, color, keep, True)
     # The floor follows the hull. Plates of two shades get an inked line in between.
@@ -241,7 +249,7 @@ def room():
     for t in (2.75, 4.3):
         line = [surface(x, t) for x in stations() if abs(x) < WINDOW_HALF + 0.05]
         m.sweep([(p, Vector((1, 0, 0)).cross(-n), -n) for p, n in line], [(-0.035, 0.06), (0.035, 0.06), (0.03, 0.13), (-0.03, 0.13)], rib)
-    for start, end in ((-5, DOOR_X - 0.7), (DOOR_X + 0.7, 5)):
+    for start, end in ((-5, LIFT_X - 0.74), (LIFT_X + 0.74, DOOR_X - 0.7), (DOOR_X + 0.7, 5)):
         frames = [(Vector((x, floor_edge(x) - 0.03, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))) for x in xs if start < x < end]
         m.sweep(frames, [(-0.05, 0), (0.08, 0), (0.08, 0.16), (-0.05, 0.13)], skirting)
     m.build("room")

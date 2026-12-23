@@ -1,6 +1,8 @@
 # Life plan: a solarpunk plant shop with days, a house, a farm and a city
 
-**Status: rewritten on 23 Dec 2026 after the user's message "build all the places first". C0 and stage 1 are approved. Stage 2 is finished and waits for the user's OK.**
+**Read [FEEDBACK.md](FEEDBACK.md) too: newer wishes from the user, 23 Dec 2026. It wins where the two disagree.**
+
+**Status, 23 Dec 2026: C0, stage 1, stage 2 and part A of FEEDBACK.md are finished. Next is part B, once the user has reviewed part A.**
 This file wins over `COSY_PLAN.md`. Numbers are first guesses, live in RON files, and get tuned by playing.
 
 ## 1. Decided by the user
@@ -16,6 +18,8 @@ This file wins over `COSY_PLAN.md`. Numbers are first guesses, live in RON files
 | Cosy | No game over, nothing is lost by leaving, saving at any moment |
 | Look | The drawn ink look and the colours of the shop. Solarpunk: green, warm, repaired things, plants on buildings, sun and water power |
 | Order | All places first. Story and dialogue after that |
+| Plants in the shop | **Every potted plant is real.** It has a name and a price, and can be carried and sold. An empty place stays empty until the player puts something there |
+| Roof farm | **A place to walk on.** The player rides up in a lift, works there by hand and carries plants down |
 
 **Not now, but don't block it:** story, dialogue, named friends, bills, chemistry, the in-game internet, the 3 other shops. So: people keep a stable
 identity (`kind` and `look`), money goes through one place (`Books`), the computer has pages, and the street has room for 3 more doors.
@@ -37,11 +41,14 @@ looked at critically, the measured frame rate, a commit, and a **STOP for the us
 |---|---|---|---|
 | **1 First person** | Walking, looking, using, seeing what is in the hands. Everything of today's shop, also the roof farm. A shop that looks right from eye height | Plugin `FirstPerson`, catching the mouse, sliders in the settings, a body that only casts a shadow | A script plays whole days in both modes with nothing but keys and mouse movement, 20-second rule included |
 | **2 Day and night** | A clock, opening and closing by hand, lamps in the evening, sleeping | Sun, sky and colours by time of day, blended between styles in the style file | 100 pretended days. Each hour has a picture. No day can get stuck |
+| **A Real plants, a roof to walk on** | Every potted plant in the shop can be sold. A lift that the player rides to the roof farm, and work in the beds by hand | Lifts that carry whoever stands in them, solid things that move | Whole days by script, up and down the lift, in both modes. Old saves keep every plant and bed |
+| **B Sky, weather, first simple city** | Moving clouds with shadows, weather that changes slowly, simple green towers and the giant tree around the roof | Clouds, rain, wetness, wind | Each weather has a picture. A setting turns it down |
+| **C Looks and movement** | The weakest looking things made better, chosen by the user from pictures. Hands, customers, doors and plants move softly | Depends on what the user chooses | The user likes it |
 | **3 House** | Bed, table with the daily paper and all old papers, solarpunk PC (seeds, decorations), a corner for a small dog (the dog comes later), placing furniture freely | Going between places, a user interface shown on an object | Every paper adds up to the money in the till. Nothing bought gets lost, also when the program is killed |
 | **4 Street** | 30 seconds between house and shop: plants, neighbours' houses, view of the ocean | Shadows that follow the camera, water, drawing many equal things at once | Walked both ways by script. Smooth everywhere on the RTX 3050 |
 | **5 Farm** | Soil beds, planting and harvesting by hand, a water tank, pipes that the player lays | Placing on a grid, if stage 3 has not brought it | Pots, roof farm and farm are each best at something, proven by a test. Water reaches exactly what is connected |
 | **6 Market** | A few stalls with other seeds on other days | Probably nothing | Every seed can be bought within a week. A list says who sells what when |
-| **7 City background** | A giant tree, green towers, ocean, boats and flying vehicles far away, sounds of people, water and wind | Moving things far away, sounds that belong to an area | The tree goes from ill to healthy by one number between 0 and 1 |
+| **7 City background, in detail** | A giant tree, green towers, ocean, boats and flying vehicles far away, sounds of people, water and wind | Moving things far away, sounds that belong to an area | The tree goes from ill to healthy by one number between 0 and 1 |
 
 **Later:** the dog, story, dialogue, friends, and what is still good from the cosy plan (wishes, plant book, regulars, radio).
 
@@ -55,7 +62,7 @@ looked at critically, the measured frame rate, a commit, and a **STOP for the us
 - The keeper's own body is not drawn, but casts a shadow.
 - An arrow for the tutorial that points to the edge of the picture when its goal is out of sight.
 - "Automatic" frames are 60 in both modes. 30 is not enough when the whole picture turns.
-- Asking for a plant from the roof while talking to a customer starts the lift at once. The player walks there and takes it.
+- Asking for a plant from the roof while talking to a customer starts the lift at once. (Until part A. Now the player goes and gets it.)
 
 **Old saved games** still load. The keeper stands where they stood and looks the way they looked.
 
@@ -83,26 +90,54 @@ exists (stage 3), the player sleeps in a corner of the shop. Growing by real tim
 - Classic keeps its short days (4 minutes) and grows nothing at night, so it is as hard as before.
 - Ten looks through the day: sunrise, day, golden light from 18:00, sunset at 19:36, stars, a moon that rises at about 20:45.
 
-## 5. Stage 3: house
+## 5. Part A: real plants, and a roof to walk on
+
+**Plants in the shop**
+- All 48 small pots that were only decoration are ordinary pots now, on 55 places that show themselves while a pot is carried.
+- They came with the shop: 60% of the price of a plant that was grown by hand, like plants from the roof, and there is no second one when they are sold.
+  So growing stays worth it, and the shop slowly gets the plants that the player has chosen.
+- A finished plant on a shelf needs no water. Shelves are for showing, the workbench and the stands are for growing.
+- The big ones on the floor and the ones on the ceiling grow in beds that are built in. The dot says "It has its roots here", and they are never for sale.
+
+**The lift**
+- A cabin with a window in its back wall, where the small plant lift was. Step in, press the button, the doors close, up it goes, and out onto the roof.
+- Two boards in the cabin have places for six plants, so that one ride can bring seven down.
+- Nobody loses their patience while it moves or while the player is on the roof.
+
+**The roof**
+- A wooden deck with railings behind the glass roof, with room for 6 beds, a table, seeds, a rain barrel with a can of its own, and a bench.
+- **By hand:** put a seed in the soil, water the bed, cut the finished plant into a pot, carry it to the lift. Each bed has 3 places.
+- A bed is slower than a pot, but it is wide: one pour waters all of it, it dries out slowly, and nothing dies there. Finished plants wait.
+- Beds are built on the roof too: look at a free place and pay for the wood.
+- The lists of the roof farm and the small lift are gone.
+
+**Result:** all of it holds.
+- Selling plants that the player had grown always worked. What could not be sold was the decoration.
+- Growing stays worth it: a cosy day brings about 760 coins with pots and roof, and about 340 with the roof alone.
+- Helping somebody from the roof takes up to 28 s with both rides, and up to 7 s without the roof. That is more than the 20 s from C0, which counted for a
+  lift that brought the plant by itself. The limit for a ride is 45 s now.
+- Old saves load. Beds and what grows in them move onto the deck, and the plants of the shop appear on their places.
+
+## 6. Stage 3: house
 
 - **Paper of the day** on the table: what was sold, to whom, for how much, what was spent. Old papers go into a folder. All days are kept: under 1 KB each.
 - **Computer:** a round screen in wood and brass, moss at the edge, leaves as keys. Pages: seeds (arrive next morning), decorations, papers.
 - **Placing:** on a grid of 25 cm, turning in steps of 15 degrees, undo, red where it would block the way. Decoration never gives numbers, only looks.
 - **Dog corner:** a basket, a bowl and a place for toys, which can be moved like furniture.
 
-## 6. Stages 5 and 6: farm and market
+## 7. Stages 5 and 6: farm and market
 
 | | Good for | Not good for |
 |---|---|---|
 | **Pots in the shop** | Best price and most stars. What a customer wants right now, raised by hand | Few places |
-| **Roof farm** | Always something ready when nothing else is. No work | 60% of the price, half the stars in classic, few plants |
+| **Roof farm** | Plants that wait until they are needed. Little water, no pots | 60% of the price, half the stars in classic, slow, few places |
 | **Farm** | Many plants at once, twice as many per seed | A walk away, 80% of the price, work in the soil |
 
 - Plot by plot: loosen, plant, water, harvest, each by hand. Starts with 6 plots, up to 24.
 - **Tank:** collects rain and dew overnight. **Pipes:** laid from tile to tile, water flows only when there is a connection to the tank.
 - **Market:** 3 of the 6 kinds of seed each day, cheaper than on the computer and in your hands at once. Sometimes a rare one.
 
-## 7. Risks
+## 8. Risks
 
 | Risk | Answer |
 |---|---|

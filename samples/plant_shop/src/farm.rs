@@ -1,46 +1,61 @@
-//! The farm on the roof with its lift, order slips, and who can be helped with what is there. A customer
-//! only comes in when there is a way to help them.
+//! The beds on the roof, order slips, and who can be helped with what is there. A customer only comes in when
+//! there is a way to help them.
 
 use std::collections::BTreeMap;
 
-use engine::{Start, Unsaved, prelude::*, random::Random};
+use engine::{Unsaved, prelude::*, random::Random};
 
 use crate::{
     PlantShop,
+    cabin::is_up,
     customers::{Customer, Doing, HAPPY, Match, Want, new_wish},
     data::{Data, Plant},
+    day::Books,
     hands::{Hands, What},
     people::Person,
-    pots::{Pot, SOIL, STAGES},
+    pots::{Held, Pot},
 };
 
-/// Places for plants in a bed, from its middle, and how large plants are there.
-const ROW: [Vec3; 3] = [
-    Vec3::new(-0.3, 0.26, 0.0),
-    Vec3::new(0.0, 0.26, 0.0),
-    Vec3::new(0.3, 0.26, 0.0),
-];
-const IN_BED: f32 = 1.1;
-
-/// A bed on the roof. It grows one kind of plant after the other by itself.
+/// The start of a bed, and how a shop remembers its beds that was saved before the roof could be walked on.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Bed {
-    /// What grows next, a `Plant::id`.
+    /// What grows there, a `Plant::id`.
     pub plant: String,
     /// From 0 to 1.
     pub growth: f32,
-    /// Finished plants. They stay when the player chooses that something else should grow.
+    /// Finished plants.
     pub ready: Vec<String>,
 }
 
-/// A plant on its way down, or waiting in the lift.
+/// A plant in the small lift that there was before the roof could be walked on.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct Lift {
+pub struct Cargo {
     pub plant: String,
-    /// Seconds until it is down.
     pub left: f32,
+}
+
+/// Where a bed can stand on the roof. The ones with the lowest numbers are there from the start.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BedSite {
+    number: usize,
+}
+
+/// A place for one plant in the nearest bed. What grows there is a `Pot` that is a part of the bed. It has
+/// soil as soon as the bed is built.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Plot {}
+
+/// A bed on the roof, or the place for one.
+pub struct Site {
+    number: usize,
+    place: Transform,
+    /// From the left to the right.
+    pub plots: Vec<Entity>,
+    pub is_built: bool,
 }
 
 /// The promise to keep a plant for somebody.
@@ -103,36 +118,98 @@ impl Supply {
     }
 }
 
-/// Lets the beds grow. A full one waits.
-pub fn grow(beds: &mut [Bed], data: &Data, dt: f32) {
-    for bed in beds {
-        let Some(plant) = data.plant(&bed.plant) else {
-            continue;
+/// All places for beds, in the order of their numbers.
+pub fn sites(world: &World) -> Vec<Site> {
+    let mut sites = Vec::new();
+    for (site, place) in world.query::<(&BedSite, &Transform)>().iter() {
+        sites.push(Site {
+            number: site.number,
+            place: *place,
+            plots: Vec::new(),
+            is_built: false,
+        });
+    }
+    let mut plots = world.query::<(Entity, &Pot, &Transform)>().with::<&Plot>();
+    let mut plots: Vec<_> = plots.iter().collect();
+    plots.sort_by(|a, b| a.2.position.x.total_cmp(&b.2.position.x));
+    for (entity, pot, place) in plots {
+        let away = |site: &Site| site.place.position.distance(place.position);
+        let nearest = sites.iter_mut().min_by(|a, b| away(a).total_cmp(&away(b)));
+        if let Some(site) = nearest {
+            site.plots.push(entity);
+            site.is_built |= pot.soil;
+        }
+    }
+    sites.sort_by_key(|site| site.number);
+    sites
+}
+
+/// Shows the beds and the boards for new ones. A shop that has no beds that can be walked to gets them from
+/// what its books say.
+pub fn lay_out(world: &mut World, ctx: &mut Context, data: &Data, books: &mut Books) {
+    let mut sites = sites(world);
+    let mut left_over: Vec<_> = books
+        .lift
+        .take()
+        .map(|cargo| cargo.plant)
+        .into_iter()
+        .collect();
+    if sites.iter().all(|site| !site.is_built) {
+        // It was saved before there was a farm.
+        if books.beds.is_empty() {
+            books.beds = data.farm.beds.clone();
+        }
+        for (bed, site) in books.beds.drain(..).zip(&mut sites) {
+            site.is_built = true;
+            let mut ready = bed.ready.into_iter();
+            for plot in &site.plots {
+                let _ = world.insert_one(*plot, planted(data, ready.next(), 1.0));
+            }
+            left_over.extend(ready);
+            // What was still growing has the last place.
+            if let Some(last) = site.plots.last()
+                && bed.growth > 0.0
+                && world
+                    .get::<&Pot>(*last)
+                    .is_ok_and(|pot| pot.plant.is_none())
+            {
+                let _ = world.insert_one(*last, planted(data, Some(bed.plant), bed.growth));
+            }
+        }
+    }
+    // Nothing gets lost: what has no place in a bed any more stands in the shop.
+    for plant in left_over {
+        let pot = Pot {
+            is_farmed: true,
+            ..planted(data, Some(plant), 1.0)
         };
-        if bed.ready.len() >= data.farm.most_ready {
-            continue;
-        }
-        bed.growth += dt / data.bed_seconds(plant);
-        if bed.growth >= 1.0 {
-            bed.growth = 0.0;
-            bed.ready.push(plant.id.clone());
-        }
+        // It hangs in the air until `tidy` finds a place for it.
+        ctx.spawn(world, "farm_pot", (pot, Transform::at(Vec3::NEG_Y)));
+    }
+    for site in &sites {
+        let prefab = match site.is_built {
+            true => "farm_bed",
+            false => "bed_boards",
+        };
+        ctx.spawn(world, prefab, (site.place, Unsaved));
     }
 }
 
-/// Puts a plant back on the roof, where there is the most room.
-pub fn give_back(beds: &mut [Bed], plant: String) {
-    let same = |bed: &Bed| bed.plant != plant;
-    if let Some(bed) = beds
-        .iter_mut()
-        .min_by_key(|bed| (bed.ready.len(), same(bed)))
-    {
-        bed.ready.push(plant);
+/// A place in a bed.
+fn planted(data: &Data, plant: Option<String>, growth: f32) -> Pot {
+    let comfort = plant.as_deref().and_then(|id| data.plant(id));
+    let comfort = comfort.map_or((0.0, 1.0), |plant| plant.comfort);
+    Pot {
+        soil: true,
+        growth: if plant.is_some() { growth } else { 0.0 },
+        plant,
+        water: (comfort.0 + comfort.1) / 2.0,
+        ..Default::default()
     }
 }
 
 impl PlantShop {
-    /// Everything that is ready: in pots, in the keeper's hands, in the lift and on the roof.
+    /// Everything that is ready: in pots, in the keeper's hands and on the roof.
     fn stock(&self, world: &World) -> Supply {
         let mut plants = BTreeMap::<String, u32>::new();
         let mut add = |id: &str| *plants.entry(id.to_owned()).or_default() += 1;
@@ -142,12 +219,6 @@ impl PlantShop {
             if let Some(id) = pot.plant.as_deref().filter(|_| pot.is_ready() && is_here) {
                 add(id);
             }
-        }
-        for id in self.books.beds.iter().flat_map(|bed| &bed.ready) {
-            add(id);
-        }
-        if let Some(lift) = &self.books.lift {
-            add(&lift.plant);
         }
         if let (Hands::Pot(pot), Some(id)) = (&self.hands, &self.arriving)
             && !world.satisfies::<&Pot>(*pot)
@@ -303,31 +374,17 @@ impl PlantShop {
     /// Seconds until plants of a kind are ready, the soonest first. 0 for those that are.
     fn soon(&self, world: &World, plant: &Plant) -> Vec<f32> {
         let mut times = Vec::new();
-        for (pot, child) in world.query::<(&Pot, Option<&ChildOf>)>().iter() {
+        type Growing<'a> = (&'a Pot, Option<&'a ChildOf>, Option<&'a Plot>);
+        for (pot, child, plot) in world.query::<Growing>().iter() {
             let is_here = child.is_none_or(|child| child.parent == self.view.grip);
             if is_here && pot.plant.as_ref() == Some(&plant.id) && !pot.is_dead() {
                 let slower = match plant.likes(pot.light) {
+                    _ if plot.is_some() => self.data.farm.slower,
                     true => 1.0,
                     false => 1.0 / self.data.rules.wrong_light,
                 };
                 times.push((1.0 - pot.growth) * plant.seconds * slower);
             }
-        }
-        for bed in &self.books.beds {
-            let ready = bed.ready.iter().filter(|id| **id == plant.id);
-            times.extend(ready.map(|_| 0.0));
-            // A full bed goes on as soon as one is taken, so it counts as well.
-            if bed.plant == plant.id {
-                times.push((1.0 - bed.growth) * self.data.bed_seconds(plant));
-            }
-        }
-        if self
-            .books
-            .lift
-            .as_ref()
-            .is_some_and(|lift| lift.plant == plant.id)
-        {
-            times.push(0.0);
         }
         times.sort_by(f32::total_cmp);
         times
@@ -445,41 +502,38 @@ impl PlantShop {
         names.join(" and ")
     }
 
-    /// The finished plants on the roof and in the lift, each kind once, and how many there are.
-    pub fn on_roof(&self) -> Vec<(&Plant, usize)> {
-        let mut ready: Vec<_> = self.books.beds.iter().flat_map(|bed| &bed.ready).collect();
-        ready.extend(self.books.lift.iter().map(|lift| &lift.plant));
+    /// The finished plants on the roof, each kind once, and how many there are.
+    pub fn on_roof(&self, world: &World) -> Vec<(&Plant, usize)> {
+        let mut pots = world.query::<(&Pot, &Transform)>().without::<&ChildOf>();
+        let ready = pots.iter().filter(|(pot, _)| pot.is_ready());
+        let ready = ready.filter(|(_, place)| is_up(place.position));
+        let ready: Vec<_> = ready.filter_map(|(pot, _)| pot.plant.as_ref()).collect();
         let count = |plant: &Plant| ready.iter().filter(|id| ***id == plant.id).count();
         let plants = self.data.plants.iter().map(|plant| (plant, count(plant)));
         plants.filter(|(_, count)| *count > 0).collect()
     }
 
-    /// The seconds until one more is ready in a bed. None if it is full.
-    pub fn bed_left(&self, bed: &Bed) -> Option<f32> {
-        let plant = self.data.plant(&bed.plant)?;
-        let grows = bed.ready.len() < self.data.farm.most_ready;
-        grows.then(|| (1.0 - bed.growth) * self.data.bed_seconds(plant))
-    }
-
-    /// What the next bed costs, if there is room for one.
-    pub fn bed_price(&self) -> Option<i32> {
-        let bought = self.books.beds.len() - self.data.farm.beds.len();
+    /// What the next bed costs.
+    pub fn bed_price(&self, world: &World) -> Option<i32> {
+        let built = sites(world).iter().filter(|site| site.is_built).count();
+        let bought = built.saturating_sub(self.data.farm.beds.len());
         self.data.farm.bed_prices.get(bought).copied()
     }
 
     /// Whether a plant that suits somebody is ready in the shop: how well, and its name.
     pub fn in_shop_for(&self, world: &World, want: &Want) -> Option<(Match, &Plant)> {
-        let mut pots = world.query::<&Pot>().without::<&ChildOf>();
-        let ready = pots.iter().filter(|pot| pot.is_ready());
-        let plants = ready.filter_map(|pot| self.data.plant(pot.plant.as_deref()?));
+        let mut pots = world.query::<(&Pot, &Transform)>().without::<&ChildOf>();
+        let ready = pots.iter().filter(|(pot, _)| pot.is_ready());
+        let ready = ready.filter(|(_, place)| !is_up(place.position));
+        let plants = ready.filter_map(|(pot, _)| self.data.plant(pot.plant.as_deref()?));
         let suits = plants.map(|plant| (self.data.suits(want, plant), plant));
         let suits = suits.filter(|(suits, _)| *suits != Match::No);
         suits.max_by_key(|(suits, _)| *suits == Match::Good)
     }
 
     /// Plants on the roof that would please somebody, the best first.
-    pub fn on_roof_for(&self, want: &Want) -> Vec<(Match, &Plant)> {
-        let plants = self.on_roof().into_iter();
+    pub fn on_roof_for(&self, world: &World, want: &Want) -> Vec<(Match, &Plant)> {
+        let plants = self.on_roof(world).into_iter();
         let mut suiting: Vec<_> = plants
             .map(|(plant, _)| (self.data.suits(want, plant), plant))
             .filter(|(suits, _)| *suits != Match::No)
@@ -488,209 +542,60 @@ impl PlantShop {
         suiting
     }
 
-    /// Sends a finished plant down. It waits in the lift until the keeper takes it.
-    pub fn fetch(&mut self, world: &World, ctx: &mut Context, id: &str) {
-        self.close();
-        let mut beds = self.books.beds.iter_mut();
-        let found = beds.find_map(|bed| {
-            let place = bed.ready.iter().position(|ready| ready == id)?;
-            Some(bed.ready.remove(place))
-        });
-        let Some(plant) = found else {
-            return self.say("There is none left on the roof".into());
-        };
-        // Something that nobody took goes up again.
-        if let Some(old) = self.books.lift.take() {
-            give_back(&mut self.books.beds, old.plant);
-        }
-        let left = self.data.farm.lift;
-        self.books.lift = Some(Lift { plant, left });
-        self.changed = true;
-        play_at_lift(world, ctx, "door");
-    }
-
-    /// One step of the lift.
-    pub fn run_lift(&mut self, world: &World, ctx: &mut Context) {
-        if let Some(lift) = &mut self.books.lift
-            && lift.left > 0.0
-        {
-            lift.left = (lift.left - ctx.dt()).max(0.0);
-            // The keeper may be anywhere, so they should hear that it is down.
-            if lift.left == 0.0 {
-                play_at_lift(world, ctx, "arrive");
-            }
-        }
-    }
-
-    /// Nobody loses their patience while the lift is on its way.
-    pub fn is_lift_moving(&self) -> bool {
-        self.books.lift.as_ref().is_some_and(|lift| lift.left > 0.0)
-    }
-
-    /// Takes the plant out of the lift. Until it stands somewhere, a saved game has it on the roof.
-    pub fn take_from_lift(&mut self, world: &mut World, ctx: &mut Context) {
-        self.put_away(world, ctx);
-        let Some(lift) = self.books.lift.take() else {
+    /// Builds the bed that some boards are for.
+    pub fn build_bed(&mut self, world: &mut World, ctx: &mut Context, boards: Entity) {
+        let price = self.bed_price(world);
+        let Some(price) = price.filter(|price| *price <= self.books.money) else {
             return;
         };
-        let comfort = self
-            .data
-            .plant(&lift.plant)
-            .map_or((0.0, 1.0), |p| p.comfort);
-        let pot = Pot {
-            soil: true,
-            plant: Some(lift.plant),
-            growth: 1.0,
-            water: (comfort.0 + comfort.1) / 2.0,
-            is_farmed: true,
-            ..Default::default()
-        };
-        self.arriving = pot.plant.clone();
-        let parts = (self.view.held(What::Pot), pot, Unsaved);
-        let pot = ctx.spawn(world, "grow_pot", parts);
-        self.hold(world, Hands::Pot(pot));
-    }
-
-    /// The plant in the keeper's hands, if it comes from the roof and has not stood anywhere yet.
-    pub fn just_fetched(&self, world: &World) -> Option<String> {
-        let Hands::Pot(pot) = self.hands else {
-            return None;
-        };
-        let Ok(held) = world.get::<&Pot>(pot) else {
-            // It only appears at the end of this step.
-            return self.arriving.clone();
-        };
-        let is_new = world.satisfies::<&Unsaved>(pot);
-        held.plant.clone().filter(|_| is_new && held.is_farmed)
-    }
-
-    /// Sends the plant in the keeper's hands up again.
-    pub fn send_back(&mut self, world: &World, ctx: &mut Context) {
-        let Hands::Pot(pot) = self.hands else {
+        let Ok(there) = world.get::<&Transform>(boards).map(|place| place.position) else {
             return;
         };
-        let plant = world
-            .get::<&Pot>(pot)
-            .ok()
-            .and_then(|pot| pot.plant.clone());
-        if let Some(plant) = plant {
-            give_back(&mut self.books.beds, plant);
-        }
-        ctx.despawn(pot);
-        self.hold(world, Hands::Empty);
-    }
-
-    pub fn buy_bed(&mut self, ctx: &mut Context) {
-        let Some(price) = self.bed_price().filter(|price| *price <= self.books.money) else {
+        let mut sites = sites(world).into_iter();
+        let Some(site) = sites.find(|site| site.place.position.distance(there) < 0.1) else {
             return;
         };
-        self.pay(ctx, price);
-        let known = self.data.plants_on(self.books.day);
-        let beds = &self.books.beds;
-        let beds_with = |plant: &Plant| beds.iter().filter(|bed| bed.plant == plant.id).count();
-        if let Some(plant) = known.min_by_key(|plant| beds_with(plant)) {
-            let plant = plant.id.clone();
-            self.books.beds.push(Bed {
-                plant,
+        for plot in site.plots {
+            let bare = Pot {
+                soil: true,
                 ..Default::default()
-            });
+            };
+            let _ = world.insert_one(plot, bare);
         }
+        ctx.despawn(boards);
+        ctx.spawn(world, "farm_bed", (site.place, Unsaved));
+        self.pay(ctx, price);
+        // Somebody may stand where it goes.
+        self.rebuilt = true;
     }
 
-    /// Chooses what grows next in a bed. What is finished stays there.
-    pub fn choose_for_bed(&mut self, index: usize, plant: &str) {
-        if let Some(bed) = self.books.beds.get_mut(index)
-            && bed.plant != plant
-        {
-            (bed.plant, bed.growth) = (plant.to_owned(), 0.0);
-            self.changed = true;
-        }
-    }
-}
-
-/// Where a bed is. The first ones are there from the start.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct BedPlace {
-    number: usize,
-    /// What stands in it, with the name of its prefab.
-    #[serde(skip)]
-    plants: [Option<(String, Entity)>; 3],
-}
-
-/// The part of the lift that moves.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Platform {
-    /// How far up it goes, in metres.
-    up: f32,
-    /// The pot on it, and the plant in there.
-    #[serde(skip)]
-    cargo: [Option<(String, Entity)>; 2],
-}
-
-/// Swaps the model at a place if another prefab belongs there now.
-fn play_at_lift(world: &World, ctx: &mut Context, sound: &str) {
-    let lift = crate::find(world, What::Lift);
-    if let Some(Ok(place)) = lift.map(|lift| world.get::<&Transform>(lift)) {
-        ctx.play(sound, place.position);
-    }
-}
-
-fn swap(
-    world: &World,
-    ctx: &mut Context,
-    parent: Entity,
-    now: &mut Option<(String, Entity)>,
-    wanted: Option<String>,
-    place: Transform,
-) {
-    if now.as_ref().map(|(prefab, _)| prefab) != wanted.as_ref() {
-        if let Some((_, old)) = now.take() {
-            ctx.despawn(old);
-        }
-        *now = wanted.map(|prefab| {
-            let model = ctx.spawn(world, &prefab, (ChildOf::new(parent, place),));
-            (prefab, model)
-        });
-    }
-}
-
-impl PlantShop {
-    /// Makes the beds and the lift look like what the books say.
-    pub fn show_farm(&self, world: &mut World, ctx: &mut Context) {
-        type Place<'a> = (Entity, &'a mut BedPlace, &'a mut Hidden);
-        for (entity, place, hidden) in world.query::<Place>().iter() {
-            let bed = self.books.beds.get(place.number);
-            hidden.0 = bed.is_none();
-            for (n, now) in place.plants.iter_mut().enumerate() {
-                let wanted = bed.and_then(|bed| match n.cmp(&bed.ready.len()) {
-                    std::cmp::Ordering::Less => Some(format!("{}_{STAGES}", bed.ready[n])),
-                    std::cmp::Ordering::Equal => {
-                        let stage = 1 + (bed.growth * (STAGES - 1) as f32) as u32;
-                        Some(format!("{}_{}", bed.plant, stage.min(STAGES - 1)))
-                    }
-                    std::cmp::Ordering::Greater => None,
-                });
-                let mut spot = Transform::at(ROW[n]);
-                spot.scale = Vec3::splat(IN_BED);
-                swap(world, ctx, entity, now, wanted, spot);
+    /// Waters everything that grows in the same bed as one plant.
+    pub fn water_bed(&self, world: &World, plot: Entity) {
+        let sites = sites(world);
+        let bed = sites.iter().find(|site| site.plots.contains(&plot));
+        for plot in bed.into_iter().flat_map(|site| &site.plots) {
+            if let Ok(mut pot) = world.get::<&mut Pot>(*plot) {
+                pot.water = 1.0;
             }
         }
-        let lift = self.books.lift.as_ref();
-        type Moving<'a> = (Entity, &'a mut Platform, &'a mut Transform, &'a Start);
-        for (entity, platform, place, Start(start)) in world.query::<Moving>().iter() {
-            // Up during the first half of the time, and down again with the plant.
-            let share = lift.map_or(0.0, |lift| lift.left / self.data.farm.lift);
-            let height = 1.0 - (2.0 * share - 1.0).abs();
-            let smooth = height * height * (3.0 - 2.0 * height);
-            place.position = start.position + Vec3::Y * platform.up * smooth;
-            let cargo = lift.filter(|_| share < 0.5);
-            let [pot, plant] = &mut platform.cargo;
-            let wanted = cargo.map(|_| "lift_pot".to_owned());
-            swap(world, ctx, entity, pot, wanted, Transform::default());
-            let wanted = cargo.map(|lift| format!("{}_{STAGES}", lift.plant));
-            swap(world, ctx, entity, plant, wanted, Transform::at(SOIL));
-        }
+    }
+
+    /// Cuts a finished plant out of its bed. It is in a pot and in the keeper's hands then.
+    pub fn harvest(&mut self, world: &World, ctx: &mut Context, plot: Entity) {
+        let Ok(from) = world.get::<&Transform>(plot).map(|place| place.position) else {
+            return;
+        };
+        let Ok(mut bed) = world.get::<&mut Pot>(plot) else {
+            return;
+        };
+        let pot = Pot {
+            is_farmed: true,
+            ..planted(&self.data, bed.plant.take(), 1.0)
+        };
+        bed.growth = 0.0;
+        self.arriving = pot.plant.clone();
+        let parts = (self.view.held(What::Pot), pot, Held { from });
+        let pot = ctx.spawn(world, "farm_pot", parts);
+        self.hold(world, Hands::Pot(pot));
     }
 }

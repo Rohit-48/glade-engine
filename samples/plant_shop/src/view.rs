@@ -90,7 +90,7 @@ fn gesture(action: Action, progress: f32) -> (Vec3, Vec2) {
     // Out and back again. The square root makes it stay out for longer.
     let out = (progress * PI).sin().max(0.0).sqrt();
     match action {
-        Action::Water => (
+        Action::Water | Action::WaterBed => (
             Vec3::new(-0.13, 0.13, -0.16) * out,
             Vec2::new(-0.6, 0.0) * out,
         ),
@@ -191,7 +191,7 @@ impl View {
             right = None;
         }
         // While the can is tilted, water falls from its spout.
-        let pours = plan.filter(|plan| plan.action == Action::Water);
+        let pours = plan.filter(|plan| matches!(plan.action, Action::Water | Action::WaterBed));
         let pour = pours
             .map(Plan::progress)
             .filter(|p| (0.2..0.85).contains(p));

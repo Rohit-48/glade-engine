@@ -26,12 +26,16 @@ impl PlantShop {
         let style = ctx.style.get::<PanelStyle>().clone();
         self.status(ui, &style);
         self.slips(ui, world, &style);
+        self.waiting(ui, world, &style);
         if ctx.is_menu_open() {
             return;
         }
         if !self.books.phase.is_page() && self.asleep.is_none() {
             self.hint(ui, world, &style);
-            self.bubbles(ui, world, ctx, &style);
+            // From the roof they would only be words on the floor.
+            if self.is_downstairs(world) {
+                self.bubbles(ui, world, ctx, &style);
+            }
             if self.open.is_none() {
                 self.arrow(ui, world, ctx, &style);
                 self.dot(ui, world, &style);
@@ -111,6 +115,19 @@ impl PlantShop {
         });
     }
 
+    /// Tells whoever is on the roof that somebody is in the shop.
+    fn waiting(&self, ui: &Ui, world: &World, style: &PanelStyle) {
+        let words = match self.waiting_below(world) {
+            0 => return,
+            1 => "Somebody waits in the shop".to_owned(),
+            waiting => format!("{waiting} people wait in the shop"),
+        };
+        let place = (Align2::CENTER_TOP, [0.0, 78.0]);
+        style.board(ui, "waiting", place, false, |ui| {
+            ui.label(style.text(words, 16.0));
+        });
+    }
+
     /// The open promises, below the money.
     fn slips(&self, ui: &Ui, world: &World, style: &PanelStyle) {
         if self.books.slips.is_empty() {
@@ -150,7 +167,7 @@ impl PlantShop {
     /// What helps somebody the quickest, in a few words.
     fn help(&self, world: &World, customer: &Customer) -> String {
         let shop = self.in_shop_for(world, &customer.want);
-        let roof = self.on_roof_for(&customer.want).into_iter().next();
+        let roof = self.on_roof_for(world, &customer.want).into_iter().next();
         match (shop, roof) {
             (Some((Match::Good, _)), _) => "ready in the shop".into(),
             (_, Some((Match::Good, _))) => "ready on the roof".into(),
@@ -186,14 +203,11 @@ impl PlantShop {
         let hint = match (&self.notice, &self.hands) {
             (Some((notice, _)), _) => notice.clone(),
             (_, Hands::Empty) => return,
-            (_, Hands::Can(_)) => "Watering can: water a pot. Q puts it away".into(),
+            (_, Hands::Can(_)) => "Watering can: water a pot or a bed. Q puts it away".into(),
             (_, Hands::Soil(_)) => "Soil: fill an empty pot. Q puts it away".into(),
             (_, Hands::Seed(id, _)) => {
                 let name = self.data.plant(id).map_or(id, |plant| &plant.name);
-                format!("{name} seed: plant it in a pot with soil. Q puts it away")
-            }
-            (_, Hands::Pot(_)) if self.just_fetched(world).is_some() => {
-                "Take it to a customer or a free place, or send it back with the lift".into()
+                format!("{name} seed: plant it in a pot or a bed with soil. Q puts it away")
             }
             (_, Hands::Pot(_)) => "Put the pot on a free place, or take it to the counter".into(),
         };
@@ -233,8 +247,9 @@ impl PlantShop {
     /// the picture and points to where the player has to turn.
     fn arrow(&self, ui: &Ui, world: &World, ctx: &Context, style: &PanelStyle) {
         let target = self.advice(world).and_then(|advice| advice.target);
-        // They have found it.
-        let target = target.filter(|target| self.hovered != Some(*target));
+        // They have found it, or it is on another floor.
+        let target =
+            target.filter(|target| self.hovered != Some(*target) && self.is_downstairs(world));
         let Some(target) = target else {
             return;
         };
@@ -251,7 +266,6 @@ impl PlantShop {
             What::Sign | What::Register => 0.4,
             What::Bunk => 0.9,
             What::Can => 0.35,
-            What::Lift => 2.0,
             _ => 0.95,
         };
         let place = place.position + Vec3::Y * height;
@@ -363,7 +377,10 @@ impl PlantShop {
             What::Can => "Watering can",
             What::Compost => "Compost",
             What::Counter => "Counter",
-            What::Lift => "Roof lift",
+            What::Button => "Lift",
+            What::Plot => "Bare soil",
+            What::Boards => "Room for a bed",
+            What::Rooted => "It belongs to the ship",
             What::Sign => match self.is_open() {
                 true => "The shop is open",
                 false => "The shop is closed",
@@ -374,7 +391,13 @@ impl PlantShop {
         };
         let pot = world.get::<&Pot>(target).ok();
         let (verb, color) = match self.action(world, target) {
-            Ok(action) => (format!("E   {}", action.text()), style.good),
+            Ok(action) => {
+                let price = self
+                    .bed_price(world)
+                    .filter(|_| usable.what == What::Boards);
+                let price = price.map_or(String::new(), |price| format!(" for {price}"));
+                (format!("E   {}{price}", action.text()), style.good)
+            }
             Err(reason) => (reason, style.bad),
         };
         let below = ui.ctx().content_rect().center() + vec2(0.0, 30.0);
@@ -389,7 +412,11 @@ impl PlantShop {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     ui.vertical_centered(|ui| {
                         match (&pot, light) {
-                            (Some(pot), _) if pot.soil => self.about(ui, pot, style),
+                            (Some(pot), _)
+                                if pot.plant.is_some() || usable.what == What::Pot && pot.soil =>
+                            {
+                                self.about(ui, pot, usable.what == What::Plot, style);
+                            }
                             (_, Some(light)) => {
                                 ui.label(style.text(light.name(), 16.0).color(style.faint));
                             }
@@ -403,16 +430,30 @@ impl PlantShop {
             });
     }
 
-    fn about(&self, ui: &mut Ui, pot: &Pot, style: &PanelStyle) {
+    /// Name, price and state of a plant.
+    fn about(&self, ui: &mut Ui, pot: &Pot, is_in_bed: bool, style: &PanelStyle) {
         let plant = pot.plant.as_deref().and_then(|id| self.data.plant(id));
         let Some(plant) = plant else {
             ui.label(style.title("Pot with soil", 18.0));
             return;
         };
         ui.label(style.title(&plant.name, 18.0));
+        let (usual, farmed) = (plant.price, self.data.farm_price(plant).round());
+        if pot.is_farmed || is_in_bed {
+            let words = format!("Price {farmed}. Raised in your own pot: {usual}");
+            ui.label(style.text(words, 15.0));
+        } else if !pot.is_dead() {
+            ui.label(style.text(format!("Price {usual}"), 15.0));
+        }
         let grown = pot.growth * 100.0;
         let (state, color) = match pot {
             _ if pot.is_dead() => ("Dead. The compost takes it".into(), style.bad),
+            _ if pot.rests => ("Ready to sell".into(), style.good),
+            _ if is_in_bed && pot.is_ready() => ("Ready".into(), style.good),
+            _ if is_in_bed && pot.water == 0.0 => {
+                (format!("Grown {grown:.0} %. It waits for water"), style.bad)
+            }
+            _ if is_in_bed => (format!("Grown {grown:.0} %"), style.faint),
             _ if pot.water < plant.comfort.0 && self.data.rules.mode.most_wilt < 1.0 => {
                 ("Sleepy. Some water wakes it up".into(), style.bad)
             }
@@ -429,13 +470,17 @@ impl PlantShop {
             _ => (format!("Grown {grown:.0} %"), style.faint),
         };
         ui.label(style.text(state, 15.0).color(color));
+        if pot.rests || is_in_bed && pot.is_ready() {
+            // It needs nothing any more.
+            return;
+        }
         // The part that the plant likes is marked.
         style.bar(
             ui,
             [120.0, 11.0],
             pot.water,
             Color::hex(WATER),
-            Some(plant.comfort),
+            (!is_in_bed).then_some(plant.comfort),
         );
     }
 }

@@ -9,7 +9,7 @@ use crate::{
     clock::Wake,
     customers::Door,
     data::{Adds, Data, Mode, Rules, Upgrade},
-    farm::{Bed, Lift, Slip},
+    farm::{Bed, Cargo, Slip},
     lessons::Lesson,
     pots,
 };
@@ -86,9 +86,10 @@ pub struct Books {
     pub has_won: bool,
     /// Seeds in the cabinet, by `Plant::id`.
     pub seeds: BTreeMap<String, u32>,
-    /// On the roof. Always some, unless the shop was saved before there was a farm.
+    /// What the beds on the roof start with. `lay_out` turns them into real ones, also those of a shop that was
+    /// saved when they were only a list. The same goes for a plant in the small lift that there was.
     pub beds: Vec<Bed>,
-    pub lift: Option<Lift>,
+    pub lift: Option<Cargo>,
     /// Open promises.
     pub slips: Vec<Slip>,
     /// What people ask for more often, by `Plant::id`.

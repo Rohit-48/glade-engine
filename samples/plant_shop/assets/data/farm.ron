@@ -1,21 +1,20 @@
 // The farm on the roof, order slips, and what people like. Changes show up while the game runs.
 (
-    // The beds of a new shop. A shop that was saved before there was a farm gets them too.
+    // The beds of a new shop and what is ready in them. A shop that was saved before there was a farm gets them
+    // too. Each bed has three places, and the player looks after them by hand.
     beds: [
         (plant: "moon_fern", ready: ["moon_fern", "moon_fern", "moon_fern"]),
         (plant: "star_cactus", ready: ["star_cactus", "star_cactus"]),
     ],
     // What one more bed costs. There can't be more than these.
     bed_prices: [40, 60, 80, 100],
-    // A bed with this many finished plants waits until one is taken.
-    most_ready: 3,
     // A bed takes this many times as long as a pot in the right light.
     slower: 2.0,
-    // What a plant from the farm costs, as a share of the usual price. Beds need no seeds, so a plant that
-    // was raised in a pot has to bring more: after its seed is paid, and for each minute.
+    // Seconds until a bed is dry again. Nothing grows then, but nothing dies either.
+    dries: 400.0,
+    // What a plant from the farm costs, as a share of the usual price. The same goes for those that came with
+    // the shop. A plant that was raised in a pot has to bring more: after its seed is paid, and for each minute.
     price: 0.6,
-    // Seconds until the lift is down with a plant.
-    lift: 2.0,
 
     // How many promises can be open at the same time.
     slips: 3,

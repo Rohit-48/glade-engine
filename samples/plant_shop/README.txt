@@ -19,9 +19,12 @@ Night      the bunk in the corner takes you to the next morning. In cosy, plants
 In Settings you can make a cosy day longer (18 minutes) or shorter (8 instead of 12).
 
 Somebody wants a plant that isn't ready? There is always a way to help:
-Roof lift  two beds on the roof grow plants by themselves. Use the lift behind the counter and
-           choose one. Plants from the roof cost less than those you raise in a pot. More beds are
-           for sale at the register in the evening.
+Shelves    every plant in a small pot is for sale. The big ones have their roots in the ship. A place
+           stays empty after a sale until you put something there.
+Roof farm  ride up in the lift in the back wall: step in and press the button. Put seeds into the
+           beds, water them, and put finished plants into a pot to carry them down. Nobody loses
+           their patience while you are up there. For more beds, look at the boards on the roof.
+           Plants from the shelves and the roof cost less than those you raise in a pot.
 Similar    many people also take a plant that is a bit like the one they want, for a lower price.
 Promise    say that you will keep one. They come back when it is ready and pay a fifth more. You
            can have three promises at a time. In classic you have until the next evening.

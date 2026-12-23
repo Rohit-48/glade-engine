@@ -457,7 +457,7 @@ What C0 had to work around:
 | Something spawned has no components until the end of the step. For that one step the shop has to remember by itself which plant came out of the lift, or it would count as gone | stays: the rule keeps a step simple |
 | The lift's platform and the plant on it are moved by the shop's own code. There is no small tool for "go from here to there in 2 s" | 17, if a second game needs it |
 
-### Places of the plant shop: stages 1 and 2 finished
+### Places of the plant shop: stages 1 and 2 and part A finished
 The stages are in `samples/plant_shop/docs/LIFE_PLAN.md`. This section says what the engine got.
 
 - **`FirstPerson`** with the component `Eyes`: walking, looking, steps up and down, head movement, footsteps. Three settings: mouse speed, field of
@@ -493,6 +493,22 @@ What stage 2 had to work around:
 | Small lamps cast no shadows, so their light goes through walls | when a sample shows it. The house may |
 | The clouds are only in the sky. They cast no shadows on the ground | when the player can walk outside, stage 4 |
 | Fading the picture to black for the night is a dark board in the shop's own user interface | when a second game needs it |
+
+**Part A of FEEDBACK.md, a roof to walk on**, brought:
+
+- **`Lifts`**, a plugin: `Lift` goes between two places, starts and stops gently, takes every `Passenger` inside along, and is saved in the middle of a
+  ride. It closes the gap from C0 ("go from here to there in 2 s") for everything that carries something.
+- **`stays_solid`** in a prefab: the solid shape of something that moves follows it. Until now only things that never move were solid.
+- **`pick`** goes by the shape that can be hit, not by the visible one. A `col_` mesh that was larger than its model did nothing where it stuck out.
+
+What part A had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| The two halves of the lift's door are moved by the shop's own code, because they open and also go up and down | 17, with parts that belong to something that moves |
+| `Paths` knows one level floor, so the shop has one for each floor and rides between them by itself | 17 |
+| Things on the roof and in the shop are told apart by their height. There are no named areas | with going between places, stage 3 |
+| Something spawned still has no components for one step. A plant that has just been cut on the roof is remembered by hand | stays |
 
 ### 12. Entities, components and prefabs - done by the shop
 Registering components came with 11. The shop's stage 2 built the rest: prefab patches, changes for single objects, `Ready`, parents
@@ -578,8 +594,8 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
-- C1 and C0 of the cosy mode and stages 1 and 2 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person, day and night) are done. Next is
-  its stage 3, once the user has reviewed stage 2.
+- C1 and C0 of the cosy mode, stages 1 and 2 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person, day and night) and its part A (real plants, a roof to
+  walk on) are done. Next is part B (sky, weather, a first simple city), once the user has reviewed part A.
 - The order is 11, 10b and the plant shop (all done), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.
