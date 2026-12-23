@@ -12,18 +12,18 @@ lantern it can wake up.
 
 | Milestone | State | Commit |
 |---|---|---|
-| 0 Window | finished | `bfa8de5` |
-| 1 Cube, screenshot mode | finished | `5af0a1e` |
-| 2 Models, scenes, hot reload | finished | `fea3a61` |
-| 3 Light, shadow, fog | finished | `31a17d2` |
-| 4 Terrain, moss, grass | finished | `8303cad` |
-| 5 Flowers, leaves | finished | `b4e7571` |
-| 6 Post effects | finished | `d294298` |
-| 7 Glass, liquid, glow | finished | `4f11468` |
-| 8 Physics, character, camera | finished | `7e02564` |
-| 9 Skeletal animation | finished | `8e8b893` |
-| 10 Audio, menu, save, package | finished for the glade, reusable since 10b | `dcb783a` |
-| 11 Split engine and game | finished | `98bf9b8` |
+| 0 Window | finished | `013fd17` |
+| 1 Cube, screenshot mode | finished | `4e5fdf7` |
+| 2 Models, scenes, hot reload | finished | `745d97e` |
+| 3 Light, shadow, fog | finished | `4cac931` |
+| 4 Terrain, moss, grass | finished | `f2fefff` |
+| 5 Flowers, leaves | finished | `eb924db` |
+| 6 Post effects | finished | `4ca5669` |
+| 7 Glass, liquid, glow | finished | `aaea707` |
+| 8 Physics, character, camera | finished | `985d3d1` |
+| 9 Skeletal animation | finished | `21ffa8e` |
+| 10 Audio, menu, save, package | finished for the glade, reusable since 10b | `deeaad2` |
+| 11 Split engine and game | finished | `c8f8eaf` |
 | 10b Audio, menus, settings, saving for any game | finished | see the log |
 
 The models, textures and sounds are still placeholders.
