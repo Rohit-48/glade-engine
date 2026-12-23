@@ -16,7 +16,7 @@ use crate::{
     input::Input,
     menu::{Menu, MenuEvent, MenuStyle, Page},
     pick::Ray,
-    plugins::{self, Solids, Sounds},
+    plugins::{self, Passed, Solids, Sounds, Weather},
     random::Random,
     render::{MakeFeature, PostOptions},
     ron_fields::parse,
@@ -108,6 +108,7 @@ plugins_in_brackets!(A B C D E F G H I);
 plugins_in_brackets!(A B C D E F G H I J);
 plugins_in_brackets!(A B C D E F G H I J K);
 plugins_in_brackets!(A B C D E F G H I J K L);
+plugins_in_brackets!(A B C D E F G H I J K L M);
 
 /// Data on an entity that a scene file can fill in. Fields that the file leaves out keep their
 /// default.
@@ -235,6 +236,9 @@ pub struct Context {
     pub focus: Vec3,
     pub input: Input,
     pub style: Style,
+    /// Set this to change the weather. Needs the plugin `ShowWeather`.
+    pub weather: Weather,
+    pub(crate) passed: Passed,
     /// What the player has chosen. Kept between runs.
     pub settings: Settings,
     /// Frame limit, resolution, and whether the window stays in front.
@@ -388,6 +392,17 @@ impl Context {
         let sounds = self.sounds.as_mut();
         let sounds = sounds.expect("the game plays sounds, but the plugin Audio is off");
         sounds.asked.push((name.to_owned(), place.into()));
+    }
+
+    /// Turns a loop down, from 1, as loud as in `assets/audio.ron`, to 0, silent. Also for one that starts
+    /// later. Needs the plugin `Audio`.
+    pub fn set_loudness(&mut self, name: &str, loudness: f32) {
+        let sounds = self.sounds.as_mut();
+        let sounds = sounds.expect("the game plays sounds, but the plugin Audio is off");
+        match sounds.loudness.get_mut(name) {
+            Some(old) => *old = loudness,
+            None => _ = sounds.loudness.insert(name.to_owned(), loudness),
+        }
     }
 
     /// Whether the plugin `Audio` is on.

@@ -71,8 +71,14 @@ fn every_part_of_the_look_shows() {
     let dark = shoot(&game);
     assert!(brightness(&dark) < brightness(&normal));
     // Each object has its own glow. Turning off one leaves the others on.
-    let mut glows = game.world.query_mut::<&mut Glow>().into_iter();
-    glows.next().unwrap().strength = 0.0;
+    // Only the lights in this room can be seen, not those on the roof or in the city.
+    let is_here = |place: &Transform| place.position.y > 0.0 && place.position.y < 2.6;
+    let glows = game
+        .world
+        .query_mut::<(&mut Glow, &Transform)>()
+        .into_iter();
+    let mut glows = glows.filter(|(glow, place)| !glow.vanishes && is_here(place));
+    glows.next().unwrap().0.strength = 0.0;
     assert!(glows.next().is_some());
     let one_off = shoot(&game);
     for glow in game.world.query_mut::<&mut Glow>() {

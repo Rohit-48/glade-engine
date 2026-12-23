@@ -88,6 +88,35 @@ def water():
     return soft(stream, 0.15, 0.35)
 
 
+def endless(sound, overlap):
+    """Fades the last part into the first one, so that a loop has no seam."""
+    count = int(RATE * overlap)
+    fade = np.sin(np.linspace(0, np.pi / 2, count))
+    start = sound[:count] * fade + sound[-count:] * fade[::-1]
+    return np.concatenate([start, sound[count:-count]])
+
+
+def rain():
+    """A soft hiss, and many single drops on wood and leaves."""
+    t = times(13)
+    sound = noise(21, len(t), 700, 5000) * 0.22 + noise(22, len(t), 150, 700) * 0.12
+    rng = np.random.default_rng(23)
+    short = times(0.05)
+    for start in rng.uniform(0, 12.9, 1500):
+        at = int(start * RATE)
+        drop = np.sin(math.tau * rng.uniform(700, 2600) * short) * np.exp(-short / rng.uniform(0.002, 0.008))
+        sound[at:at + len(short)] += drop[:len(sound) - at] * rng.uniform(0.02, 0.2) ** 1.3
+    return endless(sound, 1)
+
+
+def wind():
+    """Air that swells and falls, with a faint whistle on top."""
+    t = times(26)
+    swell = 0.55 + 0.25 * np.sin(math.tau * t / 25 * 3) + 0.2 * np.sin(math.tau * t / 25 * 7 + 1)
+    low, high = noise(24, len(t), 90, 420), noise(25, len(t), 500, 900)
+    return endless(low * swell + 0.25 * high * swell ** 3, 1)
+
+
 def soil():
     """Three crumbly handfuls."""
     t = times(0.6)
@@ -188,3 +217,5 @@ for name, make in (("door", door), ("lift", lift), ("water", water), ("soil", so
 write("welcome", lambda: bells(((0, 1318.5), (0.14, 1046.5)), 1.2, 0.35), 0.5)
 write("evening", lambda: bells(((0, 523.25), (0.25, 440), (0.5, 392)), 2.2), 0.6)
 write("win", lambda: bells(((0, 523.25), (0.13, 659.26), (0.26, 783.99), (0.42, 1046.5), (0.42, 1318.5)), 2.6, 0.8), 0.7)
+write("rain", rain, 0.6)
+write("wind", wind, 0.6)

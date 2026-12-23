@@ -4,6 +4,7 @@ import random
 
 import bpy
 
+from city import BUILDINGS, height
 from furniture import LAMPS, cable
 from roof import DECK, SPOTS, STEP
 from ship import AROUND, DOOR_X, GROUND, LIFT_X, LIFT_Y, WINDOW_TO, inside
@@ -71,12 +72,28 @@ def roof():
         put("hanging_lamp", x, 2.45, DECK + cable(x))
 
 
+def outside():
+    """What can be seen from the shop and the roof. Nobody can go there yet."""
+    for name in ("meadow", "sea"):
+        put(name, 0, 0, GROUND)
+    for i, (name, angle, radius, scale) in enumerate(BUILDINGS):
+        a = math.radians(angle)
+        x, y, z = radius * math.cos(a), radius * math.sin(a), GROUND + height(radius, a)
+        # The front looks towards the shop, or a little past it.
+        turn = angle - 90 + (i * 47 % 50 - 25)
+        put(name, x, y, z, turn, scale)
+        if name == "giant_tree":
+            put("giant_crown", x, y, z, turn, scale)
+        # Lights are models of their own. Some people go to bed later than others.
+        put(name + "_lights" + ("", "_late", "_night")[i % 3], x, y, z, turn, scale)
+
+
 def layout():
     rng = random.Random(21)
     for name in ("ship", "ship_window", "room"):
         put(name, 0, 0)
     put("ground", 0, 0, GROUND)
-    put("meadow", 0, 0, GROUND)
+    outside()
 
     # Where the work is done.
     put("workbench", -1.65, 0.2)

@@ -64,15 +64,15 @@ pub fn render_with_ui<G: Game>(
 /// game run on and reports how long the CPU needs for one step.
 pub fn timings<G: Game>(runner: &mut Runner<G>, width: u32, height: u32) -> Result<String> {
     const WARM_UP: u32 = 300;
-    // wgpu allows 4096 timestamps, and each pass takes two per frame.
-    const MEASURED: u32 = 200;
     const STEPS: usize = 600;
     const SAVES: usize = 40;
     let mut stage = Stage::new(runner, width, height)?;
     let passes = stage.renderer.passes();
-    let timer = Timer::new(stage.renderer.gpu(), passes, WARM_UP, MEASURED)?;
+    // Each pass takes two timestamps per frame, and wgpu limits how many there can be.
+    let measured = (wgpu::QUERY_SET_MAX_QUERIES / 2 / passes.len() as u32).min(200);
+    let timer = Timer::new(stage.renderer.gpu(), passes, WARM_UP, measured)?;
     stage.renderer.timer = Some(timer);
-    for _ in 0..WARM_UP + MEASURED {
+    for _ in 0..WARM_UP + measured {
         // Not waiting for each frame keeps the GPU busy, so its clock speed stays up.
         let commands = stage.draw(runner).finish();
         let gpu = stage.renderer.gpu();
@@ -82,7 +82,7 @@ pub fn timings<G: Game>(runner: &mut Runner<G>, width: u32, height: u32) -> Resu
     let timer = stage.renderer.timer.take().context("the timer is gone")?;
     let Times { passes, total } = timer.read(stage.renderer.gpu())?;
 
-    let mut report = format!("GPU time at {width}x{height}, median of {MEASURED} frames:");
+    let mut report = format!("GPU time at {width}x{height}, median of {measured} frames:");
     for (name, ms) in passes {
         report += &format!("\n  {name:<10}{ms:6.2} ms");
     }

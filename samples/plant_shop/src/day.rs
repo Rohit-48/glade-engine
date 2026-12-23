@@ -12,6 +12,7 @@ use crate::{
     farm::{Bed, Cargo, Slip},
     lessons::Lesson,
     pots,
+    weather::Sky,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +74,7 @@ pub struct Books {
     pub hour: f32,
     /// The keeper has turned the sign before the evening.
     pub is_closed: bool,
+    pub sky: Sky,
     /// How many seconds the plants still grow before the next morning.
     pub night: f32,
     pub door: Door,
@@ -224,6 +226,7 @@ impl PlantShop {
         self.books.time = 0.0;
         self.books.hour = self.data.rules.wakes;
         self.books.is_closed = false;
+        self.books.sky.new_day(&self.data.weather, self.books.hour);
         self.books.ledger = Ledger {
             stars_before: self.books.stars,
             ..Default::default()

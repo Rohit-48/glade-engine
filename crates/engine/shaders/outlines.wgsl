@@ -41,6 +41,8 @@ struct Outlines {
     bend: f32,
     step: f32,
     highlight: vec3f,
+    // From the screen back into the world.
+    to_world: mat4x4f,
 }
 
 @group(3) @binding(0) var<uniform> outlines: Outlines;
@@ -84,6 +86,7 @@ fn fs_lines(@builtin(position) position: vec4f) -> @location(0) vec4f {
     var edge = 0.0;
     var crease = 0.0;
     var total = 0.0;
+    var nearest = here.depth;
     for (var i = 0; i < 6; i++) {
         let offset = NEAR_BY[i] * spread;
         // Pixels near the rim of the disc count less, which makes the line's border soft.
@@ -93,6 +96,7 @@ fn fs_lines(@builtin(position) position: vec4f) -> @location(0) vec4f {
         }
         let a = look(at + vec2i(round(offset)), size);
         let b = look(at - vec2i(round(offset)), size);
+        nearest = max(nearest, max(a.depth, b.depth));
         // Only the border between a highlighted object and something else stands out.
         let outer = (stands_out(a.shape) != stands_out(here.shape)) || (stands_out(b.shape) != stands_out(here.shape));
         highlight = max(highlight, f32(outer));
@@ -108,7 +112,14 @@ fn fs_lines(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let share = 2.0 / max(total, 0.001);
     let line = max(saturate(edge * share) * outlines.edges, saturate(crease * share) * outlines.creases);
     let color = mix(outlines.color, outlines.highlight, highlight);
-    return vec4f(color, max(line * min(wanted / radius, 1.0), highlight));
+    if line <= 0.0 {
+        return vec4f(color, highlight);
+    }
+    // Lines sink into the fog together with the nearer of the two things that they are between.
+    let square = position.xy / vec2f(size) * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+    let world = outlines.to_world * vec4f(square, nearest, 1.0);
+    let clear = clear_view(world.xyz / world.w);
+    return vec4f(color, max(line * min(wanted / radius, 1.0) * clear, highlight));
 }
 
 fn sharp(normal: vec3f, other: Pixel) -> f32 {

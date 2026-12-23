@@ -53,7 +53,7 @@ struct DrawItem {
 }
 
 impl GpuScene {
-    pub fn new(shared: &Shared, shadow_map: &wgpu::TextureView, scene: &Scene) -> Self {
+    pub fn new(shared: &Shared, maps: [&wgpu::TextureView; 2], scene: &Scene) -> Self {
         let gpu = &shared.gpu;
         let device = &gpu.device;
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -100,7 +100,7 @@ impl GpuScene {
             light_group: create_light_group(
                 gpu,
                 &shared.light_layout,
-                shadow_map,
+                maps,
                 scene.leaf_mask.as_ref(),
             ),
             // Room for some more objects than the layout has.
@@ -161,6 +161,10 @@ impl GpuScene {
                 instance.glow = between(glow_before, glow, view.alpha).strength;
             }
             instance.glow *= lit.map_or(1.0, LitAt::glow);
+            if glow.is_some_and(|glow| glow.vanishes) {
+                // The shader knows it by the sign, also when it is off.
+                instance.glow = -instance.glow.max(1e-4);
+            }
             if let Some(tint) = tint {
                 instance.tint = tint.0.0;
             }
@@ -212,6 +216,12 @@ impl GpuScene {
     pub fn draw_depth(&self, pass: &mut wgpu::RenderPass<'_>, skinned: bool) {
         let wanted = |item: &DrawItem| item.kind.is_solid() && item.mesh.is_skinned() == skinned;
         self.draw_items(pass, wanted, |_, _| {}, |instances| &instances.with_shadow);
+    }
+
+    /// Draws window panes in the same way.
+    pub fn draw_panes(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let wanted = |item: &DrawItem| item.kind == MaterialKind::Window && !item.mesh.is_skinned();
+        self.draw_items(pass, wanted, |_, _| {}, |instances| &instances.visible);
     }
 
     fn draw_items(
@@ -274,14 +284,16 @@ pub fn light_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 3,
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
             ),
+            entry(4, texture(wgpu::TextureSampleType::Depth)),
         ],
     })
 }
 
+/// `maps` are what the sun and what the rain reaches.
 fn create_light_group(
     gpu: &Gpu,
     layout: &wgpu::BindGroupLayout,
-    shadow_map: &wgpu::TextureView,
+    [shadow_map, cover_map]: [&wgpu::TextureView; 2],
     leaf_mask: Option<&Mask>,
 ) -> wgpu::BindGroup {
     // Without a mask, nothing holds back the light.
@@ -345,6 +357,10 @@ fn create_light_group(
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::Sampler(&leaf_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(cover_map),
             },
         ],
     })

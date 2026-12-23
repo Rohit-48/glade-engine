@@ -20,6 +20,7 @@ mod play;
 mod pots;
 mod ui;
 mod view;
+mod weather;
 
 use anyhow::Context as _;
 use engine::{
@@ -41,6 +42,7 @@ use panels::Open;
 use people::{BODY, Person, Slide};
 use pots::{GrowLamp, Held, Pot, Shape, Spot, Sprinkler};
 use view::View;
+use weather::Taste;
 
 const SCENE: &str = "shop";
 const HELP: &str = "Your shop is always saved.
@@ -68,6 +70,8 @@ const ON_TOP: &str = "Keep on top";
 const DAY_LENGTH: &str = "Length of a day";
 /// See `day_lengths` in `shop.ron`.
 const DAY_LENGTHS: [&str; 3] = ["Normal", "Calm", "Short"];
+const CLOUDS: &str = "Clouds";
+const WEATHER: &str = "Weather";
 
 /// Marks the shopkeeper.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -111,6 +115,8 @@ struct PlantShop {
     clicked: Option<usize>,
     /// How long a day takes, one of `DAY_LENGTHS`.
     day_length: &'static str,
+    /// What the player wants to see of clouds and weather.
+    taste: Taste,
     /// Seconds since the keeper has gone to sleep.
     asleep: Option<f32>,
     /// Seconds since the shop was loaded.
@@ -141,6 +147,7 @@ impl PlantShop {
         }
         farm::lay_out(world, ctx, &data, &mut books);
         books.add_clock(&data.rules);
+        books.sky.begin(&data.weather, books.hour, &mut ctx.random);
         ctx.style.set_hour(books.hour);
         // Whatever was in the hands when the game was saved is back in its place. Pots follow in `tidy`.
         for (usable, place, Start(start)) in world.query_mut::<(&Usable, &mut Transform, &Start)>()
@@ -170,6 +177,7 @@ impl PlantShop {
             selected: 0,
             clicked: None,
             day_length: DAY_LENGTHS[0],
+            taste: Taste::default(),
             asleep: None,
             age: 0.0,
             notice: None,
@@ -181,6 +189,7 @@ impl PlantShop {
             shop.build(world, ctx, &id);
         }
         shop.rebuilt = true;
+        shop.show_weather(world, ctx);
         Ok(shop)
     }
 
@@ -220,6 +229,7 @@ impl PlantShop {
         } else {
             self.run(world, ctx);
         }
+        self.show_weather(world, ctx);
         ctx.style.set_hour(self.books.hour);
         self.show_clock(world);
         people::step(world, ctx);
@@ -274,6 +284,7 @@ impl PlantShop {
             _ => {}
         }
         self.run_clock(ctx.dt());
+        self.run_weather(world, ctx.dt());
     }
 
     /// Customers, and everything that grows meanwhile.
@@ -483,6 +494,7 @@ impl Shop {
             return;
         };
         shop.day_length = ctx.settings.choice(DAY_LENGTH);
+        shop.taste = Taste::chosen(ctx.settings.choice(CLOUDS), ctx.settings.choice(WEATHER));
         ctx.screen.frame_limit = match ctx.settings.choice(FRAMES) {
             AUTOMATIC => Some(shop.data.rules.mode.frames),
             // "No limit" is no number.
@@ -502,6 +514,11 @@ impl Game for Shop {
             ctx.open_menu();
         }
         ctx.play("music", None);
+        // Silent until there is some.
+        for sound in [weather::RAIN, weather::WIND] {
+            ctx.set_loudness(sound, 0.0);
+            ctx.play(sound, None);
+        }
     }
 
     fn loaded(&mut self, world: &mut World, ctx: &mut Context) -> Result<()> {
@@ -534,6 +551,9 @@ impl Game for Shop {
                 *place = Transform::at(landing);
                 eyes.arrive();
             }
+        }
+        if ctx.flag("rain") {
+            shop.set_weather("Rain");
         }
         if ctx.flag("evening") {
             let closes = shop.data.rules.closes;
@@ -599,7 +619,7 @@ impl Game for Shop {
     }
 }
 
-const TRIALS: [&str; 4] = ["busy", "evening", "play", "roof"];
+const TRIALS: [&str; 5] = ["busy", "evening", "play", "roof", "rain"];
 
 fn app() -> App {
     App::new("Plant shop")
@@ -614,6 +634,7 @@ fn app() -> App {
             Outlines,
             Panels,
             Physics,
+            ShowWeather,
             // Last, so that the eyes come along with the lift.
             FirstPerson,
         ))
@@ -647,6 +668,8 @@ fn app() -> App {
         .saves::<Held>()
         .choice(MODE, &["Cosy", "Classic"])
         .choice(DAY_LENGTH, &DAY_LENGTHS)
+        .choice(WEATHER, &weather::STRENGTHS)
+        .choice(CLOUDS, &weather::CLOUD_CHOICES)
         .choice(FRAMES, &[AUTOMATIC, "30", "60", "No limit"])
         .choice(RESOLUTION, &["100 %", "75 %", "50 %"])
         .choice(ON_TOP, &["No", "Yes"])
@@ -659,6 +682,8 @@ fn app() -> App {
         .flag("play")
         // Starts on the roof, for measuring.
         .flag("roof")
+        // Starts in heavy rain, for measuring.
+        .flag("rain")
         // Plays the classic mode, whatever the settings say.
         .flag("classic")
 }

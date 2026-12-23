@@ -137,6 +137,8 @@ pub(crate) struct Sounds {
     pub asked: Vec<(String, Option<Vec3>)>,
     /// The ones from the last step that exist.
     pub played: Vec<(String, Option<Vec3>)>,
+    /// How loud loops are, from 0 to 1. Those that are missing have the level from the list.
+    pub loudness: BTreeMap<String, f32>,
 }
 
 #[derive(Default)]
@@ -183,6 +185,9 @@ impl Plugin for Player {
         }
         let sounds = ctx.sounds.as_mut();
         let sounds = sounds.expect("setup has switched it on");
+        if let Some(output) = &mut self.output {
+            output.set_loudness(&sounds.loudness, &self.bank);
+        }
         sounds.played.clear();
         for (name, place) in sounds.asked.drain(..) {
             let Some(sound) = self.bank.sounds.get_mut(&name) else {
@@ -222,13 +227,13 @@ impl Player {
             let same = |a: &Entry, b: &Entry| a.files == b.files && a.channel == b.channel;
             match new {
                 Some(new) if !new_files && before.is_some_and(|old| same(old, &new.entry)) => {
-                    playing.set_volume(new.entry.level, Tween::default());
+                    playing.set_level(&new.entry);
                     output.loops.insert(name, playing);
                 }
                 new => {
-                    playing.stop(Tween::default());
+                    playing.sound.stop(Tween::default());
                     if let Some(new) = new {
-                        output.start_loop(&name, new);
+                        output.start_loop(&name, new, playing.loudness);
                     }
                 }
             }
@@ -239,9 +244,24 @@ impl Player {
 struct Output {
     /// By name.
     channels: BTreeMap<String, Channel>,
-    loops: BTreeMap<String, StaticSoundHandle>,
+    loops: BTreeMap<String, Loop>,
+    /// Loudness for loops that start later.
+    loudness: BTreeMap<String, f32>,
     /// Stops all sound when dropped.
     manager: AudioManager,
+}
+
+struct Loop {
+    sound: StaticSoundHandle,
+    /// What the game has asked for, from 0 to 1.
+    loudness: f32,
+}
+
+impl Loop {
+    fn set_level(&mut self, entry: &Entry) {
+        let level = loop_level(entry, self.loudness);
+        self.sound.set_volume(level, Tween::default());
+    }
 }
 
 /// Sounds that share a slider in the settings.
@@ -256,6 +276,7 @@ impl Output {
         let mut output = Self {
             channels: BTreeMap::new(),
             loops: BTreeMap::new(),
+            loudness: BTreeMap::new(),
             manager: AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())?,
         };
         output.add_channels(channels, settings);
@@ -307,11 +328,30 @@ impl Output {
         }
     }
 
+    /// Changes the loops whose loudness is a new one. Steps this small can't be heard.
+    fn set_loudness(&mut self, loudness: &BTreeMap<String, f32>, bank: &Bank) {
+        for (name, &loudness) in loudness {
+            self.loudness.insert(name.clone(), loudness);
+            let playing = self.loops.get_mut(name);
+            let is_new = |playing: &Loop| {
+                (playing.loudness - loudness).abs() > 0.004
+                    || (loudness == 0.0 && playing.loudness > 0.0)
+            };
+            if let Some(playing) = playing.filter(|playing| is_new(playing))
+                && let Some(sound) = bank.sounds.get(name)
+            {
+                playing.loudness = loudness;
+                playing.set_level(&sound.entry);
+            }
+        }
+    }
+
     /// Plays a sound as heard from the camera. A loop that is already playing just goes on.
     fn play(&mut self, name: &str, sound: &mut Sound, place: Option<Vec3>, camera: &Camera) {
         if sound.entry.looped {
             if !self.loops.contains_key(name) {
-                self.start_loop(name, sound);
+                let loudness = self.loudness.get(name).copied().unwrap_or(1.0);
+                self.start_loop(name, sound, loudness);
             }
             return;
         }
@@ -327,15 +367,15 @@ impl Output {
         self.start(&entry.channel, clip.volume(level));
     }
 
-    fn start_loop(&mut self, name: &str, sound: &Sound) {
+    fn start_loop(&mut self, name: &str, sound: &Sound, loudness: f32) {
         let fade = Tween {
             duration: Duration::from_secs(FADE_IN),
             ..Default::default()
         };
         let clip = sound.clips[0].loop_region(..).fade_in_tween(fade);
-        let playing = self.start(&sound.entry.channel, clip.volume(sound.entry.level));
-        if let Some(playing) = playing {
-            self.loops.insert(name.to_owned(), playing);
+        let level = loop_level(&sound.entry, loudness);
+        if let Some(sound) = self.start(&sound.entry.channel, clip.volume(level)) {
+            self.loops.insert(name.to_owned(), Loop { sound, loudness });
         }
     }
 
@@ -363,6 +403,14 @@ fn slider_level(slider: f32) -> Decibels {
         return Decibels::SILENCE;
     }
     Decibels(20.0 * (slider * slider).log10())
+}
+
+/// The level from the list, turned down as a slider would do it.
+fn loop_level(entry: &Entry, loudness: f32) -> Decibels {
+    match loudness <= 0.0 {
+        true => Decibels::SILENCE,
+        false => Decibels(entry.level + slider_level(loudness).0),
+    }
 }
 
 /// -1 is fully left, 1 is fully right.
@@ -432,6 +480,21 @@ mod tests {
         assert_eq!(slider_level(0.0), Decibels::SILENCE);
         assert_eq!(slider_level(1.0), Decibels(0.0));
         assert!((slider_level(0.5).0 + 12.04).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_loop_is_turned_down_from_its_own_level() {
+        let entry = Entry {
+            files: Vec::new(),
+            channel: String::new(),
+            level: -8.0,
+            looped: true,
+            pitch: 0.0,
+            distance: 1.0,
+        };
+        assert_eq!(loop_level(&entry, 1.0), Decibels(-8.0));
+        assert!((loop_level(&entry, 0.5).0 + 20.0).abs() < 0.1);
+        assert_eq!(loop_level(&entry, 0.0), Decibels::SILENCE);
     }
 
     #[test]

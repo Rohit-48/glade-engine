@@ -2,7 +2,7 @@
 
 **Read [FEEDBACK.md](FEEDBACK.md) too: newer wishes from the user, 23 Dec 2026. It wins where the two disagree.**
 
-**Status, 23 Dec 2026: C0, stage 1, stage 2 and part A of FEEDBACK.md are finished. Next is part B, once the user has reviewed part A.**
+**Status, 23 Dec 2026: C0, stage 1, stage 2 and parts A and B of FEEDBACK.md are finished. Part B waits for the user's review. Next is part C.**
 This file wins over `COSY_PLAN.md`. Numbers are first guesses, live in RON files, and get tuned by playing.
 
 ## 1. Decided by the user
@@ -118,14 +118,41 @@ exists (stage 3), the player sleeps in a corner of the shop. Growing by real tim
   lift that brought the plant by itself. The limit for a ride is 45 s now.
 - Old saves load. Beds and what grows in them move onto the deck, and the plants of the shop appear on their places.
 
-## 6. Stage 3: house
+## 6. Part B: sky, weather and a first simple city
+
+**Clouds**
+- They move with the wind. Where one stands between the sun and a place, that place is in shade: the ground, the roof and the light in the shop.
+
+**Weather**
+- Sunny, cloudy, windy, rain, and fog that only comes in the morning. One kind lasts some minutes, and the next one comes gradually. A new game starts sunny,
+  and it never rains twice in a row.
+- Rain falls only where nothing is above it. It runs down the window panes, makes the ground and the deck wet, and is heard louder on the roof.
+- **Rain waters the beds on the roof**, never too much. Pots in the shop stay dry.
+- Wind moves plants and grass more. On dark days the lamps come on.
+- Weather is never bad for the player: nobody stays away, nothing breaks, no plant dies of it.
+
+**First simple city**
+- Around the shop, in the drawn style: small houses with green roofs near by, round towers with terraces full of plants behind them, one giant tree, and the
+  ocean at the horizon. Windows shine at night, and go out one after the other.
+- It is only a background. Stage 4 builds the street, and stage 7 the detailed city with boats and flying vehicles.
+
+**Settings**
+- "Clouds": with shadows, without shadows, none. "Weather": normal, gentle (half as strong), always sunny.
+
+**Result**
+- All of it is built. Nothing rains through a roof, and what got wet dries slowly afterwards.
+- Heavy rain costs the graphics card about 1.7 ms per picture. The shop still draws 60 pictures per second at full HD.
+- Houses, towers and trees far away cast no shadows yet, only clouds do. That comes with the street.
+- Old saves load. Their weather starts sunny.
+
+## 7. Stage 3: house
 
 - **Paper of the day** on the table: what was sold, to whom, for how much, what was spent. Old papers go into a folder. All days are kept: under 1 KB each.
 - **Computer:** a round screen in wood and brass, moss at the edge, leaves as keys. Pages: seeds (arrive next morning), decorations, papers.
 - **Placing:** on a grid of 25 cm, turning in steps of 15 degrees, undo, red where it would block the way. Decoration never gives numbers, only looks.
 - **Dog corner:** a basket, a bowl and a place for toys, which can be moved like furniture.
 
-## 7. Stages 5 and 6: farm and market
+## 8. Stages 5 and 6: farm and market
 
 | | Good for | Not good for |
 |---|---|---|
@@ -137,7 +164,7 @@ exists (stage 3), the player sleeps in a corner of the shop. Growing by real tim
 - **Tank:** collects rain and dew overnight. **Pipes:** laid from tile to tile, water flows only when there is a connection to the tank.
 - **Market:** 3 of the 6 kinds of seed each day, cheaper than on the computer and in your hands at once. Sometimes a rare one.
 
-## 8. Risks
+## 9. Risks
 
 | Risk | Answer |
 |---|---|

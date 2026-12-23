@@ -302,10 +302,10 @@ def rain_barrel():
     """Collects the rain. The can stands next to it, on a box at 0.32."""
     m = Model()
     wood, metal = m.mat("barrel", "#96653f"), m.mat(*METAL)
-    m.lathe([(0.27, 0), (0.33, 0.25), (0.345, 0.45), (0.33, 0.65), (0.28, 0.9), (0.25, 0.9), (0.25, 0.8)], wood, 26)
+    m.lathe([(0.27, 0), (0.33, 0.25), (0.345, 0.45), (0.33, 0.65), (0.28, 0.9), (0.25, 0.9), (0.25, 0.72)], wood, 26)
     for z, radius in ((0.12, 0.312), (0.7, 0.33)):
         m.lathe([(radius - 0.01, z), (radius + 0.012, z), (radius + 0.004, z + 0.05), (radius - 0.02, z + 0.05)], metal, 26, closed=False)
-    m.lathe([(0.255, 0.8), (0.01, 0.8)], m.mat("rain", "#6d9fc0"), 26)
+    m.lathe([(0.255, 0.76), (0.255, 0.8), (0.01, 0.8)], m.mat("rain", "#6d9fc0"), 26)
     m.tube([(0.3, 0, 0.3), (0.42, 0, 0.3), (0.45, 0, 0.25)], 0.022, metal)
     m.box((0.39, 0, 0.33), (0.03, 0.1, 0.03), m.mat(*ORANGE), 0.008)
     m.box((0.63, 0.02, 0), (0.44, 0.4, 0.32), m.mat(*PALE_WOOD), 0.015)

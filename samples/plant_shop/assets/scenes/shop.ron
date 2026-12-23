@@ -120,6 +120,36 @@
         "ground": (model: "ground.glb"),
         // It moves nowhere, but nobody can walk there, so it needs no solid shape.
         "meadow": (model: "meadow.glb", moves: true),
+        "sea": (from: "meadow", model: "sea.glb"),
+        // A first simple city. Its windows light up in the evening, and go dark one after another.
+        "house_a": (from: "meadow", model: "house_a.glb"),
+        "house_b": (from: "meadow", model: "house_b.glb"),
+        "tower_a": (from: "meadow", model: "tower_a.glb"),
+        "tower_b": (from: "meadow", model: "tower_b.glb"),
+        "giant_tree": (from: "meadow", model: "giant_tree.glb"),
+        "giant_crown": (from: "meadow", model: "giant_crown.glb"),
+        "house_a_lights": (
+            model: "house_a_lights.glb",
+            moves: true,
+            components: {
+                "glow": (strength: 1.5, vanishes: true),
+                "lit_at": (from: 18.7, to: 22.6, fade: 0.1, off: 0.0),
+            },
+        ),
+        "house_b_lights": (from: "house_a_lights", model: "house_b_lights.glb"),
+        "tower_a_lights": (from: "house_a_lights", model: "tower_a_lights.glb"),
+        "tower_b_lights": (from: "house_a_lights", model: "tower_b_lights.glb"),
+        "giant_tree_lights": (from: "house_a_lights", model: "giant_tree_lights.glb"),
+        "house_a_lights_late": (from: "house_a_lights", components: {"lit_at": (from: 19.2, to: 23.7)}),
+        "house_a_lights_night": (from: "house_a_lights", components: {"lit_at": (from: 18.3, to: 5.5)}),
+        "house_b_lights_late": (from: "house_b_lights", components: {"lit_at": (from: 19.2, to: 23.7)}),
+        "house_b_lights_night": (from: "house_b_lights", components: {"lit_at": (from: 18.3, to: 5.5)}),
+        "tower_a_lights_late": (from: "tower_a_lights", components: {"lit_at": (from: 19.2, to: 23.7)}),
+        "tower_a_lights_night": (from: "tower_a_lights", components: {"lit_at": (from: 18.3, to: 5.5)}),
+        "tower_b_lights_late": (from: "tower_b_lights", components: {"lit_at": (from: 19.2, to: 23.7)}),
+        "tower_b_lights_night": (from: "tower_b_lights", components: {"lit_at": (from: 18.3, to: 5.5)}),
+        "giant_tree_lights_late": (from: "giant_tree_lights", components: {"lit_at": (from: 19.2, to: 23.7)}),
+        "giant_tree_lights_night": (from: "giant_tree_lights", components: {"lit_at": (from: 18.3, to: 5.5)}),
         "door": (model: "door.glb"),
         // Slides this far when somebody is near.
         "door_panel": (model: "door_panel.glb", moves: true, components: {"slide": (by: (-0.56, 0.0, 0.0))}),
@@ -141,7 +171,8 @@
             model: "light_string.glb",
             components: {
                 "glow": (strength: 1.8),
-                "lit_at": (from: 17.6, to: 7.0, fade: 0.2, off: 0.35),
+                // `gloom` is how bright they are on a dark, rainy day.
+                "lit_at": (from: 17.6, to: 7.0, fade: 0.2, off: 0.35, gloom: 0.8),
             },
         ),
         "hanging_lamp": (

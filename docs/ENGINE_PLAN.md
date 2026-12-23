@@ -457,7 +457,7 @@ What C0 had to work around:
 | Something spawned has no components until the end of the step. For that one step the shop has to remember by itself which plant came out of the lift, or it would count as gone | stays: the rule keeps a step simple |
 | The lift's platform and the plant on it are moved by the shop's own code. There is no small tool for "go from here to there in 2 s" | 17, if a second game needs it |
 
-### Places of the plant shop: stages 1 and 2 and part A finished
+### Places of the plant shop: stages 1 and 2 and parts A and B finished
 The stages are in `samples/plant_shop/docs/LIFE_PLAN.md`. This section says what the engine got.
 
 - **`FirstPerson`** with the component `Eyes`: walking, looking, steps up and down, head movement, footsteps. Three settings: mouse speed, field of
@@ -491,7 +491,7 @@ What stage 2 had to work around:
 |---|---|
 | There is one large light. Sun and moon take turns while both are below the horizon, so they can't shine at the same time | stays: one shadow map is enough |
 | Small lamps cast no shadows, so their light goes through walls | when a sample shows it. The house may |
-| The clouds are only in the sky. They cast no shadows on the ground | when the player can walk outside, stage 4 |
+| The clouds are only in the sky. They cast no shadows on the ground | done in part B |
 | Fading the picture to black for the night is a dark board in the shop's own user interface | when a second game needs it |
 
 **Part A of FEEDBACK.md, a roof to walk on**, brought:
@@ -509,6 +509,21 @@ What part A had to work around:
 | `Paths` knows one level floor, so the shop has one for each floor and rides between them by itself | 17 |
 | Things on the roof and in the shop are told apart by their height. There are no named areas | with going between places, stage 3 |
 | Something spawned still has no components for one step. A plant that has just been cut on the roof is remembered by hand | stays |
+
+**Part B of FEEDBACK.md, sky and weather**, brought:
+
+- **`ShowWeather`**, a plugin: clouds with shadows, rain with rings and puddles, drops that run down panes, mist, and wind for plants and grass. A game sets
+  four numbers from 0 to 1, and two switches for slower computers. Nothing rains through a roof.
+- **`Glow` with `vanishes`**, **`set_loudness`** for sounds that loop, and a settings page that scrolls when the window is too small for it.
+- `--timings` failed as soon as a game had more than ten passes, because wgpu limits the number of timestamps. It now measures as many frames as fit.
+
+What part B had to work around:
+
+| Gap | Fixed in |
+|---|---|
+| What is open to the sky is only known within the reach of the sun's shadows. Beyond that, everything counts as outside | stage 4, with shadows that follow the camera |
+| Houses, towers and trees far away cast no shadows on the ground, only clouds do | stage 4 |
+| The game asks by height whether the player is inside, to make the rain quieter | with going between places, stage 3 |
 
 ### 12. Entities, components and prefabs - done by the shop
 Registering components came with 11. The shop's stage 2 built the rest: prefab patches, changes for single objects, `Ready`, parents
@@ -594,8 +609,9 @@ No engine code. The result is a written comparison and the user's decision.
 
 ## Order and stopping points
 
-- C1 and C0 of the cosy mode, stages 1 and 2 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person, day and night) and its part A (real plants, a roof to
-  walk on) are done. Next is part B (sky, weather, a first simple city), once the user has reviewed part A.
+- C1 and C0 of the cosy mode, stages 1 and 2 of `samples/plant_shop/docs/LIFE_PLAN.md` (first person, day and night) and its parts A (real plants, a roof to
+  walk on) and B (sky, weather, a first simple city) are done. Next is part C (looks and movement), once the user has reviewed part B. It starts with
+  pictures of the 5 weakest looking things and a proposal for each, and the user chooses.
 - The order is 11, 10b and the plant shop (all done), then 13, 14, 15, the Bevy checkpoint, then 16 to 20.
 - **After 11** the engine exists. **After 15** it has made a second, different game. **After 16** it can make a
   complete small game. That is the first sensible point to start one of your own.

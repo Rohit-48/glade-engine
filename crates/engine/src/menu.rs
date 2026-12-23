@@ -135,7 +135,10 @@ impl Page {
                     .corner_radius(18)
                     .inner_margin(32)
                     .show(ui, |ui| {
-                        ui.set_width(260.0);
+                        ui.set_width(match self {
+                            Self::Settings => 330.0,
+                            _ => 260.0,
+                        });
                         ui.spacing_mut().item_spacing.y = 12.0;
                         let widgets = &mut ui.visuals_mut().widgets;
                         for (widget, fill) in [
@@ -202,52 +205,57 @@ fn settings_page(
     style: &MenuStyle,
 ) -> Option<Click<'static>> {
     title(ui, "Settings", style);
-    egui::Grid::new("volumes").show(ui, |ui| {
-        ui.spacing_mut().slider_width = 160.0;
-        // The part up to the knob is filled, and a line makes the knob stand out on any board.
-        ui.visuals_mut().selection.bg_fill = color(style.selected);
-        let widgets = &mut ui.visuals_mut().widgets;
-        for widget in [
-            &mut widgets.inactive,
-            &mut widgets.hovered,
-            &mut widgets.active,
-        ] {
-            widget.fg_stroke = egui::Stroke::new(1.5, color(style.text));
-        }
-        for channel in settings.channels.clone() {
-            let name = RichText::new(&channel).size(16.0);
-            ui.label(name.color(color(style.text)));
-            let mut volume = settings.volume(&channel);
-            let slider = egui::Slider::new(&mut volume, 0.0..=1.0);
-            ui.add(slider.show_value(false).trailing_fill(true));
-            settings.set_volume(&channel, volume);
-            ui.end_row();
-        }
-        for number in settings.numbers.clone() {
-            let name = RichText::new(number.name).size(16.0);
-            ui.label(name.color(color(style.text)));
-            let mut value = settings.number(number.name);
-            let slider = egui::Slider::new(&mut value, number.least..=number.most);
-            let slider = slider.step_by(number.step.into()).show_value(false);
-            ui.add(slider.trailing_fill(true));
-            settings.set_number(number.name, value);
-            // Rounding hides what is left over from calculating with steps.
-            let shown = (value * 100.0).round() / 100.0;
-            let shown = RichText::new(format!("{shown}{}", number.unit)).size(14.0);
-            ui.label(shown.color(color(style.text)));
-            ui.end_row();
-        }
-        for choice in settings.choices.clone() {
-            let name = RichText::new(choice.name).size(16.0);
-            ui.label(name.color(color(style.text)));
-            let option = RichText::new(settings.choice(choice.name)).size(16.0);
-            let button = egui::Button::new(option.color(color(style.text)));
-            // As wide as the sliders. A click goes on to the next option.
-            if ui.add(button.min_size(vec2(160.0, 28.0))).clicked() {
-                settings.choose_next(choice);
+    // In a small window the list scrolls. The title and the button always fit.
+    let room = ui.ctx().content_rect().height() - 230.0;
+    let list = egui::ScrollArea::vertical().max_height(room.max(80.0));
+    list.show(ui, |ui| {
+        egui::Grid::new("volumes").show(ui, |ui| {
+            ui.spacing_mut().slider_width = 160.0;
+            // The part up to the knob is filled, and a line makes the knob stand out on any board.
+            ui.visuals_mut().selection.bg_fill = color(style.selected);
+            let widgets = &mut ui.visuals_mut().widgets;
+            for widget in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+            ] {
+                widget.fg_stroke = egui::Stroke::new(1.5, color(style.text));
             }
-            ui.end_row();
-        }
+            for channel in settings.channels.clone() {
+                let name = RichText::new(&channel).size(16.0);
+                ui.label(name.color(color(style.text)));
+                let mut volume = settings.volume(&channel);
+                let slider = egui::Slider::new(&mut volume, 0.0..=1.0);
+                ui.add(slider.show_value(false).trailing_fill(true));
+                settings.set_volume(&channel, volume);
+                ui.end_row();
+            }
+            for number in settings.numbers.clone() {
+                let name = RichText::new(number.name).size(16.0);
+                ui.label(name.color(color(style.text)));
+                let mut value = settings.number(number.name);
+                let slider = egui::Slider::new(&mut value, number.least..=number.most);
+                let slider = slider.step_by(number.step.into()).show_value(false);
+                ui.add(slider.trailing_fill(true));
+                settings.set_number(number.name, value);
+                // Rounding hides what is left over from calculating with steps.
+                let shown = (value * 100.0).round() / 100.0;
+                let shown = RichText::new(format!("{shown}{}", number.unit)).size(14.0);
+                ui.label(shown.color(color(style.text)));
+                ui.end_row();
+            }
+            for choice in settings.choices.clone() {
+                let name = RichText::new(choice.name).size(16.0);
+                ui.label(name.color(color(style.text)));
+                let option = RichText::new(settings.choice(choice.name)).size(16.0);
+                let button = egui::Button::new(option.color(color(style.text)));
+                // As wide as the sliders. A click goes on to the next option.
+                if ui.add(button.min_size(vec2(160.0, 28.0))).clicked() {
+                    settings.choose_next(choice);
+                }
+                ui.end_row();
+            }
+        });
     });
     buttons(ui, &[("Back", Click::Back)], style)
 }

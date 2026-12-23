@@ -77,11 +77,17 @@ impl Blend for Filling {
 #[serde(default, deny_unknown_fields)]
 pub struct Glow {
     pub strength: f32,
+    /// Lets through what is behind it while it hardly glows, such as light in a window. Anything else is dark
+    /// then.
+    pub vanishes: bool,
 }
 
 impl Default for Glow {
     fn default() -> Self {
-        Self { strength: 1.0 }
+        Self {
+            strength: 1.0,
+            vanishes: false,
+        }
     }
 }
 
@@ -89,6 +95,7 @@ impl Blend for Glow {
     fn blend(&self, next: &Self, t: f32) -> Self {
         Self {
             strength: self.strength + (next.strength - self.strength) * t,
+            vanishes: next.vanishes,
         }
     }
 }

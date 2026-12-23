@@ -32,6 +32,29 @@ struct Frame {
     gust_size: f32,
     lamp_count: u32,
     sun_open: f32,
+    // Share of the sunlight that a cloud holds back.
+    cloud_shade: f32,
+    // How far the clouds have come.
+    cloud_drift: vec2f,
+    cloud_cover: f32,
+    cloud_size: f32,
+    // The sky at the horizon, which wet things mirror.
+    sky_color: vec3f,
+    // How high the clouds are, in world units.
+    cloud_altitude: f32,
+    // Mist per unit, and how far from the camera it begins.
+    mist: f32,
+    mist_start: f32,
+    rain: f32,
+    wet: f32,
+    wet_darker: f32,
+    puddles: f32,
+    // How far strong wind has carried the gusts, on top of `wind_speed`.
+    wind_travel: f32,
+    // How visible drops on window panes are.
+    on_glass: f32,
+    // World space to the map of what lies under a roof, like `shadow_proj` but seen from straight above.
+    cover_proj: mat4x4f,
     ramp: array<vec4f, RAMP_SIZE>,
     lamps: array<Lamp, MAX_LAMPS>,
 }
@@ -124,8 +147,59 @@ fn soft_noise(p: vec2f) -> f32 {
 
 // Gusts are a noise pattern that scrolls over the meadow. Each blade also trembles by itself.
 fn wind(position: vec2f, random: f32) -> f32 {
-    let scrolled = position - frame.wind_direction * frame.wind_speed * frame.time;
+    let scrolled = position - frame.wind_direction * frame.wind_speed * frame.time
+        - frame.wind_direction * frame.wind_travel;
     let gust = soft_noise(scrolled / frame.gust_size * 3.0);
     let tremble = sin(frame.time * (2.0 + random * 2.0) + random * 40.0) * 0.12;
     return frame.wind_strength * (0.25 + gust + tremble);
+}
+
+// A number from 0 to 1 that looks random, always the same for the same cell.
+fn cell_random(cell: vec2f) -> f32 {
+    // Without the addition, cell 0 would sit right on a jump of `fract`, and rounding would decide.
+    let p = fract(cell * vec2f(0.1031, 0.1030) + 0.37);
+    let q = p + dot(p, p.yx + 33.33);
+    return fract((q.x + q.y) * q.x);
+}
+
+// Random values in the corners of a grid, blended in between.
+fn bumps(p: vec2f) -> f32 {
+    let cell = floor(p);
+    let t = fract(p);
+    let s = t * t * (3.0 - 2.0 * t);
+    let below = mix(cell_random(cell), cell_random(cell + vec2f(1.0, 0.0)), s.x);
+    let above = mix(cell_random(cell + vec2f(0.0, 1.0)), cell_random(cell + 1.0), s.x);
+    return mix(below, above, s.y);
+}
+
+// Clouds are a pattern on a flat ceiling far up. This is where somebody at `world` sees it in a direction.
+// The small addition keeps it from shrinking to nothing at the horizon.
+fn cloud_place(world: vec3f, direction: vec3f) -> vec2f {
+    let seen = direction.xz / (direction.y + 0.12) + world.xz / frame.cloud_altitude;
+    return seen / frame.cloud_size - frame.cloud_drift;
+}
+
+// Clouds are where the bumps are higher than this.
+fn cloud_edge() -> f32 {
+    return 0.78 - 0.5 * frame.cloud_cover;
+}
+
+// Which share of a point's own colour gets through the fog. It is thickest at the ground and thins out
+// exponentially with height. This is the exact amount along the straight line from the camera to the point.
+fn clear_view(world: vec3f) -> f32 {
+    let ray = world - frame.camera;
+    let climb = frame.fog_falloff * ray.y;
+    // (1 - exp(-x)) / x, which approaches 1 for level rays, where dividing would fail.
+    let average = select((1.0 - exp(-climb)) / climb, 1.0, abs(climb) < 0.001);
+    let at_camera = frame.fog_density * exp(-frame.fog_falloff * frame.camera.y);
+    return exp(-at_camera * average * length(ray)) * clear_mist(world);
+}
+
+// The same for mist. It is evenly thick, but leaves the air near the camera clear.
+fn clear_mist(world: vec3f) -> f32 {
+    return exp(-frame.mist * max(distance(world, frame.camera) - frame.mist_start, 0.0));
+}
+
+fn apply_fog(color: vec3f, world: vec3f) -> vec3f {
+    return mix(frame.fog_color, color, clear_view(world));
 }

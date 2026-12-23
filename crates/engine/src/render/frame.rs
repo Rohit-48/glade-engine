@@ -2,12 +2,13 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{
-    Mat4, Vec3,
+    Mat4, Vec2, Vec3,
     camera::rh::{proj::directx, view},
 };
 
 use crate::{
-    plugins::nearest_lamps,
+    color::Color,
+    plugins::{Shown, SkyStyle, nearest_lamps},
     render::{Gpu, View},
     scene::{Area, Lighting},
     style::{Fog, Light, Wind, bake_ramp},
@@ -48,7 +49,21 @@ struct FrameUniform {
     gust_size: f32,
     lamp_count: u32,
     sun_open: f32,
-    padding: f32,
+    cloud_shade: f32,
+    cloud_drift: Vec2,
+    cloud_cover: f32,
+    cloud_size: f32,
+    sky_color: [f32; 3],
+    cloud_altitude: f32,
+    mist: f32,
+    mist_start: f32,
+    rain: f32,
+    wet: f32,
+    wet_darker: f32,
+    puddles: f32,
+    wind_travel: f32,
+    on_glass: f32,
+    cover_proj: [[f32; 4]; 4],
     ramp: [[f32; 4]; RAMP_SIZE],
     lamps: [LampUniform; MAX_LAMPS],
 }
@@ -78,6 +93,13 @@ impl FrameUniform {
         let pool = PoolCone::new(&lighting.pool.unwrap_or_default(), sun);
         let pool_on = f32::from(u8::from(lighting.pool.is_some()));
         let (wind_x, wind_z) = wind.direction.to_radians().sin_cos();
+        let weather = Shown::new(view);
+        let sunlight = weather.sunlight();
+        let clear = SkyStyle::default();
+        let sky = style.find::<SkyStyle>();
+        let cloud_shade = sky.map_or(0.0, |sky| weather.cloud_shade(sky));
+        let sky = sky.unwrap_or(&clear);
+        let drift = sky.cloud_speed * view.time + weather.passed.drift;
         let mut lamps = [LampUniform::default(); MAX_LAMPS];
         let shining = nearest_lamps(view.world, view.alpha, view.camera.position, MAX_LAMPS);
         for (slot, (position, lamp)) in lamps.iter_mut().zip(&shining) {
@@ -96,29 +118,46 @@ impl FrameUniform {
             sun_direction: sun,
             // smoothstep needs a width above zero.
             sun_softness: light.sun.softness.max(0.001),
-            fog_color: fog.color.0,
+            fog_color: weather.dull(fog.color).0,
             fog_density: fog.density,
-            fill: light.fill,
-            sun_strength: light.sun.strength,
+            fill: light.fill + weather.fill(),
+            sun_strength: light.sun.strength * sunlight,
             shadow_blur: light.sun.shadow_blur / shadow_width,
             // A wider blur looks further sideways, so it needs to start further off the surface.
             shadow_offset: light.sun.shadow_blur + 2.0 * shadow_width / SHADOW_MAP_SIZE as f32,
             pool_position: pool.position,
             pool_edge: light.pool.edge.max(0.001),
             pool_right: pool.right,
-            pool_strength: light.pool.strength * pool_on,
+            pool_strength: light.pool.strength * pool_on * sunlight,
             pool_up: pool.up,
             pool_glow: light.pool.glow * pool_on,
             pool_forward: pool.forward,
             time: view.time,
             wind_direction: [wind_x, wind_z],
-            wind_strength: wind.strength,
+            wind_strength: wind.strength * weather.wind(),
             wind_speed: wind.speed,
             gust_size: wind.gust_size.max(0.1),
             lamp_count: shining.len() as u32,
-            sun_open: light.sun.open,
-            padding: 0.0,
-            ramp: bake_ramp::<RAMP_SIZE>(&light.ramp).map(|[r, g, b]| [r, g, b, 1.0]),
+            sun_open: light.sun.open * sunlight,
+            cloud_shade,
+            cloud_drift: Vec2::new(wind_x, wind_z) * drift,
+            cloud_cover: weather.cloud_cover(sky),
+            cloud_size: sky.cloud_size.max(0.01),
+            sky_color: weather.dull(sky.horizon).0,
+            cloud_altitude: sky.cloud_altitude.max(0.1),
+            mist: weather.mist(),
+            mist_start: weather.style.mist_start,
+            rain: weather.now.rain,
+            wet: weather.passed.wet,
+            wet_darker: weather.style.wet_darker,
+            puddles: weather.style.puddles,
+            wind_travel: weather.passed.gusts,
+            on_glass: weather.style.on_glass,
+            cover_proj: from_above(shadow).to_cols_array_2d(),
+            ramp: bake_ramp::<RAMP_SIZE>(&light.ramp).map(|color| {
+                let [r, g, b] = weather.dull(Color(color)).0;
+                [r, g, b, 1.0]
+            }),
             lamps,
         }
     }
@@ -131,6 +170,13 @@ impl FrameUniform {
 fn shadow_proj(area: &Area, sun: Vec3) -> Mat4 {
     let r = area.radius;
     let view = view::look_to_mat4(area.center + sun * r, -sun, Vec3::Y);
+    directx::orthographic(-r, r, -r, r, 0.0, 2.0 * r) * view
+}
+
+/// The same from straight above, for what the rain can't reach.
+fn from_above(area: &Area) -> Mat4 {
+    let r = area.radius;
+    let view = view::look_to_mat4(area.center + Vec3::Y * r, Vec3::NEG_Y, Vec3::Z);
     directx::orthographic(-r, r, -r, r, 0.0, 2.0 * r) * view
 }
 
@@ -165,6 +211,9 @@ pub struct Frame {
     joints: wgpu::Buffer,
     pub layout: wgpu::BindGroupLayout,
     pub group: wgpu::BindGroup,
+    /// The same values, but with the view from straight above in place of the sun's.
+    above_buffer: wgpu::Buffer,
+    pub above: wgpu::BindGroup,
 }
 
 impl Frame {
@@ -192,28 +241,38 @@ impl Frame {
                 entry(1, wgpu::ShaderStages::VERTEX, storage),
             ],
         });
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("frame"),
-            size: size_of::<FrameUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let [buffer, above_buffer] = ["frame", "from above"].map(|label| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size_of::<FrameUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
         });
         let joints = joint_buffer(device, 64);
         Self {
             group: create_group(device, &layout, &buffer, &joints),
+            above: create_group(device, &layout, &above_buffer, &joints),
             buffer,
+            above_buffer,
             joints,
             layout,
         }
     }
 
     pub fn update(&mut self, gpu: &Gpu, view: &View, lighting: &Lighting, joints: &[Mat4]) {
-        let uniform = FrameUniform::new(view, lighting);
+        let mut uniform = FrameUniform::new(view, lighting);
         gpu.queue
             .write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
+        if uniform.wet > 0.0 || uniform.rain > 0.0 {
+            uniform.shadow_proj = uniform.cover_proj;
+            gpu.queue
+                .write_buffer(&self.above_buffer, 0, bytemuck::bytes_of(&uniform));
+        }
         if size_of_val(joints) as u64 > self.joints.size() {
             self.joints = joint_buffer(&gpu.device, joints.len() * 2);
-            self.group = create_group(&gpu.device, &self.layout, &self.buffer, &self.joints);
+            let group = |buffer| create_group(&gpu.device, &self.layout, buffer, &self.joints);
+            (self.group, self.above) = (group(&self.buffer), group(&self.above_buffer));
         }
         gpu.queue
             .write_buffer(&self.joints, 0, bytemuck::cast_slice(joints));
@@ -273,6 +332,15 @@ mod tests {
         // Nearer to the sun means a smaller depth.
         let depth = |p| proj.project_point3(p).z;
         assert!(depth(AREA.center + sun()) < depth(AREA.center));
+    }
+
+    #[test]
+    fn a_roof_is_nearer_to_the_rain_than_what_is_under_it() {
+        let proj = from_above(&AREA);
+        let (roof, floor) = (AREA.center + Vec3::Y * 2.0, AREA.center);
+        let (roof, floor) = (proj.project_point3(roof), proj.project_point3(floor));
+        assert!((roof.truncate() - floor.truncate()).length() < 1e-5);
+        assert!(roof.z < floor.z && (0.0..1.0).contains(&roof.z));
     }
 
     #[test]

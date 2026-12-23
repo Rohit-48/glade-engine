@@ -4,6 +4,8 @@
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var leaf_mask: texture_2d<f32>;
 @group(1) @binding(3) var leaf_sampler: sampler;
+// Depth seen from straight above: what is further down than this lies under a roof.
+@group(1) @binding(4) var cover_map: texture_depth_2d;
 
 // Light is reduced to one number, how lit is this point, and the ramp turns that number into a
 // colour. Shadows feed into the number, so they come out in the ramp's cool end, never black.
@@ -34,8 +36,35 @@ fn sample_ramp(amount: f32) -> vec3f {
     return mix(frame.ramp[low].rgb, frame.ramp[high].rgb, fract(at));
 }
 
-// 1 in the sun, 0 in shadow. Averages 16 comparisons in a disc for a soft edge.
+// 1 in the sun, 0 in shadow.
 fn sun_visibility(world: vec3f, normal: vec3f, facing: f32) -> f32 {
+    return things_in_the_sun(world, normal, facing) * clouds_in_the_sun(world);
+}
+
+// The shadow of a cloud: is there one where somebody at this point sees the sun?
+fn clouds_in_the_sun(world: vec3f) -> f32 {
+    if frame.cloud_shade <= 0.0 || frame.sun_direction.y <= 0.0 {
+        return 1.0;
+    }
+    let at = cloud_place(world, frame.sun_direction);
+    // The large bumps of the clouds in sky.wgsl. The smallest ones would only be noise on the ground.
+    let thick = 0.55 * bumps(at) + 0.28 * bumps(at * 2.1 + 7.0) + 0.085;
+    let edge = cloud_edge();
+    return 1.0 - frame.cloud_shade * smoothstep(edge - 0.03, edge + 0.07, thick);
+}
+
+// 1 under the open sky, 0 under a roof. Works for vertices too.
+fn open_to_rain(world: vec3f) -> f32 {
+    let clip = frame.cover_proj * vec4f(world + vec3f(0.0, 0.04, 0.0), 1.0);
+    let uv = clip.xy * vec2f(0.5, -0.5) + 0.5;
+    if any(uv < vec2f(0.0)) || any(uv > vec2f(1.0)) {
+        return 1.0;
+    }
+    return textureSampleCompareLevel(cover_map, shadow_sampler, uv, clip.z);
+}
+
+// Averages 16 comparisons in a disc for a soft edge.
+fn things_in_the_sun(world: vec3f, normal: vec3f, facing: f32) -> f32 {
     // Moving off the surface stops it from shadowing itself. Grazing light needs the most.
     let start = world + normal * frame.shadow_offset * (1.0 - 0.7 * clamp(facing, 0.0, 1.0));
     let clip = frame.shadow_proj * vec4f(start, 1.0);
@@ -88,16 +117,4 @@ fn lamp_light(world: vec3f, normal: vec3f) -> vec3f {
         sum += lamp.color * near * near * facing;
     }
     return sum;
-}
-
-// Fog that is thickest at the ground and thins out exponentially with height. This is the exact
-// amount of fog along the straight line from the camera to the point.
-fn apply_fog(color: vec3f, world: vec3f) -> vec3f {
-    let ray = world - frame.camera;
-    let climb = frame.fog_falloff * ray.y;
-    // (1 - exp(-x)) / x, which approaches 1 for level rays, where dividing would fail.
-    let average = select((1.0 - exp(-climb)) / climb, 1.0, abs(climb) < 0.001);
-    let at_camera = frame.fog_density * exp(-frame.fog_falloff * frame.camera.y);
-    let clear = exp(-at_camera * average * length(ray));
-    return mix(frame.fog_color, color, clear);
 }

@@ -3,6 +3,7 @@
 
 mod days;
 mod farm;
+mod weather;
 
 use std::{
     collections::BTreeSet,
@@ -23,6 +24,7 @@ use crate::{
     panels::{Open, Pick},
     people::Person,
     pots::{Held, Kind, Pot, Spot, free_spots},
+    weather::Taste,
 };
 
 /// How far the view turns per unit of mouse movement.
@@ -1342,9 +1344,11 @@ fn a_saved_shop_comes_back_as_it_was() {
     let mut again = Player::new();
     again.0.load_game(game.clone()).unwrap();
     again.wait(0.1);
-    // Only the clock has gone on.
+    // Only the clock and the weather have gone on.
     assert!((again.shop().books.hour - books.hour - 0.005).abs() < 0.001);
     books.hour = again.shop().books.hour;
+    assert_eq!(again.shop().books.sky.kind, books.sky.kind);
+    books.sky.clone_from(&again.shop().books.sky);
     assert_eq!(again.shop().books, books);
     assert_eq!((all_pots(&again), spots(&again), things(&again)), before);
     assert!(!is_free(&again), "the new stand is not solid");

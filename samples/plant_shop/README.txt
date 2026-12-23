@@ -16,6 +16,8 @@ Morning    the clock waits. Water your plants, and turn the sign by the door whe
 Evening    the time is yours. The register on the counter orders seeds and things for the shop.
 Night      the bunk in the corner takes you to the next morning. In cosy, plants grow overnight if
            they have water. Nobody has to go to bed: at midnight the clock stands still.
+Weather    sunny, cloudy, windy, rainy, and foggy on some mornings. Rain waters the beds on the roof for
+           you, but not the pots in the shop. No weather does any harm.
 In Settings you can make a cosy day longer (18 minutes) or shorter (8 instead of 12).
 
 Somebody wants a plant that isn't ready? There is always a way to help:
@@ -38,7 +40,8 @@ T             skip the tutorial
 Esc           menu, which also stops the game and frees the mouse
 F1            values you can change, and GPU times
 
-Mouse speed, field of view and head movement are in Settings.
+Mouse speed, field of view and head movement are in Settings. So are clouds (with shadows, without
+shadows, none) and weather (normal, gentle, always sunny).
 
 You can leave at any time. As soon as another window is in front, the shop is saved and stands still,
 without sound and nearly without using the computer. The first click when you come back only wakes it.

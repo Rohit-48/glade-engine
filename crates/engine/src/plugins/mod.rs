@@ -13,6 +13,7 @@ mod outlines;
 mod panels;
 mod physics;
 mod post;
+mod weather;
 
 use crate::game::{Plugin, Plugins};
 
@@ -30,6 +31,8 @@ pub use outlines::{Highlight, OutlineStyle, Outlines};
 pub use panels::{Choice, PanelStyle, Panels};
 pub use physics::{Physics, Solids, Walked, Walker};
 pub use post::{Bloom, BloomStyle, DepthOfField, Focus};
+pub(crate) use weather::{Passed, Shown};
+pub use weather::{ShowWeather, Weather, WeatherStyle};
 
 /// What most games want: physics, sounds, bloom and depth of field.
 pub struct DefaultPlugins;
@@ -50,6 +53,7 @@ pub(crate) fn owner(name: &str) -> Option<&'static str> {
         "lamp" => Some("Lamps"),
         "lift" | "passenger" => Some("Lifts"),
         "sky" | "lit_at" => Some("Daytime"),
+        "weather" => Some("ShowWeather"),
         "outlines" | "highlight" => Some("Outlines"),
         "panels" => Some("Panels"),
         "focus" => Some("DepthOfField"),

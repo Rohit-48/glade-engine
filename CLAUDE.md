@@ -113,6 +113,11 @@ the user replaces placeholders with finished models.
   between is blended (`Section::blend`). In F1, "Clock" chooses which look the sliders change. Without `set_hour` nothing changes.
 - The plugin `Daytime` draws the sky (style section `sky`) and brings `LitAt`: from when to when a `Lamp` or `Glow` is on. The disc in the sky is
   wherever `light.sun` is, so the moon is the same light with other colours. They change places while both are below the horizon.
+- The plugin `ShowWeather` shows `ctx.weather`: clouds, rain, wind and mist, each from 0 to 1. The game decides what the weather is, the engine keeps
+  `ctx.passed` (how wet everything is, how far the clouds went). Its looks are in the style section `weather`. Rain, wetness and drops on panes only
+  appear under the open sky: a second depth picture from straight above, the pass `cover`, knows where that is.
+- The clouds in the sky and their shadows are the same function (`cloud_edge` in `common.wgsl`), so they always match. Ink lines fade in fog and mist.
+- `Glow` with `vanishes: true` can't be seen while it is off, such as light in a window. `ctx.set_loudness(name, 0..1)` turns a sound that loops up and down.
 - `sun.open` in the style lights what lies beyond the light pool. Without it, everything out there is in the shade.
 - Ask for the next frame in `about_to_wait`, never while drawing: Windows can lose that request, and the picture freezes.
 - Files that a game writes go to `%APPDATA%\<title>`: `settings.ron`, saved games and the log. Live tests set their own `APPDATA`, so they
@@ -152,6 +157,9 @@ the user replaces placeholders with finished models.
   view from up there.
 - **Every plant is a `Pot`.** `is_farmed` ones came with the shop or from the roof and cost 60 %. A `Plot` is a pot that is a part of a bed. `Spot::kind` says
   what a place is for: plants grow on a `Bench`, and rest everywhere else once they are ready (`pots::settle`).
+- `weather.rs` holds the weather (`Books.sky`, saved), `assets/data/weather.ron` how often each kind comes. `cargo test -p plant_shop
+  pictures_of_every_weather -- --ignored` writes `target/weather_*.png`. `--timings --rain` measures it in the rain.
+- `blender/city.py` builds the houses, towers, giant tree, sea and meadow, and `blender/layout.py` puts them down.
 - Everything above 2.6 m is on the roof (`cabin::is_up`). The keeper can only be there while the lift is, so it always waits for them.
 - `every_place_can_be_reached` takes each plant from its shelf and puts it back. Run it after moving a shelf or a plant.
 - Real saved games of older versions are in `src/play/old_saves`. Add one before changing what is saved.

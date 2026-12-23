@@ -175,7 +175,13 @@ fn fs_surface(in: VertexOut) -> FillingOut {
 @fragment
 fn fs_glow(in: VertexOut) -> @location(0) vec4f {
     let texel = textureSample(material_texture, material_sampler, in.uv);
-    return vec4f(texel.rgb * material_color.rgb * in.glow * texel.a, texel.a);
+    // Below 0 it is one that lets through what is behind it when it goes out. Light comes through mist better
+    // than colours do.
+    let glow = abs(in.glow);
+    let there = select(1.0, saturate(glow * 4.0), in.glow < 0.0);
+    let cover = texel.a * there * sqrt(clear_mist(in.world));
+    let light = texel.rgb * material_color.rgb * glow * texel.a;
+    return vec4f(light * sqrt(clear_mist(in.world)), cover);
 }
 
 // A thin pane bends light twice, by the same amount in opposite directions, so nothing behind it
@@ -195,5 +201,58 @@ fn fs_window(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) 
     let streaks = smoothstep(1.0 - soft, 1.0 + soft, wave) * glass.streaks;
     let glancing = pow(1.0 - saturate(dot(normal, view)), 3.0) * glass.window_edges;
     let cover = saturate(streaks + glancing);
-    return vec4f(glass.sky * material_color.rgb * cover, cover);
+    let pane = vec4f(glass.sky * material_color.rgb * cover, cover);
+    if frame.wet <= 0.0 {
+        return pane;
+    }
+    // Each drop has a bright side and a dark one, like a small lens.
+    let drops = drops_on(in.world, normalize(in.normal)) * open_to_rain(in.world) * frame.on_glass;
+    let water = vec4f(glass.sky * (drops.x + 0.25 * drops.y), saturate(drops.x + drops.y));
+    return water + pane * (1.0 - water.a);
+}
+
+// Drops on a pane: how bright and how dark they make it. Some hang still, others run down.
+fn drops_on(world: vec3f, normal: vec3f) -> vec2f {
+    // Across the pane, and along the way that water takes. A bent pane has no flat map, but height and the
+    // distance to the front together always grow on the way down.
+    let level = normalize(vec3f(normal.x, 0.0, normal.z) + vec3f(0.0, 0.0, 0.0001));
+    let across = dot(world, vec3f(level.z, 0.0, -level.x));
+    let down = abs(dot(world, level)) - world.y;
+    let size = max(fwidth(across), fwidth(down));
+
+    // Small ones. Each has its place in a cell and stays for a while.
+    let grid = vec2f(across, down) * 17.0;
+    let cell = floor(grid);
+    let luck = cell_random(cell);
+    let life = fract(frame.time * 0.07 + luck * 9.0);
+    let place = 0.3 + 0.4 * vec2f(cell_random(cell + 13.0), cell_random(cell + 29.0));
+    let from_drop = (fract(grid) - place) / (0.1 + 0.16 * cell_random(cell + 47.0));
+    let is_there = step(luck, 0.55 * frame.wet) * smoothstep(0.0, 0.1, life) * (1.0 - smoothstep(0.8, 1.0, life));
+    var drops = one_drop(from_drop, size * 17.0 * 5.0) * is_there;
+
+    // Those that run. Each column has one after the other, and each has its own speed.
+    let column = across * 6.5;
+    let lane = floor(column);
+    let chance = cell_random(vec2f(lane, 5.0));
+    // They slow down and speed up on their way.
+    let moving = frame.time * (0.12 + 0.2 * chance) + 0.05 * sin(frame.time * (0.8 + chance) + lane);
+    let way = down * 0.45 - moving + chance * 7.0;
+    let number = floor(way);
+    let at = fract(way);
+    let runs = step(cell_random(vec2f(lane, number)), 0.7 * frame.rain);
+    let bend = 0.12 * sin(down * 7.0 + lane * 2.0) + 0.3 * (cell_random(vec2f(lane, number + 40.0)) - 0.5);
+    let sideways = fract(column) - 0.5 - bend;
+    // The drop is at 0.85 of its part of the way, and its trail is above.
+    let head = vec2f(sideways / 0.085, (at - 0.85) / 0.45 / 0.02);
+    drops += one_drop(head, size * 6.5 * 11.0) * runs;
+    let trail = smoothstep(0.15, 0.85, at) * step(at, 0.85) * (1.0 - smoothstep(0.02, 0.035 + size * 6.5, abs(sideways)));
+    return drops + vec2f(0.3 * trail, 0.0) * runs;
+}
+
+// `at` is seen from the middle of the drop, whose radius is 1.
+fn one_drop(at: vec2f, pixel: f32) -> vec2f {
+    let inside = 1.0 - smoothstep(1.0 - min(pixel, 0.9), 1.0 + pixel, length(at));
+    // Light falls through it from above and collects at the lower edge.
+    let bright = smoothstep(-0.3, 0.7, at.y);
+    return vec2f(bright, 1.0 - bright) * inside / (1.0 + pixel);
 }

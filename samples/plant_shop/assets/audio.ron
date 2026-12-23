@@ -10,6 +10,9 @@
     channels: ["Music", "Effects"],
     sounds: {
         "music": (files: ["music.wav"], channel: "Music", level: -18.0, looped: true),
+        // How loud they are goes with the weather. This is the most, on the roof.
+        "rain": (files: ["rain.wav"], channel: "Effects", level: -10.0, looped: true),
+        "wind": (files: ["wind.wav"], channel: "Effects", level: -14.0, looped: true),
         "step": (files: ["step_1.wav", "step_2.wav", "step_3.wav"], channel: "Effects", level: -18.0, pitch: 0.08, distance: 2.5),
         "door": (files: ["door.wav"], channel: "Effects", level: -13.0, pitch: 0.04, distance: 2.5),
         "water": (files: ["water.wav"], channel: "Effects", level: -9.0, pitch: 0.06, distance: 2.5),

@@ -1,0 +1,23 @@
+// Which weather there is, how it looks and how often it comes. Changes show up while the game runs.
+//
+// often:   one with twice the number comes twice as often.
+// seconds: how long it stays, from and to, in real seconds.
+// hours:   it only comes at these hours of the day, and leaves when they are over.
+// clouds, rain, wind, mist: how much of it there is, from 0 to 1.
+(
+    // A new game starts with the first weather in the list, for this many seconds.
+    first: 240.0,
+    // Seconds that the largest change takes, such as from a clear sky to a closed one.
+    changes_in: 30.0,
+    // How much of a full bed heavy rain fills each second. It never gets too much.
+    waters: 0.02,
+    // How loud rain and wind are inside the shop, compared with the roof.
+    inside: 0.4,
+    kinds: [
+        (name: "Sunny", often: 4.0, seconds: (120.0, 240.0)),
+        (name: "Cloudy", often: 2.5, seconds: (90.0, 180.0), clouds: 0.8, wind: 0.1),
+        (name: "Windy", often: 2.0, seconds: (90.0, 160.0), clouds: 0.25, wind: 1.0),
+        (name: "Rain", often: 2.0, seconds: (90.0, 170.0), clouds: 1.0, rain: 1.0, wind: 0.25),
+        (name: "Fog", often: 5.0, seconds: (60.0, 110.0), hours: (0.0, 9.2), clouds: 0.45, mist: 1.0),
+    ],
+)

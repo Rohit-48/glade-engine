@@ -23,9 +23,22 @@ game runs. The scripts in `blender/` never overwrite an existing file.
 | `door` | 1.54 x 2.25 x 0.57 | Frame, and the dark airlock behind it. The mesh `col_door` is never drawn, it keeps the keeper out |
 | `door_panel` | 0.6 x 2.03 x 0.1 | One half of the door, used twice, so it looks the same from left to right. Slides 0.56 to the side |
 | `ground` | 30 x 0.3 x 24 | Slabs and landing pad |
-| `meadow` | 940 x 75 x 940 | Grass, hills and trees around the ground, only to be looked at. Origin in the middle, on the ground |
+| `meadow` | 945 x 88 x 945 | Grass, hills, shore and trees around the ground, only to be looked at. Origin in the middle, on the ground |
 | `planter` | 2.6 x 0.45 x 0.9 | Outside |
 | `shrub` | 1.1 x 0.8 x 1.1 | Outside, 30 copies: keep it light |
+
+## City around the shop
+
+Only to be looked at, from 20 m and more. A model with `_lights` in its name holds the windows that shine at night, a little in front of the wall, with
+a material whose name starts with `glow`. It has the same origin as its building. By day it can't be seen.
+
+| File | Size | Notes |
+|---|---|---|
+| `house_a`, `house_b` | 7.0 x 4.6 x 6.2, 7.6 x 7.4 x 5.2 | Small houses with green roofs. Origin on the ground |
+| `tower_a`, `tower_b` | 25 x 78 x 25, 25 x 53 x 25 | Round towers with plants on every floor. They go 6 m into the ground, because the hills are uneven |
+| `giant_tree` | 118 x 146 x 81 | Trunk and branches with walkways |
+| `giant_crown` | 160 x 94 x 129 | Its leaves, apart from the trunk so that the story can change them later |
+| `sea` | 1407 x 0.6 x 1035 | Water with lines of foam |
 
 ## Lift and roof
 
@@ -179,4 +192,6 @@ channel and variation, and can name more files for one sound: they take turns.
 | `welcome` | 1.2 s | A customer is first in the queue |
 | `refuse` | 0.5 s | A price is too high, or somebody gives up |
 | `evening` | 2.2 s | The day is over |
+| `rain` | 12 s, loops without a gap | While it rains. Quieter inside the shop |
+| `wind` | 25 s, loops without a gap | Louder the more wind there is. Quieter inside the shop |
 | `win` | 2.6 s | 5 stars |

@@ -23,6 +23,7 @@ use wgpu::util::DeviceExt;
 use crate::{
     camera::Camera,
     game::Setup,
+    plugins::{Passed, Weather, WeatherStyle},
     scene::Scene,
     screen::Screen,
     style::{Fog, Style},
@@ -59,6 +60,8 @@ pub(crate) const MULTISAMPLE: wgpu::MultisampleState = wgpu::MultisampleState {
 pub(crate) struct View<'a> {
     pub world: &'a hecs::World,
     pub style: &'a Style,
+    pub weather: Weather,
+    pub passed: Passed,
     /// 0 shows the previous step, 1 the current one.
     pub alpha: f32,
     /// Width of the picture divided by its height.
@@ -250,6 +253,8 @@ pub(crate) struct Renderer {
     post: PostPasses,
     scene: Option<GpuScene>,
     targets: Option<Targets>,
+    /// Whether there can be rain.
+    has_weather: bool,
     /// Set this to measure passes.
     pub timer: Option<Timer>,
 }
@@ -290,6 +295,7 @@ impl Renderer {
             shared,
             scene: None,
             targets: None,
+            has_weather: setup.style.find::<WeatherStyle>().is_some(),
             timer: None,
         })
     }
@@ -301,9 +307,11 @@ impl Renderer {
     /// Names of everything that is measured, in drawing order.
     pub fn passes(&self) -> Vec<&'static str> {
         let features = self.features.iter().map(|feature| feature.name());
+        let cover = self.has_weather.then_some("cover");
         let shapes = self.needs_shapes().then_some("shapes");
         ["shadow"]
             .into_iter()
+            .chain(cover)
             .chain(shapes)
             .chain(["opaque"])
             .chain(features)
@@ -317,7 +325,8 @@ impl Renderer {
 
     /// Replaces everything that is drawn.
     pub fn set_scene(&mut self, scene: &Scene) {
-        self.scene = Some(GpuScene::new(&self.shared, &self.shadow.map, scene));
+        let maps = [&self.shadow.map, &self.shadow.cover];
+        self.scene = Some(GpuScene::new(&self.shared, maps, scene));
         for feature in &mut self.features {
             feature.set_scene(&self.shared, scene);
         }
@@ -392,6 +401,16 @@ impl Renderer {
             feature.draw_shadows(&mut pass, scene);
         }
         drop(pass);
+
+        if self.has_weather {
+            // Without rain it only gets cleared.
+            let mut pass = self.shadow.begin_cover(encoder, time("cover"));
+            if view.weather.rain > 0.0 || view.passed.wet > 0.0 {
+                pass.set_bind_group(0, &self.shared.frame.above, &[]);
+                self.shadow.draw(&mut pass, scene);
+                self.shadow.draw_panes(&mut pass, scene);
+            }
+        }
 
         if let Some(shapes) = &targets.shapes {
             let mut pass = shapes.begin(encoder, time("shapes"));
@@ -593,6 +612,11 @@ mod tests {
         let view = View {
             world: &world,
             style: &setup.style,
+            weather: Weather {
+                rain: 1.0,
+                ..Weather::CLEAR
+            },
+            passed: Passed::default(),
             alpha: 1.0,
             aspect: 2.0,
             camera,
@@ -620,6 +644,8 @@ mod tests {
         let lines = ["shadow", "shapes", "opaque", "outlines", "composite"];
         assert_eq!(draw(Outlines), lines);
         assert_eq!(draw(Lamps), ["shadow", "opaque", "composite"]);
+        let weather = ["shadow", "cover", "opaque", "rain", "composite"];
+        assert_eq!(draw(ShowWeather), weather);
         // Lines go over everything solid, whatever the order in the list.
         assert_eq!(draw((Outlines, Foliage))[3..5], ["foliage", "outlines"]);
         // See-through things come last, whatever the order in the list.

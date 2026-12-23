@@ -13,7 +13,7 @@ macro_rules! shaders {
 }
 shaders!("bloom.wgsl" "common.wgsl" "composite.wgsl" "dof.wgsl" "foliage.wgsl" "glass.wgsl"
     "grass.wgsl" "ground.wgsl" "growth.wgsl" "light.wgsl" "outlines.wgsl" "post.wgsl" "ramp.wgsl"
-    "shadow.wgsl" "shapes.wgsl" "sky.wgsl" "surface.wgsl");
+    "rain.wgsl" "shadow.wgsl" "shapes.wgsl" "sky.wgsl" "surface.wgsl");
 
 /// While developing, shaders are read from here instead, so they can be edited while a game runs.
 pub fn folder() -> Option<PathBuf> {

@@ -202,19 +202,27 @@ impl Style {
         self.sections.push(Box::new(T::default()));
     }
 
-    fn find<T: Section>(&self) -> usize {
+    fn place_of<T: Section>(&self) -> usize {
         let found = self.sections.iter().position(|s| (**s).as_any().is::<T>());
         found.unwrap_or_else(|| panic!("nothing has registered the style section {}", T::NAME))
     }
 
     /// The values of one section, for example `style.get::<Fog>().density`.
     pub fn get<T: Section>(&self) -> &T {
-        let section = (*self.sections[self.find::<T>()]).as_any().downcast_ref();
+        let section = (*self.sections[self.place_of::<T>()])
+            .as_any()
+            .downcast_ref();
         section.expect("found by its type")
     }
 
+    /// None if no plugin or game has registered it.
+    pub(crate) fn find<T: Section>(&self) -> Option<&T> {
+        let mut sections = self.sections.iter().map(|section| (**section).as_any());
+        sections.find_map(|section| section.downcast_ref())
+    }
+
     pub fn get_mut<T: Section>(&mut self) -> &mut T {
-        let index = self.find::<T>();
+        let index = self.place_of::<T>();
         let section = (*self.sections[index]).as_any_mut().downcast_mut();
         section.expect("found by its type")
     }

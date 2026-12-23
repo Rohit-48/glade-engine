@@ -831,3 +831,42 @@ What makes the look, most important first:
   - The ride: `t` goes evenly from 0 to 1, and the height follows `t * t * (3 - 2t)`. That curve is flat at both ends, so the lift starts and stops gently.
   - Whoever stands inside gets the same small step as the floor in every update. Putting them on the floor instead would take away their own walking.
   - Screenshots: `docs/shots/shop_lA_roof.png`, `docs/shots/shop_lA_shelf.png`.
+- 23 Dec 2026: **Plant shop, part B of FEEDBACK.md: sky, weather and a first simple city, done.**
+  - Clouds that cast shadows, five kinds of weather, rain that runs down the glass and waters the roof farm, and a city, a giant tree and the ocean around
+    the shop. Settings turn clouds and weather down.
+  - The engine got the plugin `ShowWeather`, `Glow` that vanishes when it is off, loops that a game turns up and down, and a settings page that scrolls.
+  - Checked: fmt, clippy, 215 tests (113 engine, 30 glade, 72 shop), no wgpu errors. All three samples ran in a window, and the packaged shop too (18.4 MB).
+    In the template 6 pixels out of 2 million differ, in the glade 3, 8 and 20, by 1 or 2 of 255 at most, because fog is
+    calculated in another place now.
+  - An old saved game from part A loads in a window and goes on.
+  - Played by script with keys and mouse movement, 112 cosy and 400 classic days with changing weather:
+
+    | Case | Asked | Longest | With the lift | Gave up | Income per day |
+    |---|---|---|---|---|---|
+    | cosy, pots and farm | 1249 | 5.0 s | 27.2 s | 0 | 755 |
+    | cosy, farm alone | 1104 | 6.4 s | 26.6 s | 0 | 348 |
+    | classic, pots and farm | 3599 | 6.6 s | 27.9 s | 0 | 460 |
+    | classic, farm alone | 2336 | 6.4 s | 27.1 s | 0 | 206 |
+
+  - In a window of 1902 x 1033 with fine weather: 60 pictures per second with the automatic limit, the longest wait 17.3 ms. Without a limit 120, which is
+    what the screen can show. That also closes the open point of stage 2 and part A.
+  - Times at 1080p, release build, the shop with every upgrade and 8 customers:
+
+    | Game | Shadow | Cover | Shapes | Opaque | Sky | Foliage | Grass | Outlines | Glass | Rain | DoF | Bloom | Composite | Total | CPU step | Slowest | Save |
+    |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    | plant shop, morning | 0.33 | | 0.47 | 2.02 | 0.04 | 0.19 | | 0.49 | 0.07 | 0.12 | | 0.19 | 0.11 | 4.11 ms | 0.07 ms | 0.23 ms | 1.32 ms |
+    | plant shop, rain | 0.33 | 0.12 | 0.46 | 3.12 | 0.04 | 0.22 | | 0.49 | 0.08 | 0.14 | | 0.19 | 0.11 | 5.85 ms | 0.08 ms | 0.29 ms | 1.75 ms |
+    | plant shop, dusk | 0.24 | | 0.47 | 2.47 | 0.05 | 0.22 | | 0.49 | 0.07 | 0.12 | | 0.19 | 0.11 | 4.52 ms | 0.07 ms | 0.25 ms | 1.38 ms |
+    | plant shop, roof | 0.33 | | 0.30 | 1.03 | 0.06 | 0.12 | | 0.47 | 0.09 | 0.11 | | 0.19 | 0.11 | 2.89 ms | 0.06 ms | 0.19 ms | 1.35 ms |
+    | plant shop, roof in the rain | 0.33 | 0.12 | 0.30 | 1.43 | 0.06 | 0.15 | | 0.47 | 0.09 | 0.18 | | 0.19 | 0.11 | 3.51 ms | 0.06 ms | 0.23 ms | 1.50 ms |
+    | glade | 0.22 | | | 0.54 | | 0.90 | 0.85 | | 0.33 | | 1.14 | 0.19 | 0.12 | 4.36 ms | 0.07 ms | 0.28 ms | 0.35 ms |
+    | template | 0.03 | | | 0.38 | | | | | | | 1.04 | 0.18 | 0.11 | 1.77 ms | under 0.01 ms | 0.01 ms | 0.02 ms |
+
+  - Shadow of a cloud: from a point on the ground, walk along the sun's direction `s` until the height of the clouds `h`. That is at
+    `p + s (h - p.y) / s.y`. If a cloud is drawn there, the point is in its shade.
+  - Rain without a list of drops: each drop has a place in a box around the camera, and `fract(place - camera)` puts it back in on the other side when it
+    leaves the box. So a few thousand drops look like rain everywhere.
+  - What the rain reaches: one picture of the distances seen from straight above. A point that is deeper than the picture says has something over it.
+  - Drops on glass: `floor` cuts the pane into cells, a formula makes a number that looks random out of each cell, and that says if and where there is one.
+  - Mist: the share of light that comes through is `exp(-thickness * distance)`. Twice as far away, that share is squared.
+  - Screenshots: `docs/shots/shop_lB_city.png`, `docs/shots/shop_lB_rain.png`, `docs/shots/shop_lB_night.png`.

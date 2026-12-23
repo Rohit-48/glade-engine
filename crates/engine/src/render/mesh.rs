@@ -28,7 +28,7 @@ pub struct Instance {
     normal: [[f32; 3]; 3],
     /// Multiplies its colours.
     pub tint: [f32; 3],
-    /// Brightness of its `Glow` materials.
+    /// Brightness of its `Glow` materials. Below 0 if it vanishes when it goes out.
     pub glow: f32,
     /// Where the matrices of its skeleton start.
     pub first_joint: u32,

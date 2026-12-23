@@ -101,6 +101,7 @@ struct OutlineUniform {
     step: f32,
     highlight: [f32; 3],
     padding: f32,
+    to_world: [[f32; 4]; 4],
 }
 
 struct Pipelines {
@@ -200,6 +201,7 @@ impl Feature for OutlineFeature {
 
     fn prepare(&mut self, queue: &wgpu::Queue, view: &View) {
         let style: &OutlineStyle = view.style.get();
+        let to_screen = view.camera.view_proj(view.aspect);
         let uniform = OutlineUniform {
             color: style.color.0,
             width: style.width,
@@ -209,6 +211,7 @@ impl Feature for OutlineFeature {
             step: style.step,
             highlight: style.highlight.0,
             padding: 0.0,
+            to_world: to_screen.inverse().to_cols_array_2d(),
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
     }

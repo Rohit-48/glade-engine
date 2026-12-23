@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     color::Color,
     game::{Context, Plugin, Setup},
+    plugins::Shown,
     render::{
         self, DEPTH_TEST, Feature, GpuScene, MULTISAMPLE, SCENE_FORMAT, Shared, Stage, Uniform,
         View,
@@ -39,20 +40,20 @@ impl Plugin for Daytime {
     }
 
     fn loaded(&mut self, world: &mut World, ctx: &mut Context) {
-        switch(world, ctx.style.hour());
+        switch(world, ctx.style.hour(), ctx.weather.gloom());
     }
 
     fn step(&mut self, world: &mut World, ctx: &mut Context) {
-        switch(world, ctx.style.hour());
+        switch(world, ctx.style.hour(), ctx.weather.gloom());
     }
 }
 
-fn switch(world: &mut World, hour: Option<f32>) {
+fn switch(world: &mut World, hour: Option<f32>, gloom: f32) {
     let Some(hour) = hour else {
         return;
     };
     for lit in world.query_mut::<&mut LitAt>() {
-        lit.level = lit.at(hour);
+        lit.level = lit.at(hour).max(gloom * lit.gloom);
     }
 }
 
@@ -65,6 +66,8 @@ pub struct LitAt {
     pub to: f32,
     /// How many hours it takes to get bright, and to go out.
     pub fade: f32,
+    /// How bright it is on the dullest day, whatever the hour.
+    pub gloom: f32,
     /// The share of its `Glow` that is left while it is off, so that a lamp doesn't turn black.
     pub off: f32,
     /// From 0 to 1.
@@ -78,6 +81,7 @@ impl Default for LitAt {
             from: 18.0,
             to: 7.0,
             fade: 0.25,
+            gloom: 0.0,
             off: 0.3,
             level: 1.0,
         }
@@ -129,6 +133,10 @@ pub struct SkyStyle {
     pub cloud_shadow: Color,
     pub cloud_size: f32,
     pub cloud_speed: f32,
+    /// Share of the sunlight that a cloud holds back where its shadow falls.
+    pub cloud_shade: f32,
+    /// How high they are, in units. Higher ones have larger shadows, which move faster.
+    pub cloud_altitude: f32,
 }
 
 impl Default for SkyStyle {
@@ -147,6 +155,8 @@ impl Default for SkyStyle {
             cloud_shadow: Color::hex(0xcfdce4),
             cloud_size: 1.0,
             cloud_speed: 0.01,
+            cloud_shade: 0.0,
+            cloud_altitude: 40.0,
         }
     }
 }
@@ -169,6 +179,8 @@ impl Section for SkyStyle {
         panel.color("Cloud shadow", &mut self.cloud_shadow);
         panel.slider("Cloud size", &mut self.cloud_size, 0.2..=5.0);
         panel.slider("Cloud speed", &mut self.cloud_speed, 0.0..=0.2);
+        panel.slider("Cloud shade", &mut self.cloud_shade, 0.0..=1.0);
+        panel.slider("Cloud altitude", &mut self.cloud_altitude, 5.0..=200.0);
     }
 
     fn blend(&self, next: &Self, t: f32) -> Self {
@@ -187,6 +199,8 @@ impl Section for SkyStyle {
             // Blending these would move every cloud at once.
             cloud_size: self.cloud_size,
             cloud_speed: self.cloud_speed,
+            cloud_shade: mix(self.cloud_shade, next.cloud_shade, t),
+            cloud_altitude: self.cloud_altitude,
         }
     }
 }
@@ -196,23 +210,23 @@ impl Section for SkyStyle {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct SkyUniform {
     forward: Vec3,
-    cloud_cover: f32,
-    right: Vec3,
-    cloud_size: f32,
-    up: Vec3,
-    cloud_speed: f32,
-    top: [f32; 3],
     curve: f32,
-    horizon: [f32; 3],
+    right: Vec3,
     stars: f32,
-    disc: Vec3,
-    disc_edge: f32,
-    disc_direction: Vec3,
+    up: Vec3,
     halo: f32,
+    top: [f32; 3],
+    disc_edge: f32,
+    disc: Vec3,
+    mist: f32,
+    horizon: [f32; 3],
+    padding_1: f32,
+    disc_direction: Vec3,
+    padding_2: f32,
     cloud: [f32; 3],
-    padding: f32,
+    padding_3: f32,
     cloud_shadow: [f32; 3],
-    more_padding: f32,
+    padding_4: f32,
 }
 
 struct SkyFeature {
@@ -253,25 +267,32 @@ impl Feature for SkyFeature {
         let camera = view.camera.matrix();
         let half_height = (view.camera.fov_y / 2.0).tan();
         let direction = |local: Vec3| camera.transform_vector3(local);
+        let weather = Shown::new(view);
+        // What still shines through a closed sky.
+        let clear = weather.sunlight();
         let uniform = SkyUniform {
             forward: direction(Vec3::NEG_Z),
-            cloud_cover: style.clouds,
-            right: direction(Vec3::X) * half_height * view.aspect,
-            cloud_size: style.cloud_size.max(0.01),
-            up: direction(Vec3::Y) * half_height,
-            cloud_speed: style.cloud_speed,
-            top: style.top.0,
             curve: style.curve.max(0.01),
-            horizon: style.horizon.0,
-            stars: style.stars,
-            disc: Vec3::from(style.disc.0) * style.brightness,
+            right: direction(Vec3::X) * half_height * view.aspect,
+            stars: style.stars * clear,
+            up: direction(Vec3::Y) * half_height,
+            halo: style.halo * clear,
+            top: weather.dull(style.top).0,
             disc_edge: (style.size / 2.0).to_radians().cos(),
+            disc: Vec3::from(weather.dull(style.disc).0) * style.brightness,
+            // Almost nothing is left of the horizon in the thickest mist.
+            mist: 1.0 - (-60.0 * weather.mist()).exp(),
+            horizon: weather.dull(style.horizon).0,
+            padding_1: 0.0,
             disc_direction: view.style.get::<Light>().sun.place(),
-            halo: style.halo,
-            cloud: style.cloud.0,
-            padding: 0.0,
-            cloud_shadow: style.cloud_shadow.0,
-            more_padding: 0.0,
+            padding_2: 0.0,
+            // A closed sky has no bright side.
+            cloud: weather
+                .dull(style.cloud.mix(style.cloud_shadow, 0.65 * weather.gloom))
+                .0,
+            padding_3: 0.0,
+            cloud_shadow: weather.dull(style.cloud_shadow).0,
+            padding_4: 0.0,
         };
         queue.write_buffer(&self.uniform.buffer, 0, bytemuck::bytes_of(&uniform));
     }

@@ -45,13 +45,13 @@ If stage 1 is already committed when you read this, do part A first, as its own 
 
 ## B. Stage 2: day and night, sky and weather
 
-- [ ] Day and night by the clock, as LIFE_PLAN.md describes it. The user missed this most.
-- [ ] Moving clouds with shadows on the ground.
-- [ ] Weather. Proposal: sunny, cloudy, windy, rain, fog in the morning, changing slowly. Rain runs down the glass, makes the ground wet and waters the
+- [x] Day and night by the clock, as LIFE_PLAN.md describes it. The user missed this most.
+- [x] Moving clouds with shadows on the ground.
+- [x] Weather. Proposal: sunny, cloudy, windy, rain, fog in the morning, changing slowly. Rain runs down the glass, makes the ground wet and waters the
   roof farm. Wind moves the plants more.
-- [ ] Buildings outside the windows and around the roof. Proposal: simple green solarpunk towers and houses, the giant tree and the ocean far away, lights
+- [x] Buildings outside the windows and around the roof. Proposal: simple green solarpunk towers and houses, the giant tree and the ocean far away, lights
   at night, in the drawn style. Stage 8 brings the detailed version.
-- [ ] Clouds and weather can be turned down in the settings.
+- [x] Clouds and weather can be turned down in the settings.
 
 ## C. Stage 3: looks and movement
 

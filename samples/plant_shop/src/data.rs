@@ -9,6 +9,7 @@ use engine::{prelude::*, read_asset};
 use crate::{
     customers::{Match, Want},
     farm::Bed,
+    weather::Climate,
 };
 
 /// The two ways to play.
@@ -234,6 +235,7 @@ pub struct Data {
     pub upgrades: Vec<Upgrade>,
     pub rules: Rules,
     pub farm: FarmRules,
+    pub weather: Climate,
 }
 
 impl Data {
@@ -247,6 +249,7 @@ impl Data {
             upgrades: read_asset("data/upgrades.ron")?,
             rules,
             farm: read_asset("data/farm.ron")?,
+            weather: read_asset("data/weather.ron")?,
         })
     }
 
